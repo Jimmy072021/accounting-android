@@ -31,26 +31,24 @@
 
 ## 介面預覽（Screenshots）
 
+以下畫面皆以專案內建的匿名示範帳務檔 [`samples/demo_backup.json`](samples/demo_backup.json) 實際截圖呈現：
 
-
-<!--
 | 首頁與收支總覽 | 莫蘭迪圓餅圖表 | 帳戶、卡片與回饋 | 台美股損益追蹤 |
 | :---: | :---: | :---: | :---: |
-| ![Home](docs/screenshots/home.png) | ![Chart](docs/screenshots/chart.png) | ![Account](docs/screenshots/account.png) | ![Stock](docs/screenshots/stock.png) |
--->
+| <img src="docs/screenshots/home.png" width="210" alt="首頁與收支總覽" /> | <img src="docs/screenshots/chart.png" width="210" alt="莫蘭迪圓餅圖表" /> | <img src="docs/screenshots/account.png" width="210" alt="帳戶、卡片與回饋" /> | <img src="docs/screenshots/stock.png" width="210" alt="台美股損益追蹤" /> |
 
 ---
 
 ## 5 秒快速體驗示範資料（Demo Mode）
 
 不想從空白畫面開始？本專案已內附一份**完全匿名的台灣情境示範帳務檔**：[`samples/demo_backup.json`](samples/demo_backup.json)，內含：
-- 現金、國泰世華、台新 Richart、玉山交割戶與 3 張常見台灣卡片（國泰 CUBE、台新 @GoGo、中信 LINE Pay 簽帳金融卡）
+- 現金、國泰世華、台新 Richart、中國信託與 3 張常見台灣卡片（國泰 CUBE、台新 @GoGo、中信 LINE Pay 簽帳金融卡）
 - 橫跨兩個月的日常收支、固定支出（房租／串流訂閱／電信費）、超商／全聯不回饋案例與點數折抵案例
 - 台美股範例持股（`0050`、`2330`、`AAPL`）
 
 **載入方式：**
 1. 將 [`samples/demo_backup.json`](samples/demo_backup.json) 存到手機或模擬器的下載資料夾。
-2. 開啟 App → 前往 **設定** → **匯入完整備份檔 (JSON)** → 選擇 `demo_backup.json`。
+2. 開啟 App → 前往 **設定** → **從備份檔還原 (JSON)** → 選擇 `demo_backup.json`。
 3. 即可立即體驗圓餅圖、卡片回饋試算、股票損益與桌面小工具！
 
 ---
