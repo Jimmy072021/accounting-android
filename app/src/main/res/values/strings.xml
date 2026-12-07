@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">記帳app</string>
+    <string name="widget_label">記帳迷你總覽</string>
+    <string name="widget_description">簡約柔和莫蘭迪桌面小工具：一眼查看本月支出、本日支出與可用結餘，一鍵快速記帳</string>
+    <string name="widget_month_expense_placeholder">本月支出</string>
+    <string name="widget_today_label">本日支出</string>
+    <string name="widget_balance_label">可用結餘</string>
+    <string name="widget_today_placeholder">本日 $0</string>
+    <string name="widget_balance_inline_placeholder">結餘 $0</string>
+    <string name="widget_amount_placeholder">NT$ 0</string>
+    <string name="widget_zero_short">$0</string>
+    <string name="widget_footer_placeholder">收入 $0 · 資產 $0</string>
+    <string name="widget_quick_add">+ 記一筆</string>
+    <string name="widget_quick_add_compact">+ 記帳</string>
+</resources>

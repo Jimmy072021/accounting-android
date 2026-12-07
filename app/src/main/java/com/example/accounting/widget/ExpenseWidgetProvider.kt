@@ -1,0 +1,323 @@
+package com.example.accounting.widget
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.widget.RemoteViews
+import com.example.accounting.MainActivity
+import com.example.accounting.R
+import com.example.accounting.data.local.AccountingDatabase
+import com.example.accounting.data.local.model.MonthlyAggregate
+import com.example.accounting.domain.calculator.RolloverBalanceCalculator
+import com.example.accounting.domain.util.DateAndCurrencyUtils
+import com.example.accounting.domain.util.DateAndCurrencyUtils.toYearMonthInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * 極簡莫蘭迪風格桌面小工具：
+ * - 與 App 介面共享 8 款柔和配色主題
+ * - 2x2 預設卡片保留充足留白，清楚呈現「本月支出」、「本日支出」、「可用結餘」與一鍵「+ 記帳」
+ * - 縮扁為單列時自動切換為俐落橫條樣式
+ */
+class ExpenseWidgetProvider : AppWidgetProvider() {
+
+    override fun onUpdate(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray,
+    ) {
+        if (appWidgetIds.isEmpty()) return
+        val pendingResult = goAsync()
+        val appContext = context.applicationContext
+        widgetScope.launch {
+            try {
+                withTimeoutOrNull(8.seconds) {
+                    updateAppWidgets(appContext, appWidgetManager, appWidgetIds)
+                }
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle,
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        val pendingResult = goAsync()
+        val appContext = context.applicationContext
+        widgetScope.launch {
+            try {
+                withTimeoutOrNull(8.seconds) {
+                    updateAppWidgets(appContext, appWidgetManager, intArrayOf(appWidgetId))
+                }
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        val action = intent.action ?: return
+        if ((action == Intent.ACTION_DATE_CHANGED) ||
+            (action == Intent.ACTION_TIME_CHANGED) ||
+            (action == Intent.ACTION_TIMEZONE_CHANGED)
+        ) {
+            val appContext = context.applicationContext
+            val manager = AppWidgetManager.getInstance(appContext)
+            val ids = manager.getAppWidgetIds(ComponentName(appContext, ExpenseWidgetProvider::class.java))
+            if (ids.isEmpty()) return
+
+            val pendingResult = goAsync()
+            widgetScope.launch {
+                try {
+                    withTimeoutOrNull(8.seconds) {
+                        updateAppWidgets(appContext, manager, ids)
+                    }
+                } finally {
+                    pendingResult.finish()
+                }
+            }
+        }
+    }
+
+    private data class WidgetSnapshot(
+        val monthValue: Int,
+        val monthlyExpense: Long,
+        val todayExpense: Long,
+        val cumulativeBalance: Long,
+        val isOverdraft: Boolean,
+    )
+
+    companion object {
+        const val ACTION_OPEN_HOME = "com.example.accounting.action.WIDGET_OPEN_HOME"
+        const val ACTION_QUICK_ADD = "com.example.accounting.action.WIDGET_QUICK_ADD"
+        private const val REQUEST_CODE_OPEN_HOME = 1001
+        private const val REQUEST_CODE_QUICK_ADD = 1002
+        private const val COMPACT_BAR_HEIGHT_DP = 96
+        private const val COMPACT_BAR_WIDE_MIN_WIDTH_DP = 190
+
+        private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        /**
+         * 資料或主題配色異動後即時更新所有已放置在桌面的小工具。
+         */
+        fun requestUpdate(context: Context) {
+            val appContext = context.applicationContext
+            val manager = AppWidgetManager.getInstance(appContext)
+            val ids = manager.getAppWidgetIds(ComponentName(appContext, ExpenseWidgetProvider::class.java))
+            if (ids.isEmpty()) return
+
+            widgetScope.launch {
+                runCatching {
+                    updateAppWidgets(appContext, manager, ids)
+                }
+            }
+        }
+
+        private suspend fun updateAppWidgets(
+            context: Context,
+            appWidgetManager: AppWidgetManager,
+            appWidgetIds: IntArray,
+        ) {
+            val snapshot = loadSnapshot(context)
+            val theme = WidgetThemePreferences.getSelectedTheme(context)
+            val openHomePendingIntent = buildOpenHomePendingIntent(context)
+            val quickAddPendingIntent = buildQuickAddPendingIntent(context)
+
+            appWidgetIds.forEach { appWidgetId ->
+                val options = appWidgetManager.getAppWidgetOptions(appWidgetId)
+                val minHeightDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110)
+                val minWidthDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 180)
+                val isCompactBar = minHeightDp in 1 until COMPACT_BAR_HEIGHT_DP
+                val views = if (isCompactBar) {
+                    buildCompactBarViews(
+                        context = context,
+                        data = snapshot,
+                        theme = theme,
+                        showBalanceInline = minWidthDp >= COMPACT_BAR_WIDE_MIN_WIDTH_DP,
+                        openHomePendingIntent = openHomePendingIntent,
+                        quickAddPendingIntent = quickAddPendingIntent,
+                    )
+                } else {
+                    buildCardViews(
+                        context = context,
+                        data = snapshot,
+                        theme = theme,
+                        openHomePendingIntent = openHomePendingIntent,
+                        quickAddPendingIntent = quickAddPendingIntent,
+                    )
+                }
+                appWidgetManager.updateAppWidget(appWidgetId, views)
+            }
+        }
+
+        private suspend fun loadSnapshot(context: Context): WidgetSnapshot {
+            val currentYm = DateAndCurrencyUtils.currentYearMonth()
+            val ymInt = currentYm.toYearMonthInt()
+            val zone = ZoneId.systemDefault()
+            val today = LocalDate.now(zone)
+            val todayStart = today.atStartOfDay(zone).toInstant().toEpochMilli()
+            val tomorrowStart = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+
+            val txDao = AccountingDatabase.getInstance(context).transactionDao()
+            val aggregate = runCatching { txDao.getMonthlyAggregateOnce(ymInt) }
+                .getOrDefault(MonthlyAggregate())
+            val carryOver = runCatching { txDao.getCarryOverBalanceBeforeOnce(ymInt) }
+                .getOrDefault(0L)
+            val todayExpense = runCatching { txDao.getExpenseInRangeOnce(todayStart, tomorrowStart) }
+                .getOrDefault(0L)
+
+            val rollover = RolloverBalanceCalculator.calculate(
+                carryOverBalance = carryOver,
+                monthlyAggregate = aggregate,
+            )
+
+            return WidgetSnapshot(
+                monthValue = currentYm.monthValue,
+                monthlyExpense = aggregate.totalExpense,
+                todayExpense = todayExpense,
+                cumulativeBalance = rollover.cumulativeBalance,
+                isOverdraft = rollover.isOverdraft,
+            )
+        }
+
+        private fun buildCardViews(
+            context: Context,
+            data: WidgetSnapshot,
+            theme: WidgetTheme,
+            openHomePendingIntent: PendingIntent,
+            quickAddPendingIntent: PendingIntent,
+        ): RemoteViews {
+            val views = RemoteViews(context.packageName, R.layout.widget_expense_summary)
+
+            // 套用柔和主題配色
+            views.setInt(R.id.widget_root, "setBackgroundResource", theme.bgDrawableRes)
+            views.setTextColor(R.id.widget_month_label, theme.secondaryTextColor)
+
+            views.setInt(R.id.widget_add_button, "setBackgroundResource", theme.buttonBgDrawableRes)
+            views.setTextColor(R.id.widget_add_button, theme.buttonTextColor)
+
+            views.setTextColor(R.id.widget_expense_amount, theme.primaryTextColor)
+
+            views.setInt(R.id.widget_bottom_bar, "setBackgroundResource", theme.tileBgDrawableRes)
+            views.setTextColor(R.id.widget_today_label, theme.mutedTextColor)
+            views.setTextColor(R.id.widget_today_amount, theme.primaryTextColor)
+            views.setTextColor(R.id.widget_balance_label, theme.mutedTextColor)
+            views.setTextColor(R.id.widget_balance_amount, theme.primaryTextColor)
+
+            // 精簡三項核心資訊
+            views.setTextViewText(R.id.widget_month_label, "${data.monthValue}月支出")
+            views.setTextViewText(
+                R.id.widget_expense_amount,
+                DateAndCurrencyUtils.formatAmount(data.monthlyExpense),
+            )
+            views.setTextViewText(R.id.widget_today_amount, formatCompactDollar(data.todayExpense))
+            views.setTextViewText(
+                R.id.widget_balance_label,
+                if (data.isOverdraft) "本月透支" else "可用結餘",
+            )
+            views.setTextViewText(
+                R.id.widget_balance_amount,
+                formatCompactDollar(data.cumulativeBalance),
+            )
+
+            views.setOnClickPendingIntent(R.id.widget_root, openHomePendingIntent)
+            views.setOnClickPendingIntent(R.id.widget_add_button, quickAddPendingIntent)
+            return views
+        }
+
+        private fun buildCompactBarViews(
+            context: Context,
+            data: WidgetSnapshot,
+            theme: WidgetTheme,
+            showBalanceInline: Boolean,
+            openHomePendingIntent: PendingIntent,
+            quickAddPendingIntent: PendingIntent,
+        ): RemoteViews {
+            val views = RemoteViews(context.packageName, R.layout.widget_expense_compact_bar)
+
+            views.setInt(R.id.widget_root, "setBackgroundResource", theme.bgDrawableRes)
+            views.setTextColor(R.id.widget_month_label, theme.mutedTextColor)
+            views.setTextColor(R.id.widget_expense_amount, theme.primaryTextColor)
+            views.setTextColor(R.id.widget_sub_summary, theme.secondaryTextColor)
+
+            views.setInt(R.id.widget_add_button, "setBackgroundResource", theme.buttonBgDrawableRes)
+            views.setTextColor(R.id.widget_add_button, theme.buttonTextColor)
+
+            views.setTextViewText(R.id.widget_month_label, "${data.monthValue}月支出")
+            views.setTextViewText(
+                R.id.widget_expense_amount,
+                DateAndCurrencyUtils.formatAmount(data.monthlyExpense),
+            )
+
+            val todayPart = "本日 ${formatCompactDollar(data.todayExpense)}"
+            val subText = if (showBalanceInline) {
+                val balanceLabel = if (data.isOverdraft) "透支" else "結餘"
+                "$todayPart · $balanceLabel ${formatCompactDollar(data.cumulativeBalance)}"
+            } else {
+                todayPart
+            }
+            views.setTextViewText(R.id.widget_sub_summary, subText)
+
+            views.setOnClickPendingIntent(R.id.widget_root, openHomePendingIntent)
+            views.setOnClickPendingIntent(R.id.widget_add_button, quickAddPendingIntent)
+            return views
+        }
+
+        private fun formatCompactDollar(amount: Long): String {
+            val formatted = DateAndCurrencyUtils.formatAmount(amount, showCurrency = false)
+            return if (formatted.startsWith("-")) {
+                "-$${formatted.removePrefix("-")}"
+            } else {
+                "$$formatted"
+            }
+        }
+
+        private fun buildOpenHomePendingIntent(context: Context): PendingIntent {
+            val openHomeIntent = Intent(context, MainActivity::class.java).apply {
+                action = ACTION_OPEN_HOME
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            return PendingIntent.getActivity(
+                context,
+                REQUEST_CODE_OPEN_HOME,
+                openHomeIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+
+        private fun buildQuickAddPendingIntent(context: Context): PendingIntent {
+            val quickAddIntent = Intent(context, MainActivity::class.java).apply {
+                action = ACTION_QUICK_ADD
+                putExtra(MainActivity.EXTRA_OPEN_ADD_TRANSACTION, true)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            return PendingIntent.getActivity(
+                context,
+                REQUEST_CODE_QUICK_ADD,
+                quickAddIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+    }
+}

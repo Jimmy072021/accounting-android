@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-07",
+  "updatedLabel": "台灣銀行卡片回饋範本（開源範例）",
+  "cardPresets": [
+    {
+      "id": "cathay_cube_credit",
+      "name": "國泰 CUBE 信用卡",
+      "bankCode": "013",
+      "bankName": "國泰世華",
+      "cardType": "CREDIT",
+      "rewardType": "POINTS",
+      "rewardRatePercent": 3.0,
+      "rewardName": "小樹點",
+      "rewardCalcMode": "PERCENTAGE",
+      "rewardBasis": "MONTHLY_TOTAL",
+      "rewardRounding": "ROUND",
+      "bonusHighlights": [
+        "切換權益方案指定通路最高 3% 小樹點",
+        "一般非指定消費 0.3%"
+      ],
+      "exclusions": [
+        "全聯／大全聯、未切換權益之超商與小額支付、稅費不回饋"
+      ],
+      "note": "此檔案為遠端同步格式範例，實際回饋率請以發卡銀行最新公告為準。"
+    },
+    {
+      "id": "ctbc_linepay_debit",
+      "name": "中信 LINE Pay 簽帳金融卡",
+      "bankCode": "822",
+      "bankName": "中國信託",
+      "cardType": "DEBIT",
+      "rewardType": "POINTS",
+      "rewardRatePercent": 1.0,
+      "rewardName": "LINE POINTS",
+      "rewardCalcMode": "PERCENTAGE",
+      "rewardBasis": "PER_TRANSACTION",
+      "rewardRounding": "ROUND",
+      "bonusHighlights": [
+        "一般消費 1% LINE POINTS",
+        "指定合作店家專案加碼"
+      ],
+      "exclusions": [
+        "四大超商、全聯／大全聯、電信費、稅費不回饋"
+      ],
+      "note": "單筆四捨五入計算。"
+    }
+  ]
+}

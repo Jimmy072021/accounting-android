@@ -1,0 +1,333 @@
+package com.example.accounting
+
+import com.example.accounting.data.backup.FullBackupSerializer
+import com.example.accounting.data.backup.FullBackupSnapshot
+import com.example.accounting.data.local.AccountType
+import com.example.accounting.data.local.CardRewardBasis
+import com.example.accounting.data.local.CardRewardCalcMode
+import com.example.accounting.data.local.CardRewardRounding
+import com.example.accounting.data.local.CardRewardThresholdMode
+import com.example.accounting.data.local.CardRewardType
+import com.example.accounting.data.local.CardType
+import com.example.accounting.data.local.CategoryType
+import com.example.accounting.data.local.TransactionType
+import com.example.accounting.data.local.entity.AccountEntity
+import com.example.accounting.data.local.entity.CategoryEntity
+import com.example.accounting.data.local.entity.ManualRewardEntity
+import com.example.accounting.data.local.entity.PaymentCardEntity
+import com.example.accounting.data.local.entity.RecurringExpenseEntity
+import com.example.accounting.data.local.entity.StockHoldingEntity
+import com.example.accounting.data.local.entity.SubcategoryEntity
+import com.example.accounting.data.local.entity.TransactionEntity
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class FullBackupSerializerTest {
+
+    @Test
+    fun fullBackup_roundTripPreservesAllTablesAndSpecialCharacters() {
+        val original = FullBackupSnapshot(
+            backupVersion = 1,
+            exportedAt = 1_765_000_000_000L,
+            accounts = listOf(
+                AccountEntity(
+                    id = 1L,
+                    name = "現金",
+                    type = AccountType.CASH,
+                    bankCode = null,
+                    initialBalance = 3_500L,
+                    iconKey = "cash",
+                    colorHex = 0xFF8A9A86,
+                    isLocked = false,
+                    sortOrder = 0,
+                    createdAt = 1_700_000_000_000L
+                ),
+                AccountEntity(
+                    id = 2L,
+                    name = "緊急預備金帳戶",
+                    type = AccountType.BANK,
+                    bankCode = "808",
+                    initialBalance = 120_000L,
+                    iconKey = "bank",
+                    colorHex = 0xFF7B92A4,
+                    isLocked = true,
+                    sortOrder = 1,
+                    createdAt = 1_700_000_001_000L
+                ),
+                AccountEntity(
+                    id = 3L,
+                    name = "國泰 CUBE 信用卡",
+                    type = AccountType.CREDIT_CARD,
+                    bankCode = "013",
+                    initialBalance = 0L,
+                    iconKey = "credit_card",
+                    colorHex = 0xFF7D90A8,
+                    isLocked = false,
+                    sortOrder = 999,
+                    createdAt = 1_700_000_002_000L
+                )
+            ),
+            categories = listOf(
+                CategoryEntity(
+                    id = 10L,
+                    name = "餐飲",
+                    type = CategoryType.EXPENSE,
+                    iconKey = "restaurant",
+                    colorHex = 0xFFC7857E,
+                    isDefault = true,
+                    isLivingAllowance = false,
+                    sortOrder = 0
+                ),
+                CategoryEntity(
+                    id = 11L,
+                    name = "生活費",
+                    type = CategoryType.INCOME,
+                    iconKey = "wallet",
+                    colorHex = 0xFF7C9A82,
+                    isDefault = true,
+                    isLivingAllowance = true,
+                    sortOrder = 0
+                )
+            ),
+            subcategories = listOf(
+                SubcategoryEntity(id = 20L, categoryId = 10L, name = "早餐", sortOrder = 0),
+                SubcategoryEntity(id = 21L, categoryId = 10L, name = "飲料/點心", sortOrder = 1)
+            ),
+            paymentCards = listOf(
+                PaymentCardEntity(
+                    id = 30L,
+                    name = "國泰 CUBE 信用卡",
+                    cardType = CardType.CREDIT,
+                    bankCode = "013",
+                    lastFourDigits = "8899",
+                    linkedAccountId = 3L,
+                    creditLimit = 80_000L,
+                    colorHex = 0xFF7D90A8,
+                    rewardType = CardRewardType.POINTS,
+                    rewardRatePercent = 3.0,
+                    rewardName = "小樹點",
+                    createdAt = 1_700_000_005_000L
+                ),
+                PaymentCardEntity(
+                    id = 31L,
+                    name = "玉山簽帳卡",
+                    cardType = CardType.DEBIT,
+                    bankCode = "808",
+                    lastFourDigits = "1234",
+                    linkedAccountId = 2L,
+                    creditLimit = 0L,
+                    colorHex = 0xFF8A9A86,
+                    rewardType = CardRewardType.POINTS,
+                    rewardRatePercent = 0.0,
+                    rewardName = "紅利點數",
+                    rewardCalcMode = CardRewardCalcMode.SPEND_PER_UNIT,
+                    rewardSpendUnit = 25L,
+                    rewardUnitsPerSpend = 1.0,
+                    rewardMinTxAmount = 100L,
+                    rewardMinMonthlySpend = 3_000L,
+                    rewardThresholdMode = CardRewardThresholdMode.EXCESS_ONLY,
+                    rewardBasis = CardRewardBasis.PER_TRANSACTION,
+                    rewardRounding = CardRewardRounding.FLOOR,
+                    createdAt = 1_700_000_006_000L
+                )
+            ),
+            stockHoldings = listOf(
+                StockHoldingEntity(
+                    id = 40L,
+                    symbol = "2330",
+                    resolvedSymbol = "2330.TW",
+                    name = "台積電",
+                    shares = 150.5,
+                    averageCost = 920.25,
+                    lastPrice = 1050.0,
+                    previousClose = 1040.0,
+                    currency = "TWD",
+                    exchangeRateToTwd = 1.0,
+                    marketValueAdjustmentTwd = -4L,
+                    pnlAdjustmentTwd = -2L,
+                    lastUpdatedAt = 1_764_999_000_000L,
+                    createdAt = 1_700_000_010_000L
+                ),
+                StockHoldingEntity(
+                    id = 41L,
+                    symbol = "AAPL",
+                    resolvedSymbol = "AAPL",
+                    name = "Apple Inc.",
+                    shares = 3.25,
+                    averageCost = 185.5,
+                    lastPrice = 228.75,
+                    previousClose = 226.0,
+                    currency = "USD",
+                    exchangeRateToTwd = 32.15,
+                    lastUpdatedAt = 1_764_999_100_000L,
+                    createdAt = 1_700_000_011_000L
+                )
+            ),
+            recurringExpenses = listOf(
+                RecurringExpenseEntity(
+                    id = 50L,
+                    name = "Spotify 家庭方案",
+                    amount = 268L,
+                    billingDay = 15,
+                    accountId = 3L,
+                    cardId = 30L,
+                    categoryId = 10L,
+                    note = "每月自動扣款",
+                    isActive = true,
+                    autoRecord = true,
+                    lastPostedYearMonth = 202612,
+                    createdAt = 1_700_000_020_000L
+                )
+            ),
+            transactions = listOf(
+                TransactionEntity(
+                    id = 100L,
+                    type = TransactionType.EXPENSE,
+                    amount = 85L,
+                    discountAmount = 15L,
+                    discountLabel = "LINE POINTS",
+                    accountId = 1L,
+                    toAccountId = null,
+                    categoryId = 10L,
+                    subcategoryId = 20L,
+                    cardId = 30L,
+                    isRewardEligible = false,
+                    timestamp = 1_764_950_000_000L,
+                    yearMonth = 202612,
+                    note = "蛋餅 + \"大冰奶\"\\備註\n換行測試",
+                    createdAt = 1_764_950_000_000L,
+                    updatedAt = 1_764_950_000_000L
+                ),
+                TransactionEntity(
+                    id = 101L,
+                    type = TransactionType.TRANSFER,
+                    amount = 5_000L,
+                    accountId = 2L,
+                    toAccountId = 1L,
+                    categoryId = null,
+                    subcategoryId = null,
+                    cardId = null,
+                    timestamp = 1_764_960_000_000L,
+                    yearMonth = 202612,
+                    note = "提領現金",
+                    createdAt = 1_764_960_000_000L,
+                    updatedAt = 1_764_960_000_000L
+                ),
+                TransactionEntity(
+                    id = 102L,
+                    type = TransactionType.EXPENSE,
+                    amount = 0L,
+                    discountAmount = 80L,
+                    discountLabel = "LINE POINTS",
+                    accountId = 1L,
+                    toAccountId = null,
+                    categoryId = 10L,
+                    subcategoryId = 21L,
+                    cardId = null,
+                    timestamp = 1_764_965_000_000L,
+                    yearMonth = 202612,
+                    note = "全額點數折抵飲料",
+                    createdAt = 1_764_965_000_000L,
+                    updatedAt = 1_764_965_000_000L
+                )
+            ),
+            manualRewards = listOf(
+                ManualRewardEntity(
+                    id = 200L,
+                    rewardType = CardRewardType.POINTS,
+                    rewardName = "LINE POINTS",
+                    amount = 200L,
+                    timestamp = 1_764_970_000_000L,
+                    yearMonth = 202612,
+                    note = "原有餘額",
+                    createdAt = 1_764_970_000_000L
+                ),
+                ManualRewardEntity(
+                    id = 201L,
+                    rewardType = CardRewardType.CASHBACK,
+                    rewardName = "首刷禮",
+                    amount = 150L,
+                    timestamp = 1_764_971_000_000L,
+                    yearMonth = 202612,
+                    note = "活動加碼現金",
+                    createdAt = 1_764_971_000_000L
+                ),
+                ManualRewardEntity(
+                    id = 202L,
+                    rewardType = CardRewardType.POINTS,
+                    rewardName = "LINE POINTS",
+                    amount = -50L,
+                    timestamp = 1_764_972_000_000L,
+                    yearMonth = 202612,
+                    note = "點數兌換",
+                    createdAt = 1_764_972_000_000L
+                )
+            )
+        )
+
+        val encoded = FullBackupSerializer.encode(original)
+        val decoded = FullBackupSerializer.decode(encoded).getOrThrow()
+
+        assertEquals(original, decoded)
+        assertEquals(2, decoded.regularAccountCount)
+        assertEquals(100L, decoded.transactions[0].originalAmount)
+        assertEquals(80L, decoded.transactions[2].originalAmount)
+        assertEquals(3, decoded.manualRewards.size)
+        assertEquals(-50L, decoded.manualRewards[2].amount)
+    }
+
+    @Test
+    fun fullBackup_rejectsInvalidOrUnrelatedJson() {
+        assertTrue(FullBackupSerializer.decode("").isFailure)
+        assertTrue(FullBackupSerializer.decode("{not valid json").isFailure)
+        assertTrue(FullBackupSerializer.decode("""{"hello": "world"}""").isFailure)
+    }
+
+    @Test
+    fun fullBackup_rejectsDeeplyNestedJsonAndSanitizesOutOfRangeFields() {
+        // 超過 32 層巢狀 JSON 必須被安全拒絕，不可造成 StackOverflowError
+        val deepJson = "[".repeat(40) + "0" + "]".repeat(40)
+        assertTrue(FullBackupSerializer.decode(deepJson).isFailure)
+
+        // 異常數值與格式應自動淨化至安全範圍
+        val maliciousJson = """
+            {
+              "accounts": [{"id": 1, "name": "${"A".repeat(120)}", "type": "BANK"}],
+              "paymentCards": [{
+                "id": 2,
+                "name": "測試卡",
+                "cardType": "CREDIT",
+                "lastFourDigits": "12ab3456",
+                "linkedAccountId": 1,
+                "creditLimit": -9999,
+                "rewardType": "POINTS",
+                "rewardRatePercent": 999.5,
+                "rewardName": "${"點".repeat(50)}"
+              }],
+              "stockHoldings": [{
+                "id": 3,
+                "symbol": "0050",
+                "shares": -5.0,
+                "averageCost": -100.0,
+                "lastPrice": -20.0,
+                "exchangeRateToTwd": 0.0
+              }]
+            }
+        """.trimIndent()
+
+        val decoded = FullBackupSerializer.decode(maliciousJson).getOrThrow()
+        assertEquals(60, decoded.accounts.first().name.length)
+        val card = decoded.paymentCards.first()
+        assertEquals("1234", card.lastFourDigits)
+        assertEquals(0L, card.creditLimit)
+        assertEquals(100.0, card.rewardRatePercent, 0.001)
+        assertEquals(24, card.rewardName.length)
+
+        val stock = decoded.stockHoldings.first()
+        assertEquals(0.0, stock.shares, 0.001)
+        assertEquals(0.0, stock.averageCost, 0.001)
+        assertEquals(0.0, stock.lastPrice, 0.001)
+        assertEquals(1.0, stock.exchangeRateToTwd, 0.001)
+    }
+}

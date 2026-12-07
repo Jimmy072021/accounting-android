@@ -1,0 +1,45 @@
+name: Bug 回報
+description: 回報程式異常、閃退、畫面錯位或金額計算誤差
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感謝你回報問題！請**切勿在截圖或描述中貼上個人真實銀行帳號、完整卡號或敏感隱私資料**。
+  - type: textarea
+    id: description
+    attributes:
+      label: 問題描述
+      description: 清楚說明發生了什麼問題，以及原本預期應該發生什麼。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 重現步驟
+      placeholder: |
+        1. 前往「...」畫面
+        2. 點擊「...」按鈕
+        3. 觀察到異常結果
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: App 版本
+      placeholder: 例如：1.0.0
+    validations:
+      required: true
+  - type: input
+    id: device-info
+    attributes:
+      label: 裝置型號與 Android 版本
+      placeholder: 例如：Pixel 8 / Android 15
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 截圖或錯誤紀錄（選填）
+      description: 可直接拖曳截圖（請遮蔽敏感資訊）或貼上 Logcat 堆疊追蹤。

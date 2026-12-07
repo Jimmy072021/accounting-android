@@ -1,0 +1,155 @@
+package com.example.accounting.ui.home
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.accounting.AppContainer
+import com.example.accounting.data.local.AccountType
+import com.example.accounting.data.local.TransactionType
+import com.example.accounting.data.local.model.AccountWithBalance
+import com.example.accounting.data.local.model.TransactionWithDetails
+import com.example.accounting.domain.calculator.MonthlyBalanceSummary
+import com.example.accounting.domain.calculator.RolloverBalanceCalculator
+import com.example.accounting.domain.util.DateAndCurrencyUtils
+import com.example.accounting.domain.util.DateAndCurrencyUtils.toYearMonthInt
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import java.time.LocalDate
+import java.time.YearMonth
+
+data class CashBalanceSummary(
+    val availableCashBalance: Long = 0L,
+    val cashAccountCount: Int = 0,
+    val lockedCashAccountCount: Int = 0
+)
+
+internal fun calculateAvailableCashSummary(accounts: List<AccountWithBalance>): CashBalanceSummary {
+    val cashAccounts = accounts.filter { it.account.type == AccountType.CASH }.ifEmpty {
+        accounts.filter {
+            it.account.type != AccountType.CREDIT_CARD && it.account.name.contains("現金")
+        }
+    }
+    val unlockedCash = cashAccounts.filterNot { it.account.isLocked }
+    return CashBalanceSummary(
+        availableCashBalance = unlockedCash.sumOf { it.currentBalance },
+        cashAccountCount = unlockedCash.size,
+        lockedCashAccountCount = cashAccounts.size - unlockedCash.size
+    )
+}
+
+data class DailyTransactionGroup(
+    val date: LocalDate,
+    val dateLabel: String,
+    val dailyIncome: Long,
+    val dailyExpense: Long,
+    val transactions: List<TransactionWithDetails>
+)
+
+data class HomeUiState(
+    val selectedYearMonth: YearMonth = DateAndCurrencyUtils.currentYearMonth(),
+    val searchQuery: String = "",
+    val isSearchActive: Boolean = false,
+    val balanceSummary: MonthlyBalanceSummary = MonthlyBalanceSummary(),
+    val cashSummary: CashBalanceSummary = CashBalanceSummary(),
+    val dailyGroups: List<DailyTransactionGroup> = emptyList()
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class HomeViewModel(
+    private val appContainer: AppContainer
+) : ViewModel() {
+
+    private val repository = appContainer.repository
+    private val searchQuery = MutableStateFlow("")
+    private val isSearchActive = MutableStateFlow(false)
+
+    private val monthFlow = appContainer.selectedYearMonth
+
+    private val balanceSummaryFlow = monthFlow.flatMapLatest { ym ->
+        val ymInt = ym.toYearMonthInt()
+        combine(
+            repository.observeCarryOverBalanceBefore(ymInt),
+            repository.observeMonthlyAggregate(ymInt)
+        ) { carryOver, aggregate ->
+            RolloverBalanceCalculator.calculate(carryOver, aggregate)
+        }
+    }
+
+    private val cashSummaryFlow = repository.observeAccountsWithBalance()
+        .map(::calculateAvailableCashSummary)
+
+    private val headerSummaryFlow = combine(
+        balanceSummaryFlow,
+        cashSummaryFlow
+    ) { balanceSummary, cashSummary ->
+        balanceSummary to cashSummary
+    }
+
+    private val transactionsFlow = combine(monthFlow, searchQuery) { ym, query ->
+        ym.toYearMonthInt() to query
+    }.flatMapLatest { (ymInt, query) ->
+        repository.observeMonthlyTransactions(ymInt, query)
+    }
+
+    val uiState: StateFlow<HomeUiState> = combine(
+        monthFlow,
+        searchQuery,
+        isSearchActive,
+        headerSummaryFlow,
+        transactionsFlow
+    ) { ym, query, searchOpen, (summary, cashSummary), txList ->
+        val groups = txList
+            .groupBy { DateAndCurrencyUtils.timestampToLocalDate(it.transaction.timestamp) }
+            .entries
+            .sortedByDescending { it.key }
+            .map { (date, items) ->
+                val dayIncome = items
+                    .filter { it.transaction.type == TransactionType.INCOME }
+                    .sumOf { it.transaction.amount }
+                val dayExpense = items
+                    .filter { it.transaction.type == TransactionType.EXPENSE }
+                    .sumOf { it.transaction.amount }
+                DailyTransactionGroup(
+                    date = date,
+                    dateLabel = DateAndCurrencyUtils.formatDateGroupHeader(date),
+                    dailyIncome = dayIncome,
+                    dailyExpense = dayExpense,
+                    transactions = items
+                )
+            }
+
+        HomeUiState(
+            selectedYearMonth = ym,
+            searchQuery = query,
+            isSearchActive = searchOpen,
+            balanceSummary = summary,
+            cashSummary = cashSummary,
+            dailyGroups = groups
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = HomeUiState()
+    )
+
+    fun selectMonth(yearMonth: YearMonth) {
+        appContainer.selectYearMonth(yearMonth)
+    }
+
+    fun toggleSearch() {
+        val next = !isSearchActive.value
+        isSearchActive.value = next
+        if (!next) {
+            searchQuery.value = ""
+        }
+    }
+
+    fun updateSearchQuery(query: String) {
+        searchQuery.value = query
+    }
+}

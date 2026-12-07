@@ -1,0 +1,462 @@
+package com.example.accounting.ui.navigation
+
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.draw.clip
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.accounting.AppContainer
+import com.example.accounting.data.local.model.TransactionWithDetails
+import com.example.accounting.security.AppSecurityPreferences
+import com.example.accounting.security.LegalClauses
+import com.example.accounting.ui.account.AccountScreen
+import com.example.accounting.ui.account.AccountViewModel
+import com.example.accounting.ui.account.AssetSectionTab
+import com.example.accounting.ui.chart.ChartScreen
+import com.example.accounting.ui.chart.ChartViewModel
+import com.example.accounting.ui.components.AddEditTransactionSheet
+import com.example.accounting.ui.components.TransactionEditorViewModel
+import com.example.accounting.ui.home.HomeScreen
+import com.example.accounting.ui.home.HomeViewModel
+import com.example.accounting.ui.recurring.RecurringExpenseSheet
+import com.example.accounting.ui.recurring.RecurringExpenseViewModel
+import com.example.accounting.ui.settings.SettingsScreen
+import com.example.accounting.ui.settings.SettingsViewModel
+import com.example.accounting.ui.theme.AccountingTheme
+import com.example.accounting.ui.viewmodel.AccountingViewModelFactory
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
+
+private val NAV_BAR_AUTO_HIDE_DELAY = 3_500.milliseconds
+
+@Composable
+fun AccountingApp(
+    appContainer: AppContainer,
+    openAddTransactionTrigger: Int = 0,
+    openStocksTrigger: Int = 0
+) {
+    val context = LocalContext.current
+    val ext = AccountingTheme.extendedColors
+    val navController = rememberNavController()
+    val factory = remember(appContainer) { AccountingViewModelFactory(appContainer) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    val homeViewModel: HomeViewModel = viewModel(factory = factory)
+    val chartViewModel: ChartViewModel = viewModel(factory = factory)
+    val accountViewModel: AccountViewModel = viewModel(factory = factory)
+    val settingsViewModel: SettingsViewModel = viewModel(factory = factory)
+    val editorViewModel: TransactionEditorViewModel = viewModel(factory = factory)
+    val recurringViewModel: RecurringExpenseViewModel = viewModel(factory = factory)
+
+    var showTransactionSheet by remember { mutableStateOf(false) }
+    var editingTransaction by remember { mutableStateOf<TransactionWithDetails?>(null) }
+    var showRecurringSheet by remember { mutableStateOf(false) }
+    var isNavBarVisible by remember { mutableStateOf(true) }
+    var navBarRevealNonce by remember { mutableIntStateOf(0) }
+    var showTermsConsentDialog by remember {
+        mutableStateOf(!AppSecurityPreferences.hasAcceptedCurrentTerms(context))
+    }
+
+    val revealNavBar: () -> Unit = {
+        isNavBarVisible = true
+        navBarRevealNonce += 1
+    }
+
+    LaunchedEffect(openAddTransactionTrigger) {
+        if (openAddTransactionTrigger > 0) {
+            editingTransaction = null
+            showTransactionSheet = true
+        }
+    }
+
+    LaunchedEffect(openStocksTrigger) {
+        if (openStocksTrigger > 0) {
+            accountViewModel.selectTab(AssetSectionTab.STOCKS)
+            navController.navigate(AppDestination.ACCOUNT.route) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = true
+            }
+            revealNavBar()
+        }
+    }
+
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route
+    val isHomeRoute = currentRoute == null || currentRoute == AppDestination.HOME.route
+
+    LaunchedEffect(currentRoute) {
+        if (currentRoute != AppDestination.CHART.route) {
+            chartViewModel.closeCategoryDrillDown()
+        }
+    }
+
+    // 導覽列顯示後過 3.5 秒自動收起，避免長期固定遮擋畫面
+    LaunchedEffect(isNavBarVisible, navBarRevealNonce, currentRoute) {
+        if (isNavBarVisible) {
+            delay(NAV_BAR_AUTO_HIDE_DELAY)
+            isNavBarVisible = false
+        }
+    }
+
+    // 往下滑動瀏覽清單時立即收起導覽列；往上回滑時重新喚出並重啟倒數
+    val nestedScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput) {
+                    if (available.y < -18f && isNavBarVisible) {
+                        isNavBarVisible = false
+                    } else if (available.y > 28f && !isNavBarVisible) {
+                        isNavBarVisible = true
+                        navBarRevealNonce += 1
+                    }
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
+    val showMessage: (String) -> Unit = { msg ->
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    val snackbarBottomPadding by animateDpAsState(
+        targetValue = when {
+            isNavBarVisible && isHomeRoute -> 128.dp
+            isNavBarVisible -> 84.dp
+            isHomeRoute -> 84.dp
+            else -> 40.dp
+        },
+        label = "snackbarBottomPadding"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(nestedScrollConnection)
+    ) {
+        NavHost(
+            navController = navController,
+            startDestination = AppDestination.HOME.route,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            composable(AppDestination.HOME.route) {
+                HomeScreen(
+                    viewModel = homeViewModel,
+                    onTransactionClick = { tx ->
+                        editingTransaction = tx
+                        showTransactionSheet = true
+                    },
+                    onOpenRecurring = { showRecurringSheet = true }
+                )
+            }
+            composable(AppDestination.CHART.route) {
+                ChartScreen(
+                    viewModel = chartViewModel,
+                    onShowMessage = showMessage
+                )
+            }
+            composable(AppDestination.ACCOUNT.route) {
+                AccountScreen(
+                    viewModel = accountViewModel,
+                    onTransactionClick = { tx ->
+                        editingTransaction = tx
+                        showTransactionSheet = true
+                    },
+                    onShowMessage = showMessage
+                )
+            }
+            composable(AppDestination.SETTINGS.route) {
+                SettingsScreen(
+                    viewModel = settingsViewModel,
+                    onShowMessage = showMessage,
+                    onOpenRecurring = { showRecurringSheet = true }
+                )
+            }
+        }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = snackbarBottomPadding, start = 16.dp, end = 16.dp)
+        )
+
+        FloatingCapsuleBottomBar(
+            currentRoute = currentRoute,
+            showAddButton = isHomeRoute,
+            isNavBarVisible = isNavBarVisible,
+            onRevealNavBar = revealNavBar,
+            onNavigate = { destination ->
+                if (destination == AppDestination.CHART) {
+                    chartViewModel.closeCategoryDrillDown()
+                }
+                navController.navigate(destination.route) {
+                    popUpTo(navController.graph.findStartDestination().id) {
+                        saveState = true
+                    }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+                revealNavBar()
+            },
+            onAddClick = {
+                editingTransaction = null
+                showTransactionSheet = true
+            },
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
+    }
+
+    if (showTransactionSheet) {
+        AddEditTransactionSheet(
+            viewModel = editorViewModel,
+            editingTransaction = editingTransaction,
+            onDismiss = {
+                showTransactionSheet = false
+                editingTransaction = null
+            },
+            onSaved = { message ->
+                showTransactionSheet = false
+                editingTransaction = null
+                showMessage(message)
+            }
+        )
+    }
+
+    if (showRecurringSheet) {
+        RecurringExpenseSheet(
+            viewModel = recurringViewModel,
+            onDismiss = { showRecurringSheet = false },
+            onShowMessage = showMessage
+        )
+    }
+
+    var previewLegalType by remember { mutableStateOf<String?>(null) }
+
+    if (showTermsConsentDialog) {
+        AlertDialog(
+            onDismissRequest = { /* 需明確閱讀並點擊同意 */ },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(24.dp),
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Security,
+                    contentDescription = null,
+                    tint = ext.sageDark,
+                    modifier = Modifier.size(30.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "隱私安全政策與免責條款 (v${AppSecurityPreferences.CURRENT_TERMS_VERSION})",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "為保障您的帳務隱私與使用權益，請於使用前先瞭解以下重要條款：",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = ext.sageLight.copy(alpha = 0.45f)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            LegalClauses.firstLaunchHighlights.forEach { item ->
+                                Text(
+                                    text = "• $item",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = ext.contentCard,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(50))
+                                .clickable { previewLegalType = "privacy" }
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "閱讀完整隱私政策",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = ext.sageDark
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = ext.contentCard,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(50))
+                                .clickable { previewLegalType = "disclaimer" }
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "閱讀完整免責條款",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = ext.sageDark
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = "更新日期：${LegalClauses.LAST_UPDATED} · 日後隨時可於「設定 → 隱私、安全與條款」查閱完整內容，並可開啟「防截圖與切換畫面隱藏」。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        AppSecurityPreferences.markCurrentTermsAccepted(context)
+                        showTermsConsentDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ext.headerBackground,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Text("我已審閱並同意")
+                }
+            }
+        )
+    }
+
+    if (previewLegalType != null) {
+        val isPrivacy = previewLegalType == "privacy"
+        val sections = if (isPrivacy) {
+            LegalClauses.privacyAndSecuritySections
+        } else {
+            LegalClauses.financialDisclaimerSections
+        }
+        AlertDialog(
+            onDismissRequest = { previewLegalType = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(24.dp),
+            title = {
+                Text(
+                    text = if (isPrivacy) "隱私權與本機資料安全政策" else "投資、回饋與免責條款",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    sections.forEach { section ->
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = section.title,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = ext.sageDark
+                            )
+                            section.bullets.forEach { bullet ->
+                                Text(
+                                    text = "• $bullet",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = "條款版本：v${AppSecurityPreferences.CURRENT_TERMS_VERSION} · 更新日期：${LegalClauses.LAST_UPDATED}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { previewLegalType = null }) {
+                    Text("返回", color = ext.sageDark)
+                }
+            }
+        )
+    }
+}

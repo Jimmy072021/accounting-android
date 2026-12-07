@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 討論區與記帳技巧交流（Discussions）
+    url: https://github.com/Jimmy072021/accounting-android/discussions
+    about: 有使用疑問、回饋設定交流或點子討論，歡迎先來這裡發問！
+  - name: 安全性漏洞私密回報（Security Policy）
+    url: https://github.com/Jimmy072021/accounting-android/blob/main/SECURITY.md
+    about: 發現安全或隱私漏洞請勿公開張貼，請依安全性政策私下回報。

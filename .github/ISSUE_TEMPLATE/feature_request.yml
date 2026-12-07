@@ -1,0 +1,26 @@
+name: 功能建議
+description: 提出新功能想法或介面使用體驗改善建議
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解決的使用情境
+      description: 說明你在日常記帳、卡片管理或資產追蹤時遇到什麼不便？
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: 期望的功能或設計方式
+      description: 說明你希望 App 如何呈現或運作。
+    validations:
+      required: true
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: 是否願意協助測試或提交 PR？
+      options:
+        - label: 我願意協助測試此功能的測試版
+        - label: 我有興趣協助提交 Pull Request

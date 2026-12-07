@@ -1,0 +1,36 @@
+name: 台灣銀行卡片回饋／排除規則更新
+description: 回報發卡銀行權益異動、新增卡片範本或新增不回饋排除通路
+title: "[Card Rule]: "
+labels: ["card-rules"]
+body:
+  - type: dropdown
+    id: rule-type
+    attributes:
+      label: 更新類型
+      options:
+        - 新增卡片回饋範本（card_presets.json）
+        - 更新既有卡片回饋率／門檻
+        - 新增或修正不回饋排除規則（reward_exclusions.json）
+    validations:
+      required: true
+  - type: input
+    id: bank-name
+    attributes:
+      label: 發卡銀行與卡片名稱
+      placeholder: 例如：國泰世華（013）CUBE 信用卡
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: 權益內容或變更細節
+      placeholder: 例如：基本回饋率、點數名稱、單筆／整月計算方式、排除通路與生效日期
+    validations:
+      required: true
+  - type: input
+    id: source-url
+    attributes:
+      label: 銀行官方公告連結
+      placeholder: https://...
+    validations:
+      required: true

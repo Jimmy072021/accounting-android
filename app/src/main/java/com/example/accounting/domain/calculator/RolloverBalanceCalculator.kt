@@ -1,0 +1,104 @@
+package com.example.accounting.domain.calculator
+
+import com.example.accounting.data.local.model.MonthlyAggregate
+import java.time.LocalDate
+import java.time.YearMonth
+import kotlin.math.abs
+import kotlin.math.roundToLong
+
+data class MonthlyBalanceSummary(
+    val carryOverBalance: Long = 0L,        // 上月滾存結餘 C_{M-1}
+    val totalIncome: Long = 0L,             // 本月總收入 I_M
+    val livingAllowanceIncome: Long = 0L,   // 本月生活費收入 I_{M,生活費}
+    val otherIncome: Long = 0L,             // 本月其他收入（如打工、其他）
+    val totalExpense: Long = 0L,            // 本月總支出 E_M
+    val monthlyNet: Long = 0L,              // 當月淨收支 N_M = I_M - E_M
+    val availableFunds: Long = 0L,          // 本月可用總資金 A_M = C_{M-1} + I_M
+    val cumulativeBalance: Long = 0L,       // 本月累積可用結餘 B_M = C_{M-1} + I_M - E_M
+    val spentProgress: Float = 0f,          // 支出進度條比例 [0f, 1f]
+    val isOverdraft: Boolean = false,       // 是否透支 (B_M < 0)
+    val overdraftAmount: Long = 0L          // 透支金額 |B_M| (未透支為 0)
+)
+
+data class DailyExpenseSummary(
+    val totalExpense: Long = 0L,
+    val dailyAverage: Long = 0L,            // 平均每日花費（當月依已過天數，非當月依全月天數）
+    val fullMonthAverage: Long = 0L,        // 依全月總天數均攤的每日花費
+    val effectiveDays: Int = 1,             // 實際作為分母的天數
+    val daysInMonth: Int = 30,              // 該月總天數
+    val isCurrentMonth: Boolean = false     // 是否為進行中的當月
+)
+
+object RolloverBalanceCalculator {
+
+    fun calculate(
+        carryOverBalance: Long,
+        monthlyAggregate: MonthlyAggregate
+    ): MonthlyBalanceSummary {
+        val totalIncome = monthlyAggregate.totalIncome
+        val totalExpense = monthlyAggregate.totalExpense
+        val monthlyNet = totalIncome - totalExpense
+        val availableFunds = carryOverBalance + totalIncome
+        val cumulativeBalance = availableFunds - totalExpense
+        val isOverdraft = cumulativeBalance < 0L
+        val overdraftAmount = if (isOverdraft) abs(cumulativeBalance) else 0L
+
+        val spentProgress = when {
+            totalExpense <= 0L -> 0f
+            availableFunds <= 0L -> 1f
+            else -> (totalExpense.toFloat() / availableFunds.toFloat()).coerceIn(0f, 1f)
+        }
+
+        return MonthlyBalanceSummary(
+            carryOverBalance = carryOverBalance,
+            totalIncome = totalIncome,
+            livingAllowanceIncome = monthlyAggregate.livingAllowanceIncome,
+            otherIncome = monthlyAggregate.otherIncome,
+            totalExpense = totalExpense,
+            monthlyNet = monthlyNet,
+            availableFunds = availableFunds,
+            cumulativeBalance = cumulativeBalance,
+            spentProgress = spentProgress,
+            isOverdraft = isOverdraft,
+            overdraftAmount = overdraftAmount
+        )
+    }
+
+    /**
+     * 計算指定月份的「平均每日花費」：
+     * - 當月：以今天為止已過天數（dayOfMonth）作為分母，同時提供全月總天數均攤值。
+     * - 歷史月 / 未來月：以該月總天數（28/29/30/31 天）作為分母。
+     */
+    fun calculateDailyAverage(
+        totalExpense: Long,
+        yearMonth: YearMonth,
+        today: LocalDate = LocalDate.now()
+    ): DailyExpenseSummary {
+        val safeExpense = totalExpense.coerceAtLeast(0L)
+        val daysInMonth = yearMonth.lengthOfMonth().coerceAtLeast(1)
+        val isCurrentMonth = yearMonth == YearMonth.from(today)
+        val effectiveDays = if (isCurrentMonth) {
+            today.dayOfMonth.coerceIn(1, daysInMonth)
+        } else {
+            daysInMonth
+        }
+        val dailyAverage = if (safeExpense <= 0L) {
+            0L
+        } else {
+            (safeExpense.toDouble() / effectiveDays.toDouble()).roundToLong()
+        }
+        val fullMonthAverage = if (safeExpense <= 0L) {
+            0L
+        } else {
+            (safeExpense.toDouble() / daysInMonth.toDouble()).roundToLong()
+        }
+        return DailyExpenseSummary(
+            totalExpense = safeExpense,
+            dailyAverage = dailyAverage,
+            fullMonthAverage = fullMonthAverage,
+            effectiveDays = effectiveDays,
+            daysInMonth = daysInMonth,
+            isCurrentMonth = isCurrentMonth
+        )
+    }
+}

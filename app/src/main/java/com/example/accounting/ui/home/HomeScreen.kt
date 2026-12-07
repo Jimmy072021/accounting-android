@@ -1,0 +1,550 @@
+package com.example.accounting.ui.home
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.EventRepeat
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.accounting.data.local.model.TransactionWithDetails
+import com.example.accounting.domain.calculator.MonthlyBalanceSummary
+import com.example.accounting.domain.util.DateAndCurrencyUtils
+import com.example.accounting.ui.components.MonthPickerDialog
+import com.example.accounting.ui.components.TransactionListItem
+import com.example.accounting.ui.theme.AccountingTheme
+
+@Composable
+fun HomeScreen(
+    viewModel: HomeViewModel,
+    onTransactionClick: (TransactionWithDetails) -> Unit,
+    onOpenRecurring: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    var showMonthPicker by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        HomeMorandiHeader(
+            uiState = uiState,
+            onMonthClick = { showMonthPicker = true },
+            onOpenRecurring = onOpenRecurring,
+            onToggleSearch = viewModel::toggleSearch,
+            onSearchChange = viewModel::updateSearchQuery
+        )
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 16.dp,
+                bottom = 148.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item(key = "rollover_progress_card") {
+                RolloverProgressCard(summary = uiState.balanceSummary)
+            }
+
+            if (uiState.dailyGroups.isEmpty()) {
+                item(key = "empty_transactions") {
+                    EmptyTransactionsCard(
+                        hasSearchQuery = uiState.searchQuery.isNotBlank(),
+                        monthLabel = DateAndCurrencyUtils.formatYearMonthFull(uiState.selectedYearMonth)
+                    )
+                }
+            } else {
+                uiState.dailyGroups.forEach { group ->
+                    item(key = "day_${group.date}") {
+                        DailyTransactionGroupCard(
+                            group = group,
+                            onTransactionClick = onTransactionClick
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showMonthPicker) {
+        MonthPickerDialog(
+            currentSelection = uiState.selectedYearMonth,
+            onDismiss = { showMonthPicker = false },
+            onMonthSelected = viewModel::selectMonth
+        )
+    }
+}
+
+@Composable
+private fun HomeMorandiHeader(
+    uiState: HomeUiState,
+    onMonthClick: () -> Unit,
+    onOpenRecurring: () -> Unit,
+    onToggleSearch: () -> Unit,
+    onSearchChange: (String) -> Unit
+) {
+    val ext = AccountingTheme.extendedColors
+    val summary = uiState.balanceSummary
+    val cashSummary = uiState.cashSummary
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
+            .background(ext.headerBackground)
+            .statusBarsPadding()
+            .padding(top = 12.dp, bottom = 20.dp)
+    ) {
+        // 頂部列：月份選擇器 + 固定開支快捷 + 搜尋按鈕
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(ext.translucentCard)
+                    .clickable(onClick = onMonthClick)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = DateAndCurrencyUtils.formatMonthChip(uiState.selectedYearMonth),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = Color.White
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "切換月份",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(ext.translucentCard)
+                        .clickable(onClick = onOpenRecurring)
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.EventRepeat,
+                        contentDescription = "固定開支與訂閱費",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "固定開支",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White
+                    )
+                }
+
+                IconButton(
+                    onClick = onToggleSearch,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(ext.translucentCard)
+                ) {
+                    Icon(
+                        imageVector = if (uiState.isSearchActive) Icons.Rounded.Close else Icons.Rounded.Search,
+                        contentDescription = if (uiState.isSearchActive) "關閉搜尋" else "搜尋交易",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = uiState.isSearchActive) {
+            OutlinedTextField(
+                value = uiState.searchQuery,
+                onValueChange = onSearchChange,
+                placeholder = {
+                    Text(
+                        text = "搜尋備註、分類或帳戶...",
+                        color = Color.White.copy(alpha = 0.78f)
+                    )
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    cursorColor = Color.White,
+                    focusedBorderColor = Color.White.copy(alpha = 0.7f),
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.35f),
+                    focusedContainerColor = ext.translucentCard,
+                    unfocusedContainerColor = ext.translucentCard
+                )
+            )
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // 頂部精簡雙摘要卡片：本月支出 / 目前手上現金
+        val cashSubtext = when {
+            cashSummary.cashAccountCount > 1 -> "共 ${cashSummary.cashAccountCount} 個現金帳戶合計"
+            cashSummary.cashAccountCount == 1 && cashSummary.lockedCashAccountCount > 0 -> "未鎖定現金帳戶餘額"
+            cashSummary.cashAccountCount == 1 -> "現金帳戶即時餘額"
+            cashSummary.lockedCashAccountCount > 0 -> "現金帳戶目前皆已鎖定"
+            else -> "尚未建立現金帳戶"
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            TranslucentSummaryCard(
+                title = "本月支出",
+                amount = DateAndCurrencyUtils.formatAmount(summary.totalExpense),
+                subtext = "僅計入本月實際花費",
+                modifier = Modifier.weight(1f)
+            )
+            TranslucentSummaryCard(
+                title = "目前手上現金",
+                amount = DateAndCurrencyUtils.formatAmount(cashSummary.availableCashBalance),
+                subtext = cashSubtext,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TranslucentSummaryCard(
+    title: String,
+    amount: String,
+    subtext: String,
+    modifier: Modifier = Modifier
+) {
+    val ext = AccountingTheme.extendedColors
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(ext.translucentCard)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White.copy(alpha = 0.88f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = amount,
+            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = subtext,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.8f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun RolloverProgressCard(
+    summary: MonthlyBalanceSummary
+) {
+    val ext = AccountingTheme.extendedColors
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = ext.contentCard,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "當月結餘進度（含跨月滾存）",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (summary.isOverdraft) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(ext.expense.copy(alpha = 0.16f))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "透支 ${DateAndCurrencyUtils.formatAmount(summary.overdraftAmount, false)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = ext.expense
+                        )
+                    }
+                } else {
+                    val remainingPercent = ((1f - summary.spentProgress) * 100f).toInt()
+                    Text(
+                        text = "剩餘 $remainingPercent%",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = ext.sageDark
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // 進度條
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(ext.sageLight)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(summary.spentProgress)
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (summary.isOverdraft) ext.expense else ext.headerBackground)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // 滾存明細公式呈現
+            RolloverBreakdownRow(
+                label = "上月滾存結餘",
+                value = DateAndCurrencyUtils.formatAmount(summary.carryOverBalance),
+                valueColor = if (summary.carryOverBalance < 0) ext.expense else MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            RolloverBreakdownRow(
+                label = "+ 本月生活費收入",
+                value = DateAndCurrencyUtils.formatAmount(summary.livingAllowanceIncome),
+                valueColor = ext.income
+            )
+            if (summary.otherIncome > 0L) {
+                Spacer(modifier = Modifier.height(6.dp))
+                RolloverBreakdownRow(
+                    label = "+ 本月其他收入",
+                    value = DateAndCurrencyUtils.formatAmount(summary.otherIncome),
+                    valueColor = ext.income
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            RolloverBreakdownRow(
+                label = "- 本月總支出",
+                value = DateAndCurrencyUtils.formatAmount(summary.totalExpense),
+                valueColor = ext.expense
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+            HorizontalDivider(color = ext.subtleDivider, thickness = 1.dp)
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "本月累積可用結餘",
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = DateAndCurrencyUtils.formatAmount(summary.cumulativeBalance),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = if (summary.isOverdraft) ext.expense else ext.sageDark
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RolloverBreakdownRow(
+    label: String,
+    value: String,
+    valueColor: Color
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = valueColor
+        )
+    }
+}
+
+@Composable
+private fun DailyTransactionGroupCard(
+    group: DailyTransactionGroup,
+    onTransactionClick: (TransactionWithDetails) -> Unit
+) {
+    val ext = AccountingTheme.extendedColors
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = group.dateLabel,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (group.dailyIncome > 0L) {
+                    Text(
+                        text = "收 +${DateAndCurrencyUtils.formatAmount(group.dailyIncome, false)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ext.income
+                    )
+                }
+                if (group.dailyExpense > 0L) {
+                    Text(
+                        text = "支 -${DateAndCurrencyUtils.formatAmount(group.dailyExpense, false)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ext.expense
+                    )
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = ext.contentCard,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                group.transactions.forEachIndexed { index, tx ->
+                    TransactionListItem(
+                        item = tx,
+                        onClick = { onTransactionClick(tx) }
+                    )
+                    if (index < group.transactions.lastIndex) {
+                        HorizontalDivider(
+                            color = ext.subtleDivider,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyTransactionsCard(
+    hasSearchQuery: Boolean,
+    monthLabel: String
+) {
+    val ext = AccountingTheme.extendedColors
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = ext.contentCard,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 36.dp, horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = if (hasSearchQuery) "找不到符合條件的紀錄" else "$monthLabel 尚無交易明細",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = if (hasSearchQuery) {
+                    "請嘗試其他分類、帳戶或備註關鍵字"
+                } else {
+                    "點擊下方「+ 記一筆」記錄生活費或日常開銷"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
