@@ -31,7 +31,7 @@
 
 ## 介面預覽（Screenshots）
 
-> 建議將使用 `samples/demo_backup.json` 拍攝的螢幕截圖放至 `docs/screenshots/`，並取消註解下方表格：
+
 
 <!--
 | 首頁與收支總覽 | 莫蘭迪圓餅圖表 | 帳戶、卡片與回饋 | 台美股損益追蹤 |
