@@ -1,5 +1,9 @@
 package com.example.accounting.ui.navigation
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -53,6 +57,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.accounting.AppContainer
 import com.example.accounting.data.local.model.TransactionWithDetails
+import com.example.accounting.notification.DailyReminderNotifier
 import com.example.accounting.security.AppSecurityPreferences
 import com.example.accounting.security.LegalClauses
 import com.example.accounting.ui.account.AccountScreen
@@ -103,6 +108,22 @@ fun AccountingApp(
     var navBarRevealNonce by remember { mutableIntStateOf(0) }
     var showTermsConsentDialog by remember {
         mutableStateOf(!AppSecurityPreferences.hasAcceptedCurrentTerms(context))
+    }
+
+    val startupNotificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { /* 系統授權結果由系統保存，實際排程提醒仍由設定頁開關控制 */ }
+
+    // 首次開啟 App（完成隱私條款確認後）自動跳出 Android 系統通知權限詢問視窗（僅詢問一次）
+    LaunchedEffect(showTermsConsentDialog) {
+        if (!showTermsConsentDialog &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !DailyReminderNotifier.hasNotificationPermission(context) &&
+            !AppSecurityPreferences.hasRequestedNotificationPermission(context)
+        ) {
+            AppSecurityPreferences.markNotificationPermissionRequested(context)
+            startupNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     val revealNavBar: () -> Unit = {
