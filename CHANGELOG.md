@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-08
+
+### Added
+- 新增獨立公開版隱私權政策 [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md)，並於設定頁與 README 補齊 Gemini 生成 App 圖示來源說明。
+- 開啟 Room Database Schema 匯出追蹤（`app/schemas/`），提升後續資料庫升級維護安全性。
+
+### Changed
+- 每日股票損益定時推播改由 `WorkManager`（`StockPnlReportWorker`）於背景更新報價並發送通知，消除廣播接收器逾時（ANR）風險。
+- 冷啟動時將規則與卡片快取 JSON 載入移出主執行緒，優化啟動流暢度。
+- 每日記帳提醒與股票損益通知預設套用鎖定畫面隱私模式（`VISIBILITY_PRIVATE`），未解鎖前隱藏敏感金額與個股明細。
+- 精準對齊 [`LegalClauses.kt`](app/src/main/java/com/example/accounting/security/LegalClauses.kt) 雲端備份範圍、首次通知授權與第三方報價來源免責條款。
+
 ## [1.0.1] - 2026-12-07
 
 ### Added
