@@ -118,7 +118,7 @@ cd accounting-android
 
 - 本程式僅為個人日常收支紀錄與資產試算輔助工具，**不構成任何投資建議、稅務或會計憑證**。
 - 股價、匯率、稅費與信用卡回饋金額均為輔助試算值，實際金額請一律以各證券商與發卡銀行之正式帳單為準。
-- 完整隱私權與免責條款請參閱 App 內建之 [`LegalClauses.kt`](app/src/main/java/com/example/accounting/security/LegalClauses.kt) 與 [`SECURITY.md`](SECURITY.md)。
+- 完整隱私權政策與安全說明請參閱 [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md)、[`SECURITY.md`](SECURITY.md) 及 App 內建之 [`LegalClauses.kt`](app/src/main/java/com/example/accounting/security/LegalClauses.kt)。
 
 ---
 

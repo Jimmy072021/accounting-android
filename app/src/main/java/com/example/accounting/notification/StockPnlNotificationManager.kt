@@ -248,12 +248,22 @@ object StockPnlNotifier {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val publicNotification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_reminder)
+            .setContentTitle(if (isTest) "【測試】每日股票損益通知" else "每日股票損益已更新")
+            .setContentText("解鎖手機即可查看今日持股損益與報酬率")
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(true)
+            .build()
+
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_reminder)
             .setContentTitle(formatted.title)
             .setContentText(formatted.shortBody)
             .setStyle(NotificationCompat.BigTextStyle().bigText(formatted.expandedBody))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicNotification)
             .setAutoCancel(true)
             .setContentIntent(contentPendingIntent)
             .build()

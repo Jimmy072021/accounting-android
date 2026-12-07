@@ -66,13 +66,13 @@ class AccountingApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
-        container.rewardExclusionRuleManager.loadCachedRules()
-        container.cardPresetSyncManager.loadCachedCatalog()
         DailyReminderNotifier.ensureChannel(this)
         DailyReminderScheduler.rescheduleIfEnabled(this)
         StockPnlNotifier.ensureChannel(this)
         StockPnlScheduler.rescheduleIfEnabled(this)
         applicationScope.launch {
+            container.rewardExclusionRuleManager.loadCachedRules()
+            container.cardPresetSyncManager.loadCachedCatalog()
             container.repository.ensureSeeded()
             runInitialSubcategoryNoteBackfillIfNeeded()
             container.repository.processDueRecurringExpenses()

@@ -2081,6 +2081,13 @@ private fun DailyReminderCard(
                     }
                 }
             }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "受系統省電模式影響，實際提醒時間可能略有誤差；鎖定畫面預設隱藏支出金額。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
@@ -2311,6 +2318,13 @@ private fun StockPnlReminderCard(
                     }
                 }
             }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "受系統省電模式影響，實際推播時間可能略有誤差；鎖定畫面預設隱藏損益金額與個股明細。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

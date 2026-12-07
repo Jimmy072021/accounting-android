@@ -36,7 +36,7 @@ import com.example.accounting.data.local.entity.TransactionEntity
         ManualRewardEntity::class
     ],
     version = 14,
-    exportSchema = false
+    exportSchema = true
 )
 @TypeConverters(Converters::class)
 abstract class AccountingDatabase : RoomDatabase() {
