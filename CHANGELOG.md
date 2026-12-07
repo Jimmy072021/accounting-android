@@ -4,10 +4,13 @@
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-07
+
 ### Added
-- 補齊開源專案基礎建設（`README.md`、`LICENSE`、`CONTRIBUTING.md`、`SECURITY.md`、GitHub Issue/PR 模板與 GitHub Actions CI/Release 工作流）。
-- 新增 `samples/` 示範帳務備份檔與遠端規則檔格式範例，並加入自動化單元測試驗證範例檔格式。
-- `app/build.gradle.kts` 支援透過 `keystore.properties` 或環境變數注入正式簽章，同時維持本機免金鑰可編譯。
+- 首次開啟 App 完成隱私條款確認後，自動跳出 Android 系統原生通知權限授權視窗（Android 13+，僅詢問一次）。
+
+### Fixed
+- 優化回饋專區與卡片回饋卡片的自適應排版（上下分層與 `FlowRow` 自動換行），修正小螢幕或大字體下長點數名稱（如 `LINE POINTS`）重疊與斷詞換行問題。
 
 ## [1.0.0] - 2026-12-07
 
