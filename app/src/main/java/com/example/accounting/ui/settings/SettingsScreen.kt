@@ -5,14 +5,10 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,54 +20,32 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ShowChart
-import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Backup
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EventRepeat
-import androidx.compose.material.icons.rounded.Gavel
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.NotificationsOff
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Restore
-import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TimePicker
-import androidx.compose.material3.TimePickerDefaults
-import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -79,33 +53,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.accounting.data.backup.BackupCrypto
 import com.example.accounting.data.backup.FullBackupSerializer
 import com.example.accounting.data.backup.FullBackupSnapshot
 import com.example.accounting.data.local.CategoryType
 import com.example.accounting.data.local.entity.CategoryEntity
-import com.example.accounting.data.local.entity.SubcategoryEntity
 import com.example.accounting.domain.util.DateAndCurrencyUtils
-import com.example.accounting.notification.DailyReminderConfig
 import com.example.accounting.notification.DailyReminderNotifier
 import com.example.accounting.notification.DailyReminderPreferences
 import com.example.accounting.notification.StockPnlNotifier
-import com.example.accounting.notification.StockPnlReminderConfig
 import com.example.accounting.notification.StockPnlReminderPreferences
-import com.example.accounting.security.LegalClauseSection
+import com.example.accounting.security.AppLockHelper
+import com.example.accounting.security.BiometricBackupVault
 import com.example.accounting.security.LegalClauses
 import com.example.accounting.ui.theme.AccountingTheme
-import com.example.accounting.ui.theme.IconRegistry
-import com.example.accounting.ui.theme.MorandiColorHexOptions
-import com.example.accounting.widget.WidgetTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -131,6 +97,13 @@ fun SettingsScreen(
     var managingSubcategoriesCategory by remember { mutableStateOf<CategoryEntity?>(null) }
     var resetConfirmStep by remember { mutableIntStateOf(0) }
     var resetConfirmInput by remember { mutableStateOf("") }
+    var showBackupExportOptionDialog by remember { mutableStateOf(false) }
+    var biometricVaultAvailable by remember { mutableStateOf(BiometricBackupVault.canUseBiometricVault(context)) }
+    var hasSavedBiometricPassword by remember { mutableStateOf(BiometricBackupVault.hasSavedPassword(context)) }
+    var pendingExportPassword by remember { mutableStateOf<String?>(null) }
+    var pendingEncryptedBackupRaw by remember { mutableStateOf<String?>(null) }
+    var decryptErrorMessage by remember { mutableStateOf<String?>(null) }
+    var isDecryptingBackup by remember { mutableStateOf(false) }
     var pendingRestoreBackup by remember { mutableStateOf<FullBackupSnapshot?>(null) }
     var activeLegalDialog by remember { mutableStateOf<String?>(null) }
     var reminderConfig by remember { mutableStateOf(DailyReminderPreferences.getConfig(context)) }
@@ -174,17 +147,35 @@ fun SettingsScreen(
     val exportFullBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
+        val passwordToUse = pendingExportPassword
+        pendingExportPassword = null
         if (uri != null) {
             scope.launch {
                 runCatching {
-                    val json = viewModel.buildFullBackupJson()
+                    val plainJson = viewModel.buildFullBackupJson()
+                    val outputContent = if (passwordToUse != null) {
+                        val pwdChars = passwordToUse.toCharArray()
+                        try {
+                            withContext(Dispatchers.Default) {
+                                BackupCrypto.encrypt(plainJson, pwdChars).getOrThrow()
+                            }
+                        } finally {
+                            pwdChars.fill('\u0000')
+                        }
+                    } else {
+                        plainJson
+                    }
                     withContext(Dispatchers.IO) {
                         context.contentResolver.openOutputStream(uri)?.use { stream ->
-                            stream.write(json.toByteArray(Charsets.UTF_8))
+                            stream.write(outputContent.toByteArray(Charsets.UTF_8))
                         } ?: error("無法開啟輸出檔案")
                     }
                 }.onSuccess {
-                    viewModel.notifyMessage("已成功建立完整備份（含帳戶、卡片、股票、分類與明細）")
+                    if (passwordToUse != null) {
+                        viewModel.notifyMessage("已成功建立加密完整備份（AES-256-GCM）")
+                    } else {
+                        viewModel.notifyMessage("已成功建立完整備份（含帳戶、卡片、股票、分類與明細）")
+                    }
                 }.onFailure {
                     viewModel.notifyMessage("完整備份失敗：${it.message}")
                 }
@@ -216,9 +207,20 @@ fun SettingsScreen(
                             out.toString(Charsets.UTF_8.name())
                         } ?: error("無法讀取所選檔案")
                     }
-                    viewModel.parseFullBackupJson(raw).getOrThrow()
-                }.onSuccess { snapshot ->
-                    pendingRestoreBackup = snapshot
+                    if (BackupCrypto.isEncryptedBackup(raw)) {
+                        raw to null
+                    } else {
+                        null to viewModel.parseFullBackupJson(raw).getOrThrow()
+                    }
+                }.onSuccess { (encryptedRaw, snapshot) ->
+                    if (encryptedRaw != null) {
+                        biometricVaultAvailable = BiometricBackupVault.canUseBiometricVault(context)
+                        hasSavedBiometricPassword = BiometricBackupVault.hasSavedPassword(context)
+                        pendingEncryptedBackupRaw = encryptedRaw
+                        decryptErrorMessage = null
+                    } else if (snapshot != null) {
+                        pendingRestoreBackup = snapshot
+                    }
                 }.onFailure {
                     viewModel.notifyMessage("讀取備份失敗：${it.message}")
                 }
@@ -301,6 +303,14 @@ fun SettingsScreen(
                 WidgetThemePickerCard(
                     selectedTheme = uiState.selectedTheme,
                     onSelectTheme = { theme -> viewModel.selectTheme(theme) }
+                )
+            }
+
+            // 區塊 0.25：底部導覽列自動縮起設定
+            item(key = "nav_bar_auto_hide") {
+                NavBarAutoHideCard(
+                    selectedOption = uiState.navBarAutoHideOption,
+                    onSelectOption = viewModel::selectNavBarAutoHideOption
                 )
             }
 
@@ -573,14 +583,15 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        // 完整備份 (JSON)
+                        // 完整備份 (JSON — 支援明文、AES-256-GCM 密碼加密與指紋快捷記憶)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
                                 .clickable {
-                                    val stamp = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"))
-                                    exportFullBackupLauncher.launch("accounting_full_backup_$stamp.json")
+                                    biometricVaultAvailable = BiometricBackupVault.canUseBiometricVault(context)
+                                    hasSavedBiometricPassword = BiometricBackupVault.hasSavedPassword(context)
+                                    showBackupExportOptionDialog = true
                                 }
                                 .padding(vertical = 12.dp, horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -607,7 +618,7 @@ fun SettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "一次備份銀行帳戶、股票、卡片、大/小分類、固定開支與所有明細（可存至 Google 雲端硬碟）",
+                                    text = "一次備份帳戶、股票、卡片、分類與明細，支援 AES-256 密碼加密與指紋快捷加密",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -616,7 +627,7 @@ fun SettingsScreen(
 
                         HorizontalDivider(color = ext.subtleDivider, modifier = Modifier.padding(vertical = 4.dp))
 
-                        // 從完整備份還原 (JSON)
+                        // 從完整備份還原 (JSON — 自動偵測加密或明文格式)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -649,7 +660,7 @@ fun SettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "選取手機或 Google 雲端硬碟中的備份檔，一鍵還原完整帳本",
+                                    text = "選取明文或密碼加密備份檔，自動偵測格式並一鍵還原完整帳本",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -747,6 +758,27 @@ fun SettingsScreen(
             // 區塊 3：隱私、安全與免責條款
             item(key = "security_and_legal") {
                 SecurityAndLegalCard(
+                    appLockEnabled = uiState.appLockEnabled,
+                    onToggleAppLock = { turnOn ->
+                        val activity = AppLockHelper.findFragmentActivity(context)
+                        if (activity == null) {
+                            viewModel.notifyMessage("目前畫面無法啟動生物辨識驗證，請重新開啟 App 再試")
+                        } else if (!AppLockHelper.canAuthenticate(context)) {
+                            viewModel.notifyMessage("請先於手機系統設定指紋、臉部辨識或螢幕鎖定密碼後再開啟")
+                        } else {
+                            AppLockHelper.authenticate(
+                                activity = activity,
+                                title = if (turnOn) "開啟 App 生物辨識鎖" else "關閉 App 生物辨識鎖",
+                                subtitle = if (turnOn) {
+                                    "驗證身分後將啟用啟動與背景重鎖保護"
+                                } else {
+                                    "請先驗證身分以確認關閉保護鎖"
+                                },
+                                onSuccess = { viewModel.setAppLockEnabled(turnOn) },
+                                onError = { err -> viewModel.notifyMessage("驗證失敗：$err") }
+                            )
+                        }
+                    },
                     screenPrivacyEnabled = uiState.screenPrivacyEnabled,
                     onToggleScreenPrivacy = viewModel::setScreenPrivacyEnabled,
                     onOpenPrivacyPolicy = { activeLegalDialog = "privacy" },
@@ -754,6 +786,137 @@ fun SettingsScreen(
                 )
             }
         }
+    }
+
+    if (showBackupExportOptionDialog) {
+        BackupExportOptionDialog(
+            biometricAvailable = biometricVaultAvailable,
+            hasSavedBiometricPassword = hasSavedBiometricPassword,
+            onDismiss = { showBackupExportOptionDialog = false },
+            onExportPlaintext = {
+                showBackupExportOptionDialog = false
+                pendingExportPassword = null
+                val stamp = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"))
+                exportFullBackupLauncher.launch("accounting_full_backup_$stamp.json")
+            },
+            onExportWithSavedBiometric = {
+                val activity = AppLockHelper.findFragmentActivity(context)
+                if (activity == null) {
+                    viewModel.notifyMessage("無法取得驗證畫面，請改用手動輸入密碼")
+                    return@BackupExportOptionDialog
+                }
+                BiometricBackupVault.unlockPasswordWithBiometric(
+                    activity = activity,
+                    title = "指紋加密備份",
+                    subtitle = "請驗證指紋，以沿用本機安全備份密碼加密匯出",
+                    onSuccess = { unlockedPassword ->
+                        showBackupExportOptionDialog = false
+                        pendingExportPassword = unlockedPassword
+                        val stamp = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"))
+                        exportFullBackupLauncher.launch("accounting_full_backup_encrypted_$stamp.json")
+                    },
+                    onInvalidated = { msg ->
+                        hasSavedBiometricPassword = false
+                        viewModel.notifyMessage(msg)
+                    },
+                    onError = { err ->
+                        viewModel.notifyMessage("指紋驗證失敗：$err")
+                    }
+                )
+            },
+            onClearSavedBiometric = {
+                BiometricBackupVault.clearSavedPassword(context)
+                hasSavedBiometricPassword = false
+                viewModel.notifyMessage("已清除本機指紋備份密碼記憶（既有加密檔仍可用原密碼還原）")
+            },
+            onExportEncrypted = { pwd, saveWithBiometric ->
+                val launchEncryptedExport = {
+                    showBackupExportOptionDialog = false
+                    pendingExportPassword = pwd
+                    val stamp = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"))
+                    exportFullBackupLauncher.launch("accounting_full_backup_encrypted_$stamp.json")
+                }
+                if (saveWithBiometric && biometricVaultAvailable) {
+                    val activity = AppLockHelper.findFragmentActivity(context)
+                    if (activity == null) {
+                        viewModel.notifyMessage("無法取得驗證畫面，已改直接匯出加密備份")
+                        launchEncryptedExport()
+                    } else {
+                        BiometricBackupVault.savePasswordWithBiometric(
+                            activity = activity,
+                            password = pwd,
+                            onSuccess = {
+                                hasSavedBiometricPassword = true
+                                launchEncryptedExport()
+                            },
+                            onError = { err ->
+                                viewModel.notifyMessage("指紋綁定失敗：$err")
+                            }
+                        )
+                    }
+                } else {
+                    launchEncryptedExport()
+                }
+            }
+        )
+    }
+
+    pendingEncryptedBackupRaw?.let { encryptedRaw ->
+        fun decryptBackupWithPassword(password: String) {
+            isDecryptingBackup = true
+            decryptErrorMessage = null
+            scope.launch {
+                val pwdChars = password.toCharArray()
+                val result = runCatching {
+                    val plainJson = withContext(Dispatchers.Default) {
+                        BackupCrypto.decrypt(encryptedRaw, pwdChars).getOrThrow()
+                    }
+                    viewModel.parseFullBackupJson(plainJson).getOrThrow()
+                }
+                pwdChars.fill('\u0000')
+                isDecryptingBackup = false
+                result.onSuccess { snapshot ->
+                    pendingEncryptedBackupRaw = null
+                    decryptErrorMessage = null
+                    pendingRestoreBackup = snapshot
+                }.onFailure { err ->
+                    decryptErrorMessage = err.message ?: "解密失敗，請重新確認密碼"
+                }
+            }
+        }
+
+        BackupDecryptPasswordDialog(
+            canUseBiometricDecrypt = biometricVaultAvailable && hasSavedBiometricPassword,
+            errorMessage = decryptErrorMessage,
+            isDecrypting = isDecryptingBackup,
+            onDismiss = {
+                pendingEncryptedBackupRaw = null
+                decryptErrorMessage = null
+            },
+            onBiometricDecrypt = {
+                val activity = AppLockHelper.findFragmentActivity(context)
+                if (activity == null) {
+                    decryptErrorMessage = "無法取得驗證畫面，請改用手動輸入密碼"
+                    return@BackupDecryptPasswordDialog
+                }
+                BiometricBackupVault.unlockPasswordWithBiometric(
+                    activity = activity,
+                    title = "指紋解密完整備份",
+                    subtitle = "請驗證指紋以自動帶出備份密碼並解密還原",
+                    onSuccess = { unlockedPassword ->
+                        decryptBackupWithPassword(unlockedPassword)
+                    },
+                    onInvalidated = { msg ->
+                        hasSavedBiometricPassword = false
+                        decryptErrorMessage = msg
+                    },
+                    onError = { err ->
+                        decryptErrorMessage = err
+                    }
+                )
+            },
+            onConfirm = { password -> decryptBackupWithPassword(password) }
+        )
     }
 
     if (showAddCategoryDialog) {
@@ -1104,1228 +1267,3 @@ fun SettingsScreen(
         )
     }
 }
-
-@Composable
-private fun SecurityAndLegalCard(
-    screenPrivacyEnabled: Boolean,
-    onToggleScreenPrivacy: (Boolean) -> Unit,
-    onOpenPrivacyPolicy: () -> Unit,
-    onOpenDisclaimer: () -> Unit
-) {
-    val ext = AccountingTheme.extendedColors
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = ext.contentCard,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.Security,
-                    contentDescription = null,
-                    tint = ext.sageDark,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "隱私、安全與條款",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // 防截圖與切換畫面保護 (FLAG_SECURE)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable { onToggleScreenPrivacy(!screenPrivacyEnabled) }
-                    .padding(vertical = 10.dp, horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(ext.headerBackground.copy(alpha = 0.18f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Security,
-                        contentDescription = "防截圖保護",
-                        tint = ext.sageDark,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "防截圖與切換畫面隱藏",
-                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "開啟後可防止螢幕截圖／錄影，並於切換 App 預覽時遮蔽財務金額",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Switch(
-                    checked = screenPrivacyEnabled,
-                    onCheckedChange = onToggleScreenPrivacy,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = ext.headerBackground
-                    )
-                )
-            }
-
-            HorizontalDivider(color = ext.subtleDivider, modifier = Modifier.padding(vertical = 4.dp))
-
-            // 隱私權與本機資料安全政策
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable(onClick = onOpenPrivacyPolicy)
-                    .padding(vertical = 12.dp, horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(ext.transfer.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PrivacyTip,
-                        contentDescription = "隱私權政策",
-                        tint = ext.transfer,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "隱私權與資料安全政策",
-                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "純本機儲存、網路連線範圍、權限說明與備份檔安全須知",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            HorizontalDivider(color = ext.subtleDivider, modifier = Modifier.padding(vertical = 4.dp))
-
-            // 金融、股票報價與回饋免責條款
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable(onClick = onOpenDisclaimer)
-                    .padding(vertical = 12.dp, horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(ext.expense.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Gavel,
-                        contentDescription = "免責條款",
-                        tint = ext.expense,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "投資、回饋與免責條款",
-                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "非投顧聲明、股價與回饋範本試算免責、商標聲明及法定責任限制",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "條款版本 v${com.example.accounting.security.AppSecurityPreferences.CURRENT_TERMS_VERSION} · 更新日期：${LegalClauses.LAST_UPDATED} · 記帳資料僅存於本機 · 本 App 圖示由 Gemini 生成",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 8.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun LegalClausesDialog(
-    title: String,
-    sections: List<LegalClauseSection>,
-    onDismiss: () -> Unit
-) {
-    val ext = AccountingTheme.extendedColors
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(24.dp),
-        title = {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                sections.forEach { section ->
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = section.title,
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = ext.sageDark
-                        )
-                        section.bullets.forEach { bullet ->
-                            Text(
-                                text = "• $bullet",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
-                Text(
-                    text = "條款版本：v${com.example.accounting.security.AppSecurityPreferences.CURRENT_TERMS_VERSION} · 最後更新日期：${LegalClauses.LAST_UPDATED}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = ext.headerBackground,
-                    contentColor = Color.White
-                )
-            ) {
-                Text("我已瞭解")
-            }
-        }
-    )
-}
-
-@Composable
-private fun CategoryRow(
-    category: CategoryEntity,
-    subcategories: List<SubcategoryEntity>,
-    onManageSubcategories: () -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val ext = AccountingTheme.extendedColors
-    val catColor = Color(category.colorHex)
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp, horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(catColor.copy(alpha = 0.18f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = IconRegistry.resolve(category.iconKey),
-                contentDescription = category.name,
-                tint = catColor,
-                modifier = Modifier.size(19.dp)
-            )
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = category.name,
-                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                if (category.isLivingAllowance) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(ext.sageLight)
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = "生活費專屬",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ext.sageDark
-                        )
-                    }
-                } else if (category.isDefault) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "預設",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            if (subcategories.isNotEmpty()) {
-                val preview = subcategories.take(4).joinToString("、") { it.name } +
-                    if (subcategories.size > 4) " 等${subcategories.size}項" else ""
-                Text(
-                    text = preview,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(ext.sageLight)
-                .clickable(onClick = onManageSubcategories)
-                .padding(horizontal = 9.dp, vertical = 4.dp)
-        ) {
-            Text(
-                text = if (subcategories.isEmpty()) "+小分類" else "小分類(${subcategories.size})",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                color = ext.sageDark
-            )
-        }
-
-        Spacer(modifier = Modifier.width(2.dp))
-
-        IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
-            Icon(
-                imageVector = Icons.Rounded.Edit,
-                contentDescription = "編輯分類",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-        if (!category.isDefault) {
-            IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
-                Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = "刪除分類",
-                    tint = ext.expense,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SubcategoryManagerDialog(
-    category: CategoryEntity,
-    subcategories: List<SubcategoryEntity>,
-    onDismiss: () -> Unit,
-    onAdd: (String) -> Unit,
-    onDelete: (SubcategoryEntity) -> Unit
-) {
-    val ext = AccountingTheme.extendedColors
-    val catColor = Color(category.colorHex)
-    var newName by remember(category.id) { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("「${category.name}」小分類管理") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (subcategories.isEmpty()) {
-                    Text(
-                        text = "尚未建立小分類，新增後即可在記帳與圖表分析中使用。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        subcategories.forEach { sub ->
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(catColor.copy(alpha = 0.14f))
-                                    .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = sub.name,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "刪除${sub.name}",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .clip(CircleShape)
-                                        .clickable { onDelete(sub) }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = newName,
-                        onValueChange = { newName = it.take(16) },
-                        label = { Text("新增小分類") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = ext.headerBackground
-                        )
-                    )
-                    Button(
-                        enabled = newName.isNotBlank(),
-                        onClick = {
-                            onAdd(newName.trim())
-                            newName = ""
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = ext.headerBackground),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("新增", color = Color.White)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("完成")
-            }
-        }
-    )
-}
-
-@Composable
-private fun CategoryEditorDialog(
-    type: CategoryType,
-    initialCategory: CategoryEntity?,
-    onDismiss: () -> Unit,
-    onConfirm: (String, String, Long) -> Unit
-) {
-    val ext = AccountingTheme.extendedColors
-    var name by remember(initialCategory?.id) { mutableStateOf(initialCategory?.name.orEmpty()) }
-    var iconKey by remember(initialCategory?.id) {
-        mutableStateOf(initialCategory?.iconKey ?: IconRegistry.categoryIconOptions.first().key)
-    }
-    var colorHex by remember(initialCategory?.id) {
-        mutableLongStateOf(initialCategory?.colorHex ?: MorandiColorHexOptions.first())
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                if (initialCategory == null) "新增${type.displayName}分類" else "編輯${type.displayName}分類"
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("分類名稱") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = ext.headerBackground
-                    )
-                )
-
-                Text("圖示", style = MaterialTheme.typography.labelMedium)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    IconRegistry.categoryIconOptions.forEach { opt ->
-                        val selected = opt.key == iconKey
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(if (selected) Color(colorHex) else ext.contentCard)
-                                .clickable { iconKey = opt.key },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = opt.icon,
-                                contentDescription = opt.label,
-                                tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-                }
-
-                Text("代表色", style = MaterialTheme.typography.labelMedium)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    MorandiColorHexOptions.forEach { hex ->
-                        val selected = hex == colorHex
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(Color(hex))
-                                .then(
-                                    if (selected) Modifier.border(2.5.dp, ext.sageDark, CircleShape) else Modifier
-                                )
-                                .clickable { colorHex = hex }
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onConfirm(name, iconKey, colorHex) },
-                enabled = name.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = ext.headerBackground)
-            ) {
-                Text("儲存", color = Color.White)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消")
-            }
-        }
-    )
-}
-
-@Composable
-private fun WidgetThemePickerCard(
-    selectedTheme: WidgetTheme,
-    onSelectTheme: (WidgetTheme) -> Unit,
-) {
-    val ext = AccountingTheme.extendedColors
-    val primaryColor = Color(selectedTheme.primaryTextColor)
-    val secondaryColor = Color(selectedTheme.secondaryTextColor)
-    val mutedColor = Color(selectedTheme.mutedTextColor)
-    val tileBgColor = if (selectedTheme.isLightSurface) {
-        Color.White.copy(alpha = 0.50f)
-    } else {
-        Color.White.copy(alpha = 0.14f)
-    }
-
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = ext.contentCard,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.Palette,
-                        contentDescription = null,
-                        tint = ext.sageDark,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "主題配色",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(MaterialTheme.colorScheme.surface)
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = selectedTheme.displayName,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                        color = ext.sageDark
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "點選柔和莫蘭迪色系，App 介面與桌面小工具會同步換色",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // 即時迷你預覽卡片（極簡留白 2×2 桌面小工具樣式）
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    modifier = Modifier
-                        .width(204.dp)
-                        .height(172.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(
-                            brush = Brush.linearGradient(
-                                colors = listOf(
-                                    Color(selectedTheme.previewStartColor),
-                                    Color(selectedTheme.previewEndColor),
-                                ),
-                                start = Offset.Zero,
-                                end = Offset(500f, 500f)
-                            )
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = if (selectedTheme.isLightSurface) {
-                                Color(0xFF5B6E58).copy(alpha = 0.20f)
-                            } else {
-                                Color.White.copy(alpha = 0.22f)
-                            },
-                            shape = RoundedCornerShape(24.dp)
-                        )
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    // 頂部：簡潔標題 + 右上柔和記帳鍵
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "本月支出",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = secondaryColor
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color(selectedTheme.buttonPreviewBgColor))
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = "+ 記帳",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(selectedTheme.buttonTextColor)
-                            )
-                        }
-                    }
-
-                    // 中央留白大字
-                    Text(
-                        text = "NT$ 12,480",
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = primaryColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    // 底部單一毛玻璃資訊列
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(13.dp))
-                            .background(tileBgColor)
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "本日支出",
-                                fontSize = 9.5.sp,
-                                color = mutedColor,
-                                maxLines = 1
-                            )
-                            Text(
-                                text = "$320",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = primaryColor,
-                                maxLines = 1
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "可用結餘",
-                                fontSize = 9.5.sp,
-                                color = mutedColor,
-                                maxLines = 1
-                            )
-                            Text(
-                                text = "$17,520",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = primaryColor,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // 8 款柔和莫蘭迪色票（2 列 × 4 欄）
-            val themeRows = WidgetTheme.entries.chunked(4)
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                themeRows.forEach { rowThemes ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        rowThemes.forEach { theme ->
-                            val isSelected = theme == selectedTheme
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(
-                                        if (isSelected) MaterialTheme.colorScheme.surface else Color.Transparent
-                                    )
-                                    .clickable { onSelectTheme(theme) }
-                                    .padding(vertical = 7.dp, horizontal = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            brush = Brush.linearGradient(
-                                                colors = listOf(
-                                                    Color(theme.previewStartColor),
-                                                    Color(theme.previewEndColor),
-                                                )
-                                            )
-                                        )
-                                        .border(
-                                            width = if (isSelected) 2.5.dp else 1.dp,
-                                            color = if (isSelected) {
-                                                ext.sageDark
-                                            } else {
-                                                Color.Black.copy(alpha = 0.08f)
-                                            },
-                                            shape = CircleShape
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (isSelected) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = "已選取",
-                                            tint = Color(theme.primaryTextColor),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(5.dp))
-                                Text(
-                                    text = theme.displayName,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
-                                    ),
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.onSurface
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DailyReminderCard(
-    config: DailyReminderConfig,
-    onToggle: (Boolean) -> Unit,
-    onPickTimeClick: () -> Unit,
-    onQuickSelectTime: (Int, Int) -> Unit,
-    onSendTestNotification: () -> Unit
-) {
-    val ext = AccountingTheme.extendedColors
-    val quickPresets = remember {
-        listOf(
-            Triple("午休", 12, 30),
-            Triple("下班", 18, 30),
-            Triple("睡前", 21, 0),
-            Triple("晚間", 22, 30)
-        )
-    }
-
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = ext.contentCard,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(if (config.enabled) ext.sageLight else MaterialTheme.colorScheme.surface),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (config.enabled) {
-                            Icons.Rounded.NotificationsActive
-                        } else {
-                            Icons.Rounded.NotificationsOff
-                        },
-                        contentDescription = "每日記帳提醒",
-                        tint = if (config.enabled) ext.sageDark else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "每日記帳提醒",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = if (config.enabled) {
-                            "每天 ${config.formattedTime()} 通知，點擊通知直接記一筆"
-                        } else {
-                            "關閉中，開啟後每天定時提醒您記帳"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Switch(
-                    checked = config.enabled,
-                    onCheckedChange = onToggle,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = ext.headerBackground
-                    )
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-            HorizontalDivider(color = ext.subtleDivider)
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // 提醒時間選擇列
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .clickable(onClick = onPickTimeClick)
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.AccessTime,
-                        contentDescription = null,
-                        tint = ext.sageDark,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "每日通知時間",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = config.formattedTime(),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = if (config.enabled) ext.sageDark else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "修改",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = ext.sageDark
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // 常用時段快選 + 測試通知
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    quickPresets.forEach { preset ->
-                        val label = preset.first
-                        val h = preset.second
-                        val m = preset.third
-                        val isSelected = config.hour == h && config.minute == m
-                        val timeFormatted = "${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}"
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(
-                                    if (isSelected) ext.headerBackground else MaterialTheme.colorScheme.surface
-                                )
-                                .clickable { onQuickSelectTime(h, m) }
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Text(
-                                text = "$label $timeFormatted",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
-                                ),
-                                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                if (config.enabled) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    TextButton(
-                        onClick = onSendTestNotification,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = "測試通知",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = ext.sageDark
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "受系統省電模式影響，實際提醒時間可能略有誤差；鎖定畫面預設隱藏支出金額。",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun MorandiTimePickerDialog(
-    initialHour: Int,
-    initialMinute: Int,
-    onDismiss: () -> Unit,
-    onConfirm: (Int, Int) -> Unit
-) {
-    val ext = AccountingTheme.extendedColors
-    val state = rememberTimePickerState(
-        initialHour = initialHour,
-        initialMinute = initialMinute,
-        is24Hour = true
-    )
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(24.dp),
-        title = {
-            Text(
-                text = "選擇每日提醒時間",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
-            )
-        },
-        text = {
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center
-            ) {
-                TimePicker(
-                    state = state,
-                    colors = TimePickerDefaults.colors(
-                        clockDialColor = ext.contentCard,
-                        selectorColor = ext.headerBackground,
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        timeSelectorSelectedContainerColor = ext.sageLight,
-                        timeSelectorUnselectedContainerColor = ext.contentCard,
-                        timeSelectorSelectedContentColor = ext.sageDark,
-                        timeSelectorUnselectedContentColor = MaterialTheme.colorScheme.onSurface
-                    )
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onConfirm(state.hour, state.minute) },
-                colors = ButtonDefaults.buttonColors(containerColor = ext.headerBackground)
-            ) {
-                Text("確定", color = Color.White)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消")
-            }
-        }
-    )
-}
-
-@Composable
-private fun StockPnlReminderCard(
-    config: StockPnlReminderConfig,
-    onToggle: (Boolean) -> Unit,
-    onPickTimeClick: () -> Unit,
-    onQuickSelectTime: (Int, Int) -> Unit,
-    onSendTestNotification: () -> Unit
-) {
-    val ext = AccountingTheme.extendedColors
-    val quickPresets = remember {
-        listOf(
-            Triple("收盤", 13, 30),
-            Triple("盤後", 14, 0),
-            Triple("下午", 16, 0),
-            Triple("晚間", 21, 0)
-        )
-    }
-
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = ext.contentCard,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(if (config.enabled) ext.sageLight else MaterialTheme.colorScheme.surface),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ShowChart,
-                        contentDescription = "每日股票損益通知",
-                        tint = if (config.enabled) ext.sageDark else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "每日股票損益推播",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = if (config.enabled) {
-                            "每天 ${config.formattedTime()} 推送股票總損益與報酬率 %，點擊直達損益圖表"
-                        } else {
-                            "關閉中，開啟後預設每日 13:30 推送股票總損益"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Switch(
-                    checked = config.enabled,
-                    onCheckedChange = onToggle,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = ext.headerBackground
-                    )
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-            HorizontalDivider(color = ext.subtleDivider)
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .clickable(onClick = onPickTimeClick)
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.AccessTime,
-                        contentDescription = null,
-                        tint = ext.sageDark,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "每日推播時間",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = config.formattedTime(),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = if (config.enabled) ext.sageDark else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "修改",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = ext.sageDark
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    quickPresets.forEach { preset ->
-                        val label = preset.first
-                        val h = preset.second
-                        val m = preset.third
-                        val isSelected = config.hour == h && config.minute == m
-                        val timeFormatted = "${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}"
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(
-                                    if (isSelected) ext.headerBackground else MaterialTheme.colorScheme.surface
-                                )
-                                .clickable { onQuickSelectTime(h, m) }
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Text(
-                                text = "$label $timeFormatted",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
-                                ),
-                                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                if (config.enabled) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    TextButton(
-                        onClick = onSendTestNotification,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = "測試通知",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = ext.sageDark
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "受系統省電模式影響，實際推播時間可能略有誤差；鎖定畫面預設隱藏損益金額與個股明細。",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-

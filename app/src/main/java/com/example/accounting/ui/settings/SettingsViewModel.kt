@@ -8,6 +8,7 @@ import com.example.accounting.data.local.CategoryType
 import com.example.accounting.data.local.entity.CategoryEntity
 import com.example.accounting.data.local.entity.SubcategoryEntity
 import com.example.accounting.domain.calculator.StockPortfolioSummary
+import com.example.accounting.security.NavBarAutoHideOption
 import com.example.accounting.widget.WidgetTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -19,6 +20,8 @@ import kotlinx.coroutines.launch
 data class SettingsUiState(
     val selectedTheme: WidgetTheme = WidgetTheme.SAGE,
     val screenPrivacyEnabled: Boolean = false,
+    val appLockEnabled: Boolean = false,
+    val navBarAutoHideOption: NavBarAutoHideOption = NavBarAutoHideOption.DEFAULT,
     val selectedCategoryType: CategoryType = CategoryType.EXPENSE,
     val expenseCategories: List<CategoryEntity> = emptyList(),
     val incomeCategories: List<CategoryEntity> = emptyList(),
@@ -42,16 +45,31 @@ class SettingsViewModel(
         Triple(expenseCats, incomeCats, allSubs.groupBy { it.categoryId })
     }
 
-    val uiState: StateFlow<SettingsUiState> = combine(
+    private val prefsFlow = combine(
         appContainer.selectedTheme,
         appContainer.screenPrivacyEnabled,
+        appContainer.appLockEnabled,
+        appContainer.navBarAutoHideOption
+    ) { selectedTheme, screenPrivacy, appLock, navBarAutoHide ->
+        SettingsPrefsSnapshot(
+            selectedTheme = selectedTheme,
+            screenPrivacyEnabled = screenPrivacy,
+            appLockEnabled = appLock,
+            navBarAutoHideOption = navBarAutoHide
+        )
+    }
+
+    val uiState: StateFlow<SettingsUiState> = combine(
+        prefsFlow,
         selectedTypeFlow,
         categoriesFlow,
         feedbackMessageFlow
-    ) { selectedTheme, screenPrivacy, selectedType, catTriple, message ->
+    ) { prefs, selectedType, catTriple, message ->
         SettingsUiState(
-            selectedTheme = selectedTheme,
-            screenPrivacyEnabled = screenPrivacy,
+            selectedTheme = prefs.selectedTheme,
+            screenPrivacyEnabled = prefs.screenPrivacyEnabled,
+            appLockEnabled = prefs.appLockEnabled,
+            navBarAutoHideOption = prefs.navBarAutoHideOption,
             selectedCategoryType = selectedType,
             expenseCategories = catTriple.first,
             incomeCategories = catTriple.second,
@@ -63,7 +81,9 @@ class SettingsViewModel(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = SettingsUiState(
             selectedTheme = appContainer.selectedTheme.value,
-            screenPrivacyEnabled = appContainer.screenPrivacyEnabled.value
+            screenPrivacyEnabled = appContainer.screenPrivacyEnabled.value,
+            appLockEnabled = appContainer.appLockEnabled.value,
+            navBarAutoHideOption = appContainer.navBarAutoHideOption.value
         )
     )
 
@@ -80,6 +100,31 @@ class SettingsViewModel(
             "已關閉防截圖與隱私保護"
         }
     }
+
+    fun setAppLockEnabled(enabled: Boolean) {
+        appContainer.setAppLockEnabled(enabled)
+        feedbackMessageFlow.value = if (enabled) {
+            "已開啟 App 生物辨識／裝置密碼鎖"
+        } else {
+            "已關閉 App 生物辨識鎖"
+        }
+    }
+
+    fun selectNavBarAutoHideOption(option: NavBarAutoHideOption) {
+        appContainer.selectNavBarAutoHideOption(option)
+        feedbackMessageFlow.value = if (option == NavBarAutoHideOption.NEVER) {
+            "底部導覽列已設為「永遠顯示（不縮起）」"
+        } else {
+            "底部導覽列將於 ${option.label} 後自動縮起"
+        }
+    }
+
+    private data class SettingsPrefsSnapshot(
+        val selectedTheme: WidgetTheme,
+        val screenPrivacyEnabled: Boolean,
+        val appLockEnabled: Boolean,
+        val navBarAutoHideOption: NavBarAutoHideOption
+    )
 
     fun selectCategoryType(type: CategoryType) {
         selectedTypeFlow.value = type

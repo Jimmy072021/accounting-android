@@ -1,0 +1,890 @@
+package com.example.accounting.ui.settings
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.PrivacyTip
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import com.example.accounting.data.backup.BackupCrypto
+import com.example.accounting.security.AppSecurityPreferences
+import com.example.accounting.security.LegalClauseSection
+import com.example.accounting.security.LegalClauses
+import com.example.accounting.security.NavBarAutoHideOption
+import com.example.accounting.ui.theme.AccountingTheme
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun NavBarAutoHideCard(
+    selectedOption: NavBarAutoHideOption,
+    onSelectOption: (NavBarAutoHideOption) -> Unit
+) {
+    val ext = AccountingTheme.extendedColors
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = ext.contentCard,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = null,
+                        tint = ext.sageDark,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "底部導覽列自動縮起",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = selectedOption.label,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                        color = ext.sageDark
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = if (selectedOption == NavBarAutoHideOption.NEVER) {
+                    "底部導覽列將保持常駐顯示，向下捲動頁面也不會自動縮起"
+                } else {
+                    "閒置 ${selectedOption.label} 或向下捲動時自動收合，點一下底部細條即可展開"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                NavBarAutoHideOption.entries.forEach { option ->
+                    val isSelected = option == selectedOption
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (isSelected) ext.headerBackground else MaterialTheme.colorScheme.surface
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = if (isSelected) ext.headerBackground else ext.subtleDivider,
+                                shape = RoundedCornerShape(50)
+                            )
+                            .clickable { onSelectOption(option) }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = option.label,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                            ),
+                            color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SecurityAndLegalCard(
+    appLockEnabled: Boolean,
+    onToggleAppLock: (Boolean) -> Unit,
+    screenPrivacyEnabled: Boolean,
+    onToggleScreenPrivacy: (Boolean) -> Unit,
+    onOpenPrivacyPolicy: () -> Unit,
+    onOpenDisclaimer: () -> Unit
+) {
+    val ext = AccountingTheme.extendedColors
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = ext.contentCard,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.Security,
+                    contentDescription = null,
+                    tint = ext.sageDark,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "隱私、安全與條款",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // App 生物辨識／裝置密碼鎖 (BiometricPrompt)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onToggleAppLock(!appLockEnabled) }
+                    .padding(vertical = 10.dp, horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(ext.headerBackground.copy(alpha = 0.22f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Fingerprint,
+                        contentDescription = "App 生物辨識鎖",
+                        tint = ext.sageDark,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "App 生物辨識／裝置密碼鎖",
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "啟動 App 或切換至背景超過 5 秒後，需使用指紋、臉部辨識或系統密碼解鎖",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = appLockEnabled,
+                    onCheckedChange = onToggleAppLock,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = ext.headerBackground
+                    )
+                )
+            }
+
+            HorizontalDivider(color = ext.subtleDivider, modifier = Modifier.padding(vertical = 4.dp))
+
+            // 防截圖與切換畫面保護 (FLAG_SECURE)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onToggleScreenPrivacy(!screenPrivacyEnabled) }
+                    .padding(vertical = 10.dp, horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(ext.headerBackground.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Security,
+                        contentDescription = "防截圖保護",
+                        tint = ext.sageDark,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "防截圖與切換畫面隱藏",
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "開啟後可防止螢幕截圖／錄影，並於切換 App 預覽時遮蔽財務金額",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = screenPrivacyEnabled,
+                    onCheckedChange = onToggleScreenPrivacy,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = ext.headerBackground
+                    )
+                )
+            }
+
+            HorizontalDivider(color = ext.subtleDivider, modifier = Modifier.padding(vertical = 4.dp))
+
+            // 隱私權與本機資料安全政策
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenPrivacyPolicy)
+                    .padding(vertical = 12.dp, horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(ext.transfer.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PrivacyTip,
+                        contentDescription = "隱私權政策",
+                        tint = ext.transfer,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "隱私權與資料安全政策",
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "純本機儲存、網路連線範圍、權限說明與加密備份安全須知",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            HorizontalDivider(color = ext.subtleDivider, modifier = Modifier.padding(vertical = 4.dp))
+
+            // 金融、股票報價與回饋免責條款
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenDisclaimer)
+                    .padding(vertical = 12.dp, horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(ext.expense.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Gavel,
+                        contentDescription = "免責條款",
+                        tint = ext.expense,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "投資、回饋與免責條款",
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "非投顧聲明、股價與回饋範本試算免責、商標聲明及法定責任限制",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "條款版本 v${AppSecurityPreferences.CURRENT_TERMS_VERSION} · 更新日期：${LegalClauses.LAST_UPDATED} · 記帳資料僅存於本機 · 本 App 圖示由 Gemini 生成",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp)
+            )
+        }
+    }
+}
+
+@Composable
+internal fun BackupExportOptionDialog(
+    biometricAvailable: Boolean,
+    hasSavedBiometricPassword: Boolean,
+    onDismiss: () -> Unit,
+    onExportPlaintext: () -> Unit,
+    onExportWithSavedBiometric: () -> Unit,
+    onClearSavedBiometric: () -> Unit,
+    onExportEncrypted: (password: String, saveWithBiometric: Boolean) -> Unit
+) {
+    val ext = AccountingTheme.extendedColors
+    var useEncryption by remember { mutableStateOf(true) }
+    var useManualPasswordMode by remember(hasSavedBiometricPassword) {
+        mutableStateOf(!hasSavedBiometricPassword)
+    }
+    var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    var saveWithBiometric by remember(biometricAvailable) { mutableStateOf(biometricAvailable) }
+
+    val useQuickBiometric = useEncryption && biometricAvailable && hasSavedBiometricPassword && !useManualPasswordMode
+    val passwordValid = password.length >= BackupCrypto.MIN_PASSWORD_LENGTH
+    val passwordsMatch = password == confirmPassword && confirmPassword.isNotEmpty()
+    val canConfirm = !useEncryption || useQuickBiometric || (passwordValid && passwordsMatch)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(24.dp),
+        icon = {
+            Icon(
+                imageVector = when {
+                    !useEncryption -> Icons.Rounded.LockOpen
+                    useQuickBiometric -> Icons.Rounded.Fingerprint
+                    else -> Icons.Rounded.Lock
+                },
+                contentDescription = null,
+                tint = ext.sageDark,
+                modifier = Modifier.size(28.dp)
+            )
+        },
+        title = {
+            Text(
+                text = "選擇完整備份匯出方式",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // 模式切換膠囊
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ext.contentCard)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf(true to "密碼加密 (推薦)", false to "一般明文 JSON").forEach { (enc, label) ->
+                        val selected = useEncryption == enc
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) ext.headerBackground else Color.Transparent)
+                                .clickable { useEncryption = enc }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                ),
+                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                if (useEncryption) {
+                    if (useQuickBiometric) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = ext.contentCard,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(ext.headerBackground.copy(alpha = 0.22f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Fingerprint,
+                                            contentDescription = null,
+                                            tint = ext.sageDark,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "已綁定指紋快捷加密",
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "AES-256-GCM + Android Keystore 硬體保護",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ext.sageDark
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "按下確認後只需驗證指紋，即可沿用您設定的備份密碼一鍵加密匯出；換新手機時輸入相同密碼即可跨裝置還原。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    TextButton(onClick = { useManualPasswordMode = true }) {
+                                        Text("更改加密密碼", color = ext.sageDark)
+                                    }
+                                    TextButton(onClick = onClearSavedBiometric) {
+                                        Text("清除指紋記憶", color = ext.expense)
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "使用 AES-256-GCM + PBKDF2 加密整份備份，安全存放於雲端硬碟或傳至新手機，還原時輸入相同密碼即可自動解密。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        if (biometricAvailable && hasSavedBiometricPassword) {
+                            TextButton(
+                                onClick = { useManualPasswordMode = false },
+                                modifier = Modifier.align(Alignment.End)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Fingerprint,
+                                    contentDescription = null,
+                                    tint = ext.sageDark,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("改回使用已綁定的指紋", color = ext.sageDark)
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = { password = it },
+                            label = { Text("設定加密密碼（至少 ${BackupCrypto.MIN_PASSWORD_LENGTH} 碼）") },
+                            singleLine = true,
+                            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            trailingIcon = {
+                                IconButton(onClick = { showPassword = !showPassword }) {
+                                    Icon(
+                                        imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = if (showPassword) "隱藏密碼" else "顯示密碼"
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = ext.headerBackground
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        OutlinedTextField(
+                            value = confirmPassword,
+                            onValueChange = { confirmPassword = it },
+                            label = { Text("再次確認密碼") },
+                            singleLine = true,
+                            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            isError = confirmPassword.isNotEmpty() && !passwordsMatch,
+                            supportingText = {
+                                when {
+                                    password.isNotEmpty() && !passwordValid -> {
+                                        Text("密碼長度需至少 ${BackupCrypto.MIN_PASSWORD_LENGTH} 個字元", color = ext.expense)
+                                    }
+                                    confirmPassword.isNotEmpty() && !passwordsMatch -> {
+                                        Text("兩次輸入的密碼不一致", color = ext.expense)
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = ext.headerBackground
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        if (biometricAvailable) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = ext.contentCard,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { saveWithBiometric = !saveWithBiometric }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = saveWithBiometric,
+                                        onCheckedChange = { saveWithBiometric = it },
+                                        colors = CheckboxDefaults.colors(
+                                            checkedColor = ext.headerBackground,
+                                            checkmarkColor = Color.White
+                                        )
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "以指紋安全記住此密碼（下次免重打）",
+                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "透過 Android Keystore 硬體金鑰加密存於本機；換新手機仍請用此密碼還原",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "提示：於手機系統設定登錄指紋後，即可啟用指紋一鍵加解密備份。",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = ext.expense.copy(alpha = 0.08f)
+                        ) {
+                            Text(
+                                text = "注意：本 App 不會上傳您的備份密碼。即使啟用指紋快捷記憶，換新手機或重灌時仍須輸入此組密碼，請務必妥善記住。",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ext.expense,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "以標準可讀 JSON 格式匯出，方便日後檢視或相容舊版還原。請妥善保管檔案，避免存放在公開空間。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    when {
+                        !useEncryption -> onExportPlaintext()
+                        useQuickBiometric -> onExportWithSavedBiometric()
+                        else -> onExportEncrypted(password, biometricAvailable && saveWithBiometric)
+                    }
+                },
+                enabled = canConfirm,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ext.headerBackground,
+                    contentColor = Color.White
+                )
+            ) {
+                Text(
+                    when {
+                        !useEncryption -> "匯出明文備份"
+                        useQuickBiometric -> "指紋驗證並加密"
+                        biometricAvailable && saveWithBiometric -> "綁定指紋並加密"
+                        else -> "加密並選擇儲存位置"
+                    }
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        }
+    )
+}
+
+@Composable
+internal fun BackupDecryptPasswordDialog(
+    canUseBiometricDecrypt: Boolean,
+    errorMessage: String?,
+    isDecrypting: Boolean,
+    onDismiss: () -> Unit,
+    onBiometricDecrypt: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    val ext = AccountingTheme.extendedColors
+    var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = { if (!isDecrypting) onDismiss() },
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(24.dp),
+        icon = {
+            Icon(
+                imageVector = if (canUseBiometricDecrypt) Icons.Rounded.Fingerprint else Icons.Rounded.Lock,
+                contentDescription = null,
+                tint = ext.sageDark,
+                modifier = Modifier.size(28.dp)
+            )
+        },
+        title = {
+            Text(
+                text = "解密完整備份檔",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = if (canUseBiometricDecrypt) {
+                        "偵測到此備份檔已使用 AES-256-GCM 加密。您可直接以指紋一鍵解密，或手動輸入備份密碼。"
+                    } else {
+                        "偵測到此備份檔已使用 AES-256-GCM 加密，請輸入匯出時設定的密碼以解密並預覽內容。"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (canUseBiometricDecrypt) {
+                    OutlinedButton(
+                        onClick = onBiometricDecrypt,
+                        enabled = !isDecrypting,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Fingerprint,
+                            contentDescription = null,
+                            tint = ext.sageDark,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isDecrypting) "解密中…" else "使用指紋一鍵解密",
+                            color = ext.sageDark,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HorizontalDivider(modifier = Modifier.weight(1f), color = ext.subtleDivider)
+                        Text(
+                            text = "或手動輸入密碼",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        HorizontalDivider(modifier = Modifier.weight(1f), color = ext.subtleDivider)
+                    }
+                }
+
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("備份解密密碼") },
+                    singleLine = true,
+                    enabled = !isDecrypting,
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showPassword) "隱藏密碼" else "顯示密碼"
+                            )
+                        }
+                    },
+                    isError = errorMessage != null,
+                    supportingText = errorMessage?.let { msg ->
+                        { Text(msg, color = ext.expense) }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = ext.headerBackground
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(password) },
+                enabled = password.isNotEmpty() && !isDecrypting,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ext.headerBackground,
+                    contentColor = Color.White
+                )
+            ) {
+                Text(if (isDecrypting) "解密中…" else "解密並檢視備份")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isDecrypting) {
+                Text("取消")
+            }
+        }
+    )
+}
+
+@Composable
+internal fun LegalClausesDialog(
+    title: String,
+    sections: List<LegalClauseSection>,
+    onDismiss: () -> Unit
+) {
+    val ext = AccountingTheme.extendedColors
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                sections.forEach { section ->
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = section.title,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = ext.sageDark
+                        )
+                        section.bullets.forEach { bullet ->
+                            Text(
+                                text = "• $bullet",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "條款版本：v${AppSecurityPreferences.CURRENT_TERMS_VERSION} · 最後更新日期：${LegalClauses.LAST_UPDATED}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ext.headerBackground,
+                    contentColor = Color.White
+                )
+            ) {
+                Text("我已瞭解")
+            }
+        }
+    )
+}

@@ -49,6 +49,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -77,9 +78,6 @@ import com.example.accounting.ui.theme.AccountingTheme
 import com.example.accounting.ui.viewmodel.AccountingViewModelFactory
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.time.Duration.Companion.milliseconds
-
-private val NAV_BAR_AUTO_HIDE_DELAY = 3_500.milliseconds
 
 @Composable
 fun AccountingApp(
@@ -100,6 +98,9 @@ fun AccountingApp(
     val settingsViewModel: SettingsViewModel = viewModel(factory = factory)
     val editorViewModel: TransactionEditorViewModel = viewModel(factory = factory)
     val recurringViewModel: RecurringExpenseViewModel = viewModel(factory = factory)
+
+    val navBarAutoHideOption by appContainer.navBarAutoHideOption.collectAsStateWithLifecycle()
+    val navBarAutoHideDelayMs = navBarAutoHideOption.delayMillis
 
     var showTransactionSheet by remember { mutableStateOf(false) }
     var editingTransaction by remember { mutableStateOf<TransactionWithDetails?>(null) }
@@ -162,18 +163,21 @@ fun AccountingApp(
         }
     }
 
-    // 導覽列顯示後過 3.5 秒自動收起，避免長期固定遮擋畫面
-    LaunchedEffect(isNavBarVisible, navBarRevealNonce, currentRoute) {
-        if (isNavBarVisible) {
-            delay(NAV_BAR_AUTO_HIDE_DELAY)
+    // 依使用者設定的時間自動收起導覽列；若設為「不縮起（0L）」則永久保持顯示
+    LaunchedEffect(isNavBarVisible, navBarRevealNonce, currentRoute, navBarAutoHideDelayMs) {
+        if (navBarAutoHideDelayMs <= 0L) {
+            isNavBarVisible = true
+        } else if (isNavBarVisible) {
+            delay(navBarAutoHideDelayMs)
             isNavBarVisible = false
         }
     }
 
-    // 往下滑動瀏覽清單時立即收起導覽列；往上回滑時重新喚出並重啟倒數
-    val nestedScrollConnection = remember {
+    // 往下滑動瀏覽清單時立即收起導覽列（僅在啟用自動縮起時）；往上回滑時重新喚出並重啟倒數
+    val nestedScrollConnection = remember(navBarAutoHideDelayMs) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (navBarAutoHideDelayMs <= 0L) return Offset.Zero
                 if (source == NestedScrollSource.UserInput) {
                     if (available.y < -18f && isNavBarVisible) {
                         isNavBarVisible = false

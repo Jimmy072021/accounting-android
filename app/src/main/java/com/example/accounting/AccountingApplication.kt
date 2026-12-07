@@ -11,6 +11,7 @@ import com.example.accounting.notification.DailyReminderScheduler
 import com.example.accounting.notification.StockPnlNotifier
 import com.example.accounting.notification.StockPnlScheduler
 import com.example.accounting.security.AppSecurityPreferences
+import com.example.accounting.security.NavBarAutoHideOption
 import com.example.accounting.widget.ExpenseWidgetProvider
 import com.example.accounting.widget.WidgetTheme
 import com.example.accounting.widget.WidgetThemePreferences
@@ -41,6 +42,12 @@ class AppContainer(private val application: Application) {
     private val _screenPrivacyEnabled = MutableStateFlow(AppSecurityPreferences.isScreenPrivacyEnabled(application))
     val screenPrivacyEnabled: StateFlow<Boolean> = _screenPrivacyEnabled.asStateFlow()
 
+    private val _appLockEnabled = MutableStateFlow(AppSecurityPreferences.isAppLockEnabled(application))
+    val appLockEnabled: StateFlow<Boolean> = _appLockEnabled.asStateFlow()
+
+    private val _navBarAutoHideOption = MutableStateFlow(AppSecurityPreferences.getNavBarAutoHideOption(application))
+    val navBarAutoHideOption: StateFlow<NavBarAutoHideOption> = _navBarAutoHideOption.asStateFlow()
+
     fun selectYearMonth(yearMonth: YearMonth) {
         _selectedYearMonth.value = yearMonth
     }
@@ -53,6 +60,16 @@ class AppContainer(private val application: Application) {
     fun setScreenPrivacyEnabled(enabled: Boolean) {
         _screenPrivacyEnabled.value = enabled
         AppSecurityPreferences.setScreenPrivacyEnabled(application, enabled)
+    }
+
+    fun setAppLockEnabled(enabled: Boolean) {
+        _appLockEnabled.value = enabled
+        AppSecurityPreferences.setAppLockEnabled(application, enabled)
+    }
+
+    fun selectNavBarAutoHideOption(option: NavBarAutoHideOption) {
+        _navBarAutoHideOption.value = option
+        AppSecurityPreferences.setNavBarAutoHideOption(application, option)
     }
 }
 
