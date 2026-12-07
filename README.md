@@ -126,7 +126,7 @@ cd accounting-android
 
 完整變更紀錄亦維護於 [`CHANGELOG.md`](CHANGELOG.md)。
 
-### Unreleased（預計 `v1.0.3`）
+### `v1.0.3`（2026-12-08）
 - **新增 App 生物辨識／裝置密碼鎖**：透過 `BiometricPrompt` 支援指紋、臉部辨識與系統 PIN／圖形／密碼，於啟動 App 或切換背景超過 5 秒後自動鎖定。
 - **新增 JSON 完整備份 AES-256-GCM 密碼加密與指紋快捷加解密**：
   - 匯出備份可選「密碼加密（AES-256-GCM + PBKDF2）」或「一般明文 JSON」，還原時自動偵測格式且相容既有明文檔。

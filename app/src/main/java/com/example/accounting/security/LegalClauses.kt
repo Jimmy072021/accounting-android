@@ -11,7 +11,7 @@ data class LegalClauseSection(
  */
 object LegalClauses {
 
-    const val LAST_UPDATED = "2026-12-07"
+    const val LAST_UPDATED = "2026-12-08"
 
     val privacyAndSecuritySections: List<LegalClauseSection> = listOf(
         LegalClauseSection(

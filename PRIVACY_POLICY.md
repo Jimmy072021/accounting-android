@@ -1,6 +1,6 @@
 # 隱私權與本機資料安全政策（Privacy Policy）
 
-**最後更新日期**：2026-12-07  
+**最後更新日期**：2026-12-08  
 **適用應用程式**：Morandi Accounting（台灣個人記帳與資產管理 Android App）  
 **開源專案倉庫**：https://github.com/Jimmy072021/accounting-android
 
