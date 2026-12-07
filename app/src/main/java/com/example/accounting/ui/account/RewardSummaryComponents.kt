@@ -7,6 +7,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -54,9 +55,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.example.accounting.data.local.CardRewardBasis
+import com.example.accounting.data.local.CardRewardRounding
 import com.example.accounting.data.local.CardRewardType
+import com.example.accounting.data.local.CardType
 import com.example.accounting.data.local.entity.ManualRewardEntity
+import com.example.accounting.data.local.entity.PaymentCardEntity
 import com.example.accounting.data.local.model.PaymentCardWithStats
 import com.example.accounting.data.local.model.RewardHubSummary
 import com.example.accounting.domain.util.DateAndCurrencyUtils
@@ -196,40 +202,45 @@ fun RewardPortfolioOverviewCard(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
                             .background(ext.sageLight)
-                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "${monthNumber}月現金回饋",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ext.sageDark
+                            )
+                            Text(
+                                text = formatRewardTotalCashback(hub.monthlyCashbackTotal),
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (hub.monthlyCashbackTotal < 0L) ext.expense else ext.income,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        HorizontalDivider(color = ext.sageDark.copy(alpha = 0.14f))
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
-                                Text(
-                                    text = "${monthNumber}月現金回饋",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ext.sageDark
-                                )
-                                Text(
-                                    text = formatRewardTotalCashback(hub.monthlyCashbackTotal),
-                                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = if (hub.monthlyCashbackTotal < 0L) ext.expense else ext.income
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    text = "歷史累計現金",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = formatRewardTotalCashback(hub.totalCashbackTotal),
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = if (hub.totalCashbackTotal < 0L) ext.expense else ext.sageDark
-                                )
-                            }
+                            Text(
+                                text = "歷史累計現金",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(end = 12.dp)
+                            )
+                            Text(
+                                text = formatRewardTotalCashback(hub.totalCashbackTotal),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (hub.totalCashbackTotal < 0L) ext.expense else ext.sageDark,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         if (hub.manualTotalCashback != 0L) {
-                            Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = "含手動調整：累計 ${
                                     DateAndCurrencyUtils.formatSignedAmount(hub.manualTotalCashback, showCurrency = true)
@@ -261,15 +272,17 @@ fun RewardPortfolioOverviewCard(
                             .padding(horizontal = 14.dp, vertical = 11.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = "點數回饋分類統計",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = ext.sageDark
+                                color = ext.sageDark,
+                                modifier = Modifier.padding(end = 8.dp)
                             )
                             Text(
                                 text = "${monthNumber}月 ${formatRewardTotalPoints(hub.monthlyPointsTotal)} 點 · 累計 ${
@@ -297,24 +310,31 @@ fun RewardPortfolioOverviewCard(
                                     Text(
                                         text = group.rewardName,
                                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
                                         text = sourceDesc,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text(
                                         text = "${monthNumber}月 ${formatRewardTotalPoints(group.monthlyPoints)}",
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = if (group.monthlyPoints < 0L) ext.expense else ext.income
+                                        color = if (group.monthlyPoints < 0L) ext.expense else ext.income,
+                                        maxLines = 1
                                     )
                                     Text(
                                         text = "累計 ${formatRewardTotalPoints(group.totalPoints)}",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (group.totalPoints < 0L) ext.expense else MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = if (group.totalPoints < 0L) ext.expense else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
                                     )
                                 }
                             }
@@ -335,7 +355,10 @@ fun RewardPortfolioOverviewCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.LocalOffer,
                             contentDescription = "已折抵省下",
@@ -346,19 +369,24 @@ fun RewardPortfolioOverviewCard(
                         Text(
                             text = "${monthNumber}月點數／折扣折抵已省",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
+                    Spacer(modifier = Modifier.width(8.dp))
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
                             text = DateAndCurrencyUtils.formatAmount(hub.discountSavings.monthlyDiscountSaved),
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = ext.sageDark
+                            color = ext.sageDark,
+                            maxLines = 1
                         )
                         Text(
                             text = "累計省 ${DateAndCurrencyUtils.formatAmount(hub.discountSavings.totalDiscountSaved)}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
                         )
                     }
                 }
@@ -507,7 +535,8 @@ fun ManualRewardRowCard(
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     Box(
                         modifier = Modifier
@@ -982,13 +1011,14 @@ fun CardRewardDetailCard(
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                     }
                     Spacer(modifier = Modifier.height(4.dp))
-                    Row(
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Box(
                             modifier = Modifier
@@ -1017,6 +1047,8 @@ fun CardRewardDetailCard(
                     }
                 }
 
+                Spacer(modifier = Modifier.width(8.dp))
+
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
@@ -1043,16 +1075,15 @@ fun CardRewardDetailCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
                     .background(MaterialTheme.colorScheme.surface)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = "${monthNumber}月預估回饋",
                         style = MaterialTheme.typography.labelSmall,
@@ -1061,19 +1092,30 @@ fun CardRewardDetailCard(
                     Text(
                         text = "+${item.formatMonthlyReward()}",
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        color = if (item.monthlyRewardExact > 0.0) ext.income else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (item.monthlyRewardExact > 0.0) ext.income else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                Column(horizontalAlignment = Alignment.End) {
+                HorizontalDivider(color = ext.subtleDivider.copy(alpha = 0.7f))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
                         text = "歷史累計回饋",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(end = 12.dp)
                     )
                     Text(
                         text = "+${item.formatTotalReward()}",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = ext.sageDark
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = ext.sageDark,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -1082,17 +1124,21 @@ fun CardRewardDetailCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = "${monthNumber}月合格刷卡：${DateAndCurrencyUtils.formatAmount(item.monthlyQualifiedSpend)}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
                 )
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = if (card.rewardType == CardRewardType.CASHBACK) "現金回饋" else "點數回饋",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
                 )
             }
 
@@ -1220,6 +1266,45 @@ fun EmptyRewardsCard(
                     )
                 }
             }
+        }
+    }
+}
+
+@Preview(name = "Small 320dp", widthDp = 320, showBackground = true)
+@Preview(name = "Standard 411dp", widthDp = 411, showBackground = true)
+@Preview(name = "Large Font 360dp", widthDp = 360, fontScale = 1.3f, showBackground = true)
+@Composable
+private fun CardRewardDetailCardPreview() {
+    val sampleItem = PaymentCardWithStats(
+        card = PaymentCardEntity(
+            id = 1L,
+            name = "中信 LINE Pay 簽帳金融卡",
+            cardType = CardType.DEBIT,
+            bankCode = "822",
+            linkedAccountId = 1L,
+            colorHex = 0xFF6B846B,
+            rewardType = CardRewardType.POINTS,
+            rewardRatePercent = 1.0,
+            rewardName = "LINE POINTS",
+            rewardBasis = CardRewardBasis.PER_TRANSACTION,
+            rewardRounding = CardRewardRounding.ROUND
+        ),
+        linkedAccountName = "中國信託",
+        linkedAccountBalance = 12_000L,
+        monthlySpent = 735L,
+        totalSpent = 640L,
+        transactionCount = 3,
+        monthlyRewardEligibleSpent = 640L,
+        totalRewardEligibleSpent = 640L
+    )
+    AccountingTheme {
+        Box(modifier = Modifier.padding(16.dp)) {
+            CardRewardDetailCard(
+                monthNumber = 12,
+                item = sampleItem,
+                onClick = {},
+                onEditRules = {}
+            )
         }
     }
 }
