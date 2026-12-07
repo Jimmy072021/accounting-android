@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### Added
+- 新增 **App 生物辨識／裝置密碼鎖**（`BiometricPrompt`），支援冷啟動與切換背景超過 5 秒後自動鎖定。
+- 新增 **JSON 完整備份 AES-256-GCM + PBKDF2 密碼加密**（[`BackupCrypto`](app/src/main/java/com/example/accounting/data/backup/BackupCrypto.kt)），並支援選配 **Android Keystore 指紋快捷加解密金鑰箱**（[`BiometricBackupVault`](app/src/main/java/com/example/accounting/security/BiometricBackupVault.kt)），同機指紋一鍵加解密、換機仍可以密碼跨裝置還原，同時 100% 相容既有明文備份。
+- 新增 **底部導覽列自動縮起時間設定**（`不縮起`、`2 秒`、`3.5 秒`、`5 秒`、`10 秒`），選擇「不縮起」時導覽列將常駐顯示且不隨捲動收合。
+- 新增 [`BackupCryptoTest.kt`](app/src/test/java/com/example/accounting/BackupCryptoTest.kt) 加解密、防竄改與導覽列設定單元測試。
+
+### Changed
+- 模組化拆分大型 UI 與資料層檔案：`PaymentCardComponents.kt`、`AccountScreen.kt`、`SettingsScreen.kt` 與 `AccountingRepository.kt`。
+- 同步更新 [`LegalClauses.kt`](app/src/main/java/com/example/accounting/security/LegalClauses.kt) 與 [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md)，補充說明加密備份、指紋快捷金鑰箱與 App 生物辨識鎖。
+
 ## [1.0.2] - 2026-12-08
 
 ### Added

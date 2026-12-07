@@ -16,7 +16,7 @@
 
 - **純本機隱私架構（Local-First）**
   - 所有交易、帳戶餘額、卡片設定與股票持股皆存放於本機 Room 資料庫，停用 Android 自動雲端資料庫備份。
-  - 內建防截圖與多工預覽隱藏（`FLAG_SECURE`）、完整 JSON 備份還原與 CSV 報表匯出。
+  - 內建 **App 生物辨識／裝置密碼鎖（`BiometricPrompt`）**、**防截圖與多工預覽隱藏（`FLAG_SECURE`）**，以及支援 **AES-256-GCM 密碼加密 + Android Keystore 指紋快捷加解密** 的完整 JSON 備份還原與 CSV 報表匯出。
 - **台灣銀行信用卡／簽帳卡回饋引擎**
   - 內建全台灣主要發卡銀行（民營、公股、外商、純網銀、郵局）卡片回饋範本。
   - 支援百分比回饋、滿額給點、單筆／整月計算、四捨五入／無條件捨去、門檻條件與點數折抵實付試算。
@@ -63,15 +63,15 @@
 ```text
 app/src/main/java/com/example/accounting/
 ├── data/
-│   ├── backup/          # 純 Kotlin 完整 JSON 備份序列化與驗證
+│   ├── backup/          # 純 Kotlin 完整 JSON 備份序列化、驗證與 AES-256-GCM 密碼加解密
 │   ├── local/           # Room Database、DAO、Entity、台灣銀行目錄
 │   ├── remote/          # 證交所/Yahoo 股價服務、GitHub 規則 JSON 同步器
-│   └── repository/      # 統一資料存取與交易彙總層
+│   └── repository/      # 統一資料存取、交易彙總與備份匯出輔助層
 ├── domain/
 │   ├── calculator/      # 卡片回饋、排除規則、股票估值、圓餅圖、自動分類等純計算引擎
 │   └── util/            # 日期與幣別格式化工具
-├── notification/        # 每日記帳提醒與股票損益排程通知
-├── security/            # FLAG_SECURE 偏好設定與隱私／免責條款
+├── notification/        # 每日記帳提醒與 WorkManager 股票損益排程通知
+├── security/            # App 生物辨識鎖、Keystore 指紋金鑰箱、FLAG_SECURE 與隱私／免責條款
 ├── ui/                  # Home、Chart、Account、Recurring、Settings Compose 畫面
 └── widget/              # 莫蘭迪桌面小工具（AppWidgetProvider）
 ```
@@ -119,6 +119,32 @@ cd accounting-android
 - 本程式僅為個人日常收支紀錄與資產試算輔助工具，**不構成任何投資建議、稅務或會計憑證**。
 - 股價、匯率、稅費與信用卡回饋金額均為輔助試算值，實際金額請一律以各證券商與發卡銀行之正式帳單為準。
 - 完整隱私權政策與安全說明請參閱 [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md)、[`SECURITY.md`](SECURITY.md) 及 App 內建之 [`LegalClauses.kt`](app/src/main/java/com/example/accounting/security/LegalClauses.kt)。
+
+---
+
+## 版本更新紀錄（Release History）
+
+完整變更紀錄亦維護於 [`CHANGELOG.md`](CHANGELOG.md)。
+
+### Unreleased（預計 `v1.0.3`）
+- **新增 App 生物辨識／裝置密碼鎖**：透過 `BiometricPrompt` 支援指紋、臉部辨識與系統 PIN／圖形／密碼，於啟動 App 或切換背景超過 5 秒後自動鎖定。
+- **新增 JSON 完整備份 AES-256-GCM 密碼加密與指紋快捷加解密**：
+  - 匯出備份可選「密碼加密（AES-256-GCM + PBKDF2）」或「一般明文 JSON」，還原時自動偵測格式且相容既有明文檔。
+  - 支援以 **Android Keystore 硬體安全金鑰** 綁定指紋安全記憶備份密碼，同支手機按一下指紋即可一鍵加解密，換新手機時仍可輸入原密碼跨裝置還原。
+- **新增底部導覽列自動縮起設定**：設定頁可自由選擇 `不縮起`、`2 秒`、`3.5 秒`、`5 秒` 或 `10 秒`；選擇「不縮起」時向下捲動也不會自動收合。
+- **大型程式碼模組化重構**：拆分 `PaymentCardComponents`、`AccountScreen`、`SettingsScreen` 與 `AccountingRepository` 四個大型檔案為子模組，並擴充加密與偏好設定單元測試。
+
+### `v1.0.2`（2026-12-08）
+- **背景推播穩定性升級**：每日股票損益推播改採 `WorkManager`（`StockPnlReportWorker`）背景更新報價，消除廣播接收器逾時（ANR）風險。
+- **冷啟動效能優化**：將規則與卡片快取 JSON 載入移出主執行緒，提升 App 啟動流暢度。
+- **鎖定畫面隱私與法遵補強**：推播通知預設套用 `VISIBILITY_PRIVATE` 隱藏未解鎖金額與個股明細；新增獨立 [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md)、補齊 Gemini 圖示來源聲明，並啟用 Room Database Schema 匯出追蹤（`app/schemas/`）。
+
+### `v1.0.1`（2026-12-07）
+- **首次啟動通知授權**：Android 13 以上首次同意隱私條款後，自動引導詢問系統通知權限（僅詢問一次）。
+- **卡片回饋排版修正**：優化回饋專區與卡片回饋自適應排版（分層與 `FlowRow` 自動換行），修正小螢幕或大字體下長點數名稱（如 `LINE POINTS`）重疊或異常斷行問題。
+
+### `v1.0.0`（2026-12-07）
+- **首版正式發布**：建立純本機 Room 記帳架構、莫蘭迪多主題 UI 與圓餅圖表、桌面小工具（Widget）、台灣銀行信用卡／簽帳卡回饋與不回饋自動排除引擎、台美股損益追蹤、JSON／CSV 備份匯出、防截圖（`FLAG_SECURE`）與內建隱私及金融免責條款。
 
 ---
 
