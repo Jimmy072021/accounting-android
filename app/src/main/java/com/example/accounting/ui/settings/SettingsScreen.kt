@@ -1274,7 +1274,7 @@ private fun SecurityAndLegalCard(
 
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "條款版本 v${com.example.accounting.security.AppSecurityPreferences.CURRENT_TERMS_VERSION} · 更新日期：${LegalClauses.LAST_UPDATED} · 記帳資料僅存於本機",
+                text = "條款版本 v${com.example.accounting.security.AppSecurityPreferences.CURRENT_TERMS_VERSION} · 更新日期：${LegalClauses.LAST_UPDATED} · 記帳資料僅存於本機 · 本 App 圖示由 Gemini 生成",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 8.dp)

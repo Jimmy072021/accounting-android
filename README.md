@@ -125,4 +125,5 @@ cd accounting-android
 ## 貢獻與授權
 
 - 歡迎透過 [Issues](../../issues) 回報問題或更新銀行卡片規則，詳見 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
+- 本 App 的應用程式圖示（Icon）係由 **Gemini** 生成。
 - 本專案採用 **GNU General Public License v3.0 (GPL-3.0)** 開源授權，詳見 `LICENSE`。
