@@ -29,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,10 +39,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.accounting.R
 import com.example.accounting.domain.calculator.DailyExpenseSummary
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.ui.components.MonthPickerDialog
@@ -83,17 +89,18 @@ fun ChartScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "收支統計",
+                    text = stringResource(R.string.header_chart_stats),
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = Color.White
                 )
 
                 Row(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(50))
                         .background(ext.translucentCard)
-                        .clickable { showMonthPicker = true }
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                        .clickable(role = Role.Button) { showMonthPicker = true }
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -104,7 +111,7 @@ fun ChartScreen(
                     Spacer(modifier = Modifier.width(3.dp))
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "選擇月份",
+                        contentDescription = stringResource(R.string.cd_select_month),
                         tint = Color.White,
                         modifier = Modifier.size(18.dp)
                     )
@@ -126,10 +133,12 @@ fun ChartScreen(
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (isSelected) Color.White else Color.Transparent)
-                            .clickable { viewModel.selectMode(mode) }
-                            .padding(vertical = 9.dp, horizontal = 6.dp),
+                            .background(if (isSelected) MaterialTheme.colorScheme.surface else Color.Transparent)
+                            .semantics { selected = isSelected }
+                            .clickable(role = Role.Tab) { viewModel.selectMode(mode) }
+                            .padding(vertical = 10.dp, horizontal = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(

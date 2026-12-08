@@ -69,7 +69,8 @@ class TransactionEditorViewModel(
         )
     }.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.Eagerly,
+        // A5：無畫面訂閱超過 5 秒即停止上游 Room 查詢，避免背景持續計算
+        started = SharingStarted.WhileSubscribed(5_000),
         initialValue = TransactionEditorOptions()
     )
 

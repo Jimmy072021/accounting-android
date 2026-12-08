@@ -40,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -70,10 +71,13 @@ class MainActivity : FragmentActivity() {
         val lockEnabled = appContainer.appLockEnabled.value
         applyScreenPrivacyFlag(appContainer.screenPrivacyEnabled.value || lockEnabled)
 
-        if (savedInstanceState != null) {
-            isAppUnlocked = savedInstanceState.getBoolean(STATE_APP_UNLOCKED, !lockEnabled)
-            hasUnlockedOnce = savedInstanceState.getBoolean(STATE_UNLOCKED_ONCE, !lockEnabled)
-            backgroundedAtElapsedMs = savedInstanceState.getLong(STATE_BACKGROUNDED_AT, 0L)
+        // N2：只在同一行程內的 Activity 重建（如旋轉）沿用解鎖狀態；行程死亡後 snapshot 為 null → 一律上鎖
+        val snapshot = if (savedInstanceState != null) appContainer.sessionLockSnapshot else null
+        appContainer.sessionLockSnapshot = null
+        if (snapshot != null) {
+            isAppUnlocked = snapshot.isUnlocked || !lockEnabled
+            hasUnlockedOnce = snapshot.hasUnlockedOnce || !lockEnabled
+            backgroundedAtElapsedMs = snapshot.backgroundedAtElapsedMs
         } else {
             isAppUnlocked = !lockEnabled
             hasUnlockedOnce = !lockEnabled
@@ -86,6 +90,7 @@ class MainActivity : FragmentActivity() {
 
         setContent {
             val selectedTheme by appContainer.selectedTheme.collectAsStateWithLifecycle()
+            val darkThemeMode by appContainer.darkThemeMode.collectAsStateWithLifecycle()
             val screenPrivacyEnabled by appContainer.screenPrivacyEnabled.collectAsStateWithLifecycle()
             val appLockEnabled by appContainer.appLockEnabled.collectAsStateWithLifecycle()
 
@@ -103,7 +108,7 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            AccountingTheme(theme = selectedTheme) {
+            AccountingTheme(theme = selectedTheme, darkThemeMode = darkThemeMode) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     // A2：首次解鎖後保持 AccountingApp 存活於底層，重新上鎖時僅以覆蓋層遮蔽，不銷毀編輯中的表單與導覽狀態
                     if (!appLockEnabled || hasUnlockedOnce) {
@@ -141,9 +146,12 @@ class MainActivity : FragmentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putBoolean(STATE_APP_UNLOCKED, isAppUnlocked)
-        outState.putBoolean(STATE_UNLOCKED_ONCE, hasUnlockedOnce)
-        outState.putLong(STATE_BACKGROUNDED_AT, backgroundedAtElapsedMs)
+        // 不將解鎖狀態寫入 Bundle，僅暫存於行程記憶體
+        (application as AccountingApplication).container.sessionLockSnapshot = SessionLockSnapshot(
+            isUnlocked = isAppUnlocked,
+            hasUnlockedOnce = hasUnlockedOnce,
+            backgroundedAtElapsedMs = backgroundedAtElapsedMs
+        )
     }
 
     override fun onStart() {
@@ -256,9 +264,6 @@ class MainActivity : FragmentActivity() {
         const val EXTRA_OPEN_ADD_TRANSACTION = "com.example.accounting.extra.OPEN_ADD_TRANSACTION"
         const val EXTRA_OPEN_STOCKS = "com.example.accounting.extra.OPEN_STOCKS"
         private const val RELOCK_GRACE_MS = 5_000L
-        private const val STATE_APP_UNLOCKED = "state_app_unlocked"
-        private const val STATE_UNLOCKED_ONCE = "state_unlocked_once"
-        private const val STATE_BACKGROUNDED_AT = "state_backgrounded_at"
     }
 }
 
@@ -297,20 +302,20 @@ private fun AppLockOverlay(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Lock,
-                    contentDescription = "已鎖定",
+                    contentDescription = stringResource(R.string.cd_locked),
                     tint = ext.sageDark,
                     modifier = Modifier.size(36.dp)
                 )
             }
             Spacer(modifier = Modifier.height(18.dp))
             Text(
-                text = "帳本已受安全鎖定",
+                text = stringResource(R.string.lock_title),
                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "請使用指紋、臉部辨識或裝置密碼解鎖以檢視財務資訊",
+                text = stringResource(R.string.lock_subtitle),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -340,14 +345,14 @@ private fun AppLockOverlay(
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.size(8.dp))
-                    Text(text = "驗證身分並解鎖")
+                    Text(text = stringResource(R.string.lock_unlock_button))
                 }
             }
             if (showMissingCredentialFallback) {
                 Spacer(modifier = Modifier.height(12.dp))
                 TextButton(onClick = onDisableLockFallback) {
                     Text(
-                        text = "裝置未設螢幕鎖？點此關閉 App 鎖並進入",
+                        text = stringResource(R.string.lock_disable_fallback),
                         color = ext.sageDark
                     )
                 }

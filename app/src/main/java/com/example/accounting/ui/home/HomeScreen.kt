@@ -32,6 +32,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,10 +42,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.accounting.R
 import com.example.accounting.data.local.model.TransactionWithDetails
 import com.example.accounting.domain.calculator.MonthlyBalanceSummary
 import com.example.accounting.domain.util.DateAndCurrencyUtils
@@ -148,10 +152,11 @@ private fun HomeMorandiHeader(
         ) {
             Row(
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .clip(RoundedCornerShape(50))
                     .background(ext.translucentCard)
-                    .clickable(onClick = onMonthClick)
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .clickable(role = Role.Button, onClick = onMonthClick)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
@@ -162,7 +167,7 @@ private fun HomeMorandiHeader(
                 Spacer(modifier = Modifier.width(4.dp))
                 Icon(
                     imageVector = Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = "切換月份",
+                    contentDescription = stringResource(R.string.cd_switch_month),
                     tint = Color.White,
                     modifier = Modifier.size(20.dp)
                 )
@@ -174,21 +179,22 @@ private fun HomeMorandiHeader(
             ) {
                 Row(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(50))
                         .background(ext.translucentCard)
-                        .clickable(onClick = onOpenRecurring)
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                        .clickable(role = Role.Button, onClick = onOpenRecurring)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.EventRepeat,
-                        contentDescription = "固定開支與訂閱費",
+                        contentDescription = stringResource(R.string.cd_recurring_expenses),
                         tint = Color.White,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "固定開支",
+                        text = stringResource(R.string.home_recurring_chip),
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = Color.White
                     )
@@ -197,13 +203,16 @@ private fun HomeMorandiHeader(
                 IconButton(
                     onClick = onToggleSearch,
                     modifier = Modifier
-                        .size(40.dp)
+                        .minimumInteractiveComponentSize()
+                        .size(44.dp)
                         .clip(CircleShape)
                         .background(ext.translucentCard)
                 ) {
                     Icon(
                         imageVector = if (uiState.isSearchActive) Icons.Rounded.Close else Icons.Rounded.Search,
-                        contentDescription = if (uiState.isSearchActive) "關閉搜尋" else "搜尋交易",
+                        contentDescription = stringResource(
+                            if (uiState.isSearchActive) R.string.cd_close_search else R.string.cd_search_transactions
+                        ),
                         tint = Color.White,
                         modifier = Modifier.size(20.dp)
                     )
@@ -217,7 +226,7 @@ private fun HomeMorandiHeader(
                 onValueChange = onSearchChange,
                 placeholder = {
                     Text(
-                        text = "搜尋備註、分類或帳戶...",
+                        text = stringResource(R.string.home_search_hint),
                         color = Color.White.copy(alpha = 0.78f)
                     )
                 },

@@ -26,24 +26,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.EventRepeat
-import androidx.compose.material.icons.rounded.RestartAlt
-import androidx.compose.material.icons.rounded.Restore
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,15 +49,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.accounting.R
 import com.example.accounting.data.local.CategoryType
 import com.example.accounting.data.local.entity.CategoryEntity
 import com.example.accounting.data.remote.AppReleaseInfo
 import com.example.accounting.data.remote.AppUpdateCheckResult
 import com.example.accounting.data.remote.AppUpdateChecker
-import com.example.accounting.domain.util.DateAndCurrencyUtils
+import com.example.accounting.domain.util.runCatchingCancellable
 import com.example.accounting.notification.AppUpdatePreferences
 import com.example.accounting.notification.DailyReminderNotifier
 import com.example.accounting.notification.DailyReminderPreferences
@@ -114,7 +109,7 @@ fun SettingsScreen(
 
     val openTrustedUpdateUrl: (String) -> Unit = { url ->
         if (AppUpdateChecker.isTrustedDownloadUrl(url)) {
-            runCatching {
+            runCatchingCancellable {
                 context.startActivity(
                     Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -225,13 +220,13 @@ fun SettingsScreen(
                 .padding(horizontal = 20.dp, vertical = 18.dp)
         ) {
             Text(
-                text = "設定",
+                text = stringResource(R.string.header_settings),
                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = Color.White
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "App 與小工具柔和配色、分類管理與資料備份",
+                text = stringResource(R.string.header_settings_subtitle),
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color.White.copy(alpha = 0.86f)
             )
@@ -255,6 +250,14 @@ fun SettingsScreen(
                 )
             }
 
+            // 區塊 0.15：A9 深色／淺色外觀模式
+            item(key = "appearance_mode_card") {
+                AppearanceModeCard(
+                    selectedMode = uiState.darkThemeMode,
+                    onSelectMode = viewModel::selectDarkThemeMode
+                )
+            }
+
             // 區塊 0.25：底部導覽列自動縮起設定
             item(key = "nav_bar_auto_hide") {
                 NavBarAutoHideCard(
@@ -270,8 +273,9 @@ fun SettingsScreen(
                     color = ext.contentCard,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(22.dp))
-                        .clickable(onClick = onOpenRecurring)
+                        .clickable(role = Role.Button, onClick = onOpenRecurring)
                 ) {
                     Row(
                         modifier = Modifier
@@ -405,7 +409,7 @@ fun SettingsScreen(
                     },
                     onSendTestNotification = {
                         scope.launch {
-                            val summary = runCatching { viewModel.getStockPortfolioSummary() }.getOrNull()
+                            val summary = runCatchingCancellable { viewModel.getStockPortfolioSummary() }.getOrNull()
                             if (summary == null) {
                                 viewModel.notifyMessage("讀取股票持股失敗")
                                 return@launch
@@ -578,191 +582,26 @@ fun SettingsScreen(
 
             // 區塊 2：資料備份、匯出與重置
             item(key = "data_management") {
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = ext.contentCard,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "資料備份、匯出與重置",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        // 完整備份 (JSON — 支援明文、AES-256-GCM 密碼加密與指紋快捷記憶)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable {
-                                    biometricVaultAvailable = BiometricBackupVault.canUseBiometricVault(context)
-                                    hasSavedBiometricPassword = BiometricBackupVault.hasSavedPassword(context)
-                                    showBackupExportOptionDialog = true
-                                }
-                                .padding(vertical = 12.dp, horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(ext.headerBackground.copy(alpha = 0.18f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Backup,
-                                    contentDescription = "完整備份",
-                                    tint = ext.sageDark,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "匯出完整備份檔 (JSON)",
-                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "一次備份帳戶、股票、卡片、分類與明細，支援 AES-256 密碼加密與指紋快捷加密",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(color = ext.subtleDivider, modifier = Modifier.padding(vertical = 4.dp))
-
-                        // 從完整備份還原 (JSON — 自動偵測加密或明文格式)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable {
-                                    viewModel.markExternalPickerLaunched()
-                                    importFullBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                                }
-                                .padding(vertical = 12.dp, horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(ext.transfer.copy(alpha = 0.16f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Restore,
-                                    contentDescription = "還原備份",
-                                    tint = ext.transfer,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "從備份檔還原 (JSON)",
-                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "選取明文或密碼加密備份檔，自動偵測格式並一鍵還原完整帳本",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(color = ext.subtleDivider, modifier = Modifier.padding(vertical = 4.dp))
-
-                        // 匯出 CSV 報表
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable {
-                                    viewModel.markExternalPickerLaunched()
-                                    val stamp = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"))
-                                    exportCsvLauncher.launch("accounting_$stamp.csv")
-                                }
-                                .padding(vertical = 12.dp, horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(ext.headerBackground.copy(alpha = 0.12f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Download,
-                                    contentDescription = "匯出 CSV",
-                                    tint = ext.sageDark,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "匯出完整報表 (CSV)",
-                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "以 UTF-8 CSV 匯出明細、帳戶、卡片、股票、分類與固定開支，支援 Excel 開啟",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(color = ext.subtleDivider, modifier = Modifier.padding(vertical = 4.dp))
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable {
-                                    resetConfirmInput = ""
-                                    resetConfirmStep = 1
-                                }
-                                .padding(vertical = 12.dp, horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(ext.expense.copy(alpha = 0.16f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.RestartAlt,
-                                    contentDescription = "重置資料",
-                                    tint = ext.expense,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "重置所有資料",
-                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                                    color = ext.expense
-                                )
-                                Text(
-                                    text = "清空所有交易並還原預設帳戶與收支分類",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                SettingsDataManagementCard(
+                    onExportFullBackup = {
+                        biometricVaultAvailable = BiometricBackupVault.canUseBiometricVault(context)
+                        hasSavedBiometricPassword = BiometricBackupVault.hasSavedPassword(context)
+                        showBackupExportOptionDialog = true
+                    },
+                    onImportFullBackup = {
+                        viewModel.markExternalPickerLaunched()
+                        importFullBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    },
+                    onExportCsv = {
+                        viewModel.markExternalPickerLaunched()
+                        val stamp = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"))
+                        exportCsvLauncher.launch("accounting_$stamp.csv")
+                    },
+                    onRequestResetAll = {
+                        resetConfirmInput = ""
+                        resetConfirmStep = 1
                     }
-                }
+                )
             }
 
             // 區塊 3：隱私、安全與免責條款
@@ -791,8 +630,11 @@ fun SettingsScreen(
                     },
                     screenPrivacyEnabled = uiState.screenPrivacyEnabled,
                     onToggleScreenPrivacy = viewModel::setScreenPrivacyEnabled,
+                    widgetHideAmountsEnabled = uiState.widgetHideAmountsEnabled,
+                    onToggleWidgetHideAmounts = viewModel::setWidgetHideAmountsEnabled,
                     onOpenPrivacyPolicy = { activeLegalDialog = "privacy" },
-                    onOpenDisclaimer = { activeLegalDialog = "disclaimer" }
+                    onOpenDisclaimer = { activeLegalDialog = "disclaimer" },
+                    onOpenOpenSourceLicense = { activeLegalDialog = "license" }
                 )
             }
         }
@@ -1000,315 +842,64 @@ fun SettingsScreen(
     }
 
     backupState.pendingRestoreBackup?.let { snapshot ->
-        val exportedTimeLabel = remember(snapshot.exportedAt) {
-            DateAndCurrencyUtils.formatCsvDateTime(snapshot.exportedAt)
-        }
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissRestoreDialog() },
-            containerColor = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(24.dp),
-            icon = {
-                Icon(
-                    imageVector = Icons.Rounded.Restore,
-                    contentDescription = null,
-                    tint = ext.sageDark,
-                    modifier = Modifier.size(30.dp)
-                )
-            },
-            title = {
-                Text(
-                    text = "確認還原此份完整備份？",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "備份時間：$exportedTimeLabel",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = ext.sageLight.copy(alpha = 0.5f)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "• 銀行 / 現金帳戶：${snapshot.regularAccountCount} 個",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            Text(
-                                text = "• 信用卡 / 簽帳卡：${snapshot.paymentCards.size} 張",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            Text(
-                                text = "• 股票持股：${snapshot.stockHoldings.size} 檔",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            Text(
-                                text = "• 收支大分類 / 小分類：${snapshot.categories.size} / ${snapshot.subcategories.size} 個",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            Text(
-                                text = "• 固定開支與訂閱：${snapshot.recurringExpenses.size} 筆",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            Text(
-                                text = "• 交易明細：${snapshot.transactions.size} 筆",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                    }
-                    Text(
-                        text = "還原後會以備份檔內容覆蓋目前的帳本資料，請確認後再執行。",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = ext.expense
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = { viewModel.restoreFullBackup(snapshot) },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ext.headerBackground,
-                        contentColor = Color.White
-                    )
-                ) {
-                    Text("確認還原")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { viewModel.dismissRestoreDialog() }) {
-                    Text("取消")
-                }
-            }
+        ConfirmRestoreBackupDialog(
+            snapshot = snapshot,
+            onDismiss = { viewModel.dismissRestoreDialog() },
+            onConfirmRestore = { viewModel.restoreFullBackup(snapshot) }
         )
     }
 
-    if (resetConfirmStep == 1) {
-        AlertDialog(
-            onDismissRequest = {
+    if (resetConfirmStep in 1..2) {
+        ResetAllDataStepDialogs(
+            step = resetConfirmStep,
+            confirmInput = resetConfirmInput,
+            onConfirmInputChange = { resetConfirmInput = it },
+            onAdvanceToStep2 = {
+                resetConfirmInput = ""
+                resetConfirmStep = 2
+            },
+            onConfirmReset = {
+                viewModel.resetAllData()
                 resetConfirmStep = 0
                 resetConfirmInput = ""
             },
-            containerColor = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(24.dp),
-            icon = {
-                Icon(
-                    imageVector = Icons.Rounded.WarningAmber,
-                    contentDescription = null,
-                    tint = ext.expense,
-                    modifier = Modifier.size(30.dp)
-                )
-            },
-            title = {
-                Text(
-                    text = "步驟 1/2：確定要清空所有資料？",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "所有交易明細、帳戶餘額、卡片設定、固定開支、股票持股與自訂分類/細項將會被永久清空，並恢復預設設定。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = ext.expense.copy(alpha = 0.08f)
-                    ) {
-                        Text(
-                            text = "提醒：清空後無法復原，建議先使用「匯出完整備份檔 (JSON)」備份再執行。",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = ext.expense,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        resetConfirmInput = ""
-                        resetConfirmStep = 2
-                    }
-                ) {
-                    Text(
-                        text = "繼續下一步",
-                        color = ext.expense,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        resetConfirmStep = 0
-                        resetConfirmInput = ""
-                    }
-                ) {
-                    Text("取消")
-                }
-            }
-        )
-    } else if (resetConfirmStep == 2) {
-        val isPhraseMatched = resetConfirmInput.trim() == "清空"
-        AlertDialog(
-            onDismissRequest = {
+            onDismiss = {
                 resetConfirmStep = 0
                 resetConfirmInput = ""
-            },
-            containerColor = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(24.dp),
-            icon = {
-                Icon(
-                    imageVector = Icons.Rounded.WarningAmber,
-                    contentDescription = null,
-                    tint = ext.expense,
-                    modifier = Modifier.size(30.dp)
-                )
-            },
-            title = {
-                Text(
-                    text = "步驟 2/2：最後確認清空",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = ext.expense
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = "此操作無法復原！為防止誤按，請在下方輸入「清空」兩字，才會啟用清除按鈕。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    OutlinedTextField(
-                        value = resetConfirmInput,
-                        onValueChange = { resetConfirmInput = it },
-                        placeholder = { Text("請輸入「清空」") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = ext.expense,
-                            unfocusedBorderColor = ext.subtleDivider,
-                            cursorColor = ext.expense
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.resetAllData()
-                        resetConfirmStep = 0
-                        resetConfirmInput = ""
-                    },
-                    enabled = isPhraseMatched,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ext.expense,
-                        contentColor = Color.White,
-                        disabledContainerColor = ext.subtleDivider.copy(alpha = 0.6f),
-                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                    )
-                ) {
-                    Text("永久清空資料")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        resetConfirmStep = 0
-                        resetConfirmInput = ""
-                    }
-                ) {
-                    Text("取消")
-                }
             }
         )
     }
 
     availableReleaseDialog?.let { release ->
-        AlertDialog(
-            onDismissRequest = { availableReleaseDialog = null },
-            containerColor = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(24.dp),
-            title = {
-                Text(
-                    text = "發現新版本 v${release.versionName}",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
-                )
+        AvailableReleaseUpdateDialog(
+            installedVersionName = installedVersionName,
+            release = release,
+            onDownloadApk = { targetUrl ->
+                availableReleaseDialog = null
+                openTrustedUpdateUrl(targetUrl)
             },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "目前版本：v$installedVersionName → 最新版本：v${release.versionName}",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                        color = ext.sageDark
-                    )
-                    if (!release.apkAssetName.isNullOrBlank()) {
-                        Text(
-                            text = "安裝檔：${release.apkAssetName}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Text(
-                        text = release.releaseNotesSummary,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
+            onOpenReleaseNotes = { notesUrl ->
+                availableReleaseDialog = null
+                openTrustedUpdateUrl(notesUrl)
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val targetUrl = release.preferredDownloadUrl
-                        availableReleaseDialog = null
-                        openTrustedUpdateUrl(targetUrl)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = ext.headerBackground)
-                ) {
-                    Text("立即下載 APK", color = Color.White)
-                }
-            },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (release.htmlUrl != release.preferredDownloadUrl) {
-                        TextButton(
-                            onClick = {
-                                val notesUrl = release.htmlUrl
-                                availableReleaseDialog = null
-                                openTrustedUpdateUrl(notesUrl)
-                            }
-                        ) {
-                            Text("查看更新頁", color = ext.sageDark)
-                        }
-                    }
-                    TextButton(onClick = { availableReleaseDialog = null }) {
-                        Text("稍後")
-                    }
-                }
-            }
+            onDismiss = { availableReleaseDialog = null }
         )
     }
 
-    if (activeLegalDialog == "privacy") {
-        LegalClausesDialog(
+    when (activeLegalDialog) {
+        "privacy" -> LegalClausesDialog(
             title = "隱私權與本機資料安全政策",
             sections = LegalClauses.privacyAndSecuritySections,
             onDismiss = { activeLegalDialog = null }
         )
-    } else if (activeLegalDialog == "disclaimer") {
-        LegalClausesDialog(
+        "disclaimer" -> LegalClausesDialog(
             title = "投資、回饋與免責條款",
             sections = LegalClauses.financialDisclaimerSections,
+            onDismiss = { activeLegalDialog = null }
+        )
+        "license" -> LegalClausesDialog(
+            title = "開源授權與第三方元件（GNU GPL v3.0）",
+            sections = LegalClauses.openSourceLicenseSections,
             onDismiss = { activeLegalDialog = null }
         )
     }

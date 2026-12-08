@@ -203,7 +203,7 @@ class AccountViewModel(
         )
     }.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.Eagerly,
+        started = SharingStarted.WhileSubscribed(5_000),
         initialValue = AccountUiState()
     )
 
@@ -281,7 +281,7 @@ class AccountViewModel(
         viewModelScope.launch {
             accountSyncStateFlow.update { it.copy(isSyncing = true) }
             try {
-                repository.syncAccountBalancesAndRepairLegacyData()
+                repository.syncAccountBalancesAndRepairLegacyData(forceFullScan = showFeedback)
                     .onSuccess { report ->
                         accountSyncStateFlow.update { prev ->
                             prev.copy(

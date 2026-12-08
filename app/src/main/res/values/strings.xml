@@ -1,5 +1,7 @@
 <resources>
     <string name="app_name">記帳app</string>
+
+    <!-- 桌面小工具 -->
     <string name="widget_label">記帳迷你總覽</string>
     <string name="widget_description">簡約柔和莫蘭迪桌面小工具：一眼查看本月支出、本日支出與可用結餘，一鍵快速記帳</string>
     <string name="widget_month_expense_placeholder">本月支出</string>
@@ -12,4 +14,55 @@
     <string name="widget_footer_placeholder">收入 $0 · 資產 $0</string>
     <string name="widget_quick_add">+ 記一筆</string>
     <string name="widget_quick_add_compact">+ 記帳</string>
+
+    <!-- 底部導覽列 -->
+    <string name="nav_home">明細</string>
+    <string name="nav_chart">圖表</string>
+    <string name="nav_account">帳戶</string>
+    <string name="nav_settings">設定</string>
+    <string name="action_quick_add">記一筆</string>
+    <string name="cd_reveal_nav_bar">顯示底部導覽列</string>
+
+    <!-- 通用按鈕與操作 -->
+    <string name="action_cancel">取消</string>
+    <string name="action_save">儲存</string>
+    <string name="action_delete">刪除</string>
+    <string name="action_confirm_delete">確定刪除</string>
+    <string name="action_add">新增</string>
+    <string name="action_edit">編輯</string>
+    <string name="action_close">關閉</string>
+
+    <!-- App 鎖定畫面 -->
+    <string name="cd_locked">已鎖定</string>
+    <string name="lock_title">帳本已受安全鎖定</string>
+    <string name="lock_subtitle">請使用指紋、臉部辨識或裝置密碼解鎖以檢視財務資訊</string>
+    <string name="lock_unlock_button">驗證身分並解鎖</string>
+    <string name="lock_disable_fallback">裝置未設螢幕鎖？點此關閉 App 鎖並進入</string>
+
+    <!-- 主畫面標題與常用操作 -->
+    <string name="cd_switch_month">切換月份</string>
+    <string name="cd_select_month">選擇月份</string>
+    <string name="home_recurring_chip">固定開支</string>
+    <string name="cd_recurring_expenses">固定開支與訂閱費</string>
+    <string name="cd_close_search">關閉搜尋</string>
+    <string name="cd_search_transactions">搜尋交易</string>
+    <string name="home_search_hint">搜尋備註、分類或帳戶…</string>
+    <string name="header_chart_stats">收支統計</string>
+    <string name="header_assets_overview">資產總覽</string>
+    <string name="account_add_account">新增帳戶</string>
+    <string name="account_add_card">新增卡片</string>
+    <string name="account_add_manual_reward">手動加回饋</string>
+    <string name="account_add_stock">新增持股</string>
+    <string name="header_settings">設定</string>
+    <string name="header_settings_subtitle">App 與小工具柔和配色、分類管理與資料備份</string>
+
+    <!-- 設定：外觀與導覽列 -->
+    <string name="settings_navbar_autohide_title">底部導覽列自動縮起</string>
+    <string name="settings_navbar_autohide_never_desc">底部導覽列將保持常駐顯示，向下捲動頁面也不會自動縮起</string>
+    <string name="settings_navbar_autohide_timed_desc">閒置 %1$s 或向下捲動時自動收合，點一下底部細條即可展開</string>
+    <string name="settings_appearance_title">深色與淺色外觀</string>
+    <string name="settings_appearance_desc">支援跟隨 Android 系統夜間模式，或手動固定為柔和莫蘭迪淺色／深色介面</string>
+    <string name="appearance_mode_system">跟隨系統</string>
+    <string name="appearance_mode_light">淺色模式</string>
+    <string name="appearance_mode_dark">深色模式</string>
 </resources>

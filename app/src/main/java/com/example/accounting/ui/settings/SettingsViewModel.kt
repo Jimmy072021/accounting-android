@@ -12,6 +12,8 @@ import com.example.accounting.data.local.CategoryType
 import com.example.accounting.data.local.entity.CategoryEntity
 import com.example.accounting.data.local.entity.SubcategoryEntity
 import com.example.accounting.domain.calculator.StockPortfolioSummary
+import com.example.accounting.domain.util.runCatchingCancellable
+import com.example.accounting.security.AppSecurityPreferences
 import com.example.accounting.security.NavBarAutoHideOption
 import com.example.accounting.widget.WidgetTheme
 import kotlinx.coroutines.Dispatchers
@@ -35,8 +37,10 @@ data class BackupTransferState(
 
 data class SettingsUiState(
     val selectedTheme: WidgetTheme = WidgetTheme.SAGE,
+    val darkThemeMode: String = AppSecurityPreferences.DARK_MODE_SYSTEM,
     val screenPrivacyEnabled: Boolean = false,
     val appLockEnabled: Boolean = false,
+    val widgetHideAmountsEnabled: Boolean = false,
     val navBarAutoHideOption: NavBarAutoHideOption = NavBarAutoHideOption.DEFAULT,
     val stockOcrBetaEnabled: Boolean = false,
     val selectedCategoryType: CategoryType = CategoryType.EXPENSE,
@@ -67,17 +71,33 @@ class SettingsViewModel(
         Triple(expenseCats, incomeCats, allSubs.groupBy { it.categoryId })
     }
 
-    private val prefsFlow = combine(
+    private val primaryPrefsFlow = combine(
         appContainer.selectedTheme,
+        appContainer.darkThemeMode,
         appContainer.screenPrivacyEnabled,
         appContainer.appLockEnabled,
-        appContainer.navBarAutoHideOption,
-        appContainer.stockOcrBetaEnabled
-    ) { selectedTheme, screenPrivacy, appLock, navBarAutoHide, stockOcrBeta ->
-        SettingsPrefsSnapshot(
+        appContainer.widgetHideAmountsEnabled
+    ) { selectedTheme, darkThemeMode, screenPrivacy, appLock, widgetHideAmounts ->
+        PrimaryPrefsSnapshot(
             selectedTheme = selectedTheme,
+            darkThemeMode = darkThemeMode,
             screenPrivacyEnabled = screenPrivacy,
             appLockEnabled = appLock,
+            widgetHideAmountsEnabled = widgetHideAmounts
+        )
+    }
+
+    private val prefsFlow = combine(
+        primaryPrefsFlow,
+        appContainer.navBarAutoHideOption,
+        appContainer.stockOcrBetaEnabled
+    ) { primary, navBarAutoHide, stockOcrBeta ->
+        SettingsPrefsSnapshot(
+            selectedTheme = primary.selectedTheme,
+            darkThemeMode = primary.darkThemeMode,
+            screenPrivacyEnabled = primary.screenPrivacyEnabled,
+            appLockEnabled = primary.appLockEnabled,
+            widgetHideAmountsEnabled = primary.widgetHideAmountsEnabled,
             navBarAutoHideOption = navBarAutoHide,
             stockOcrBetaEnabled = stockOcrBeta
         )
@@ -91,8 +111,10 @@ class SettingsViewModel(
     ) { prefs, selectedType, catTriple, message ->
         SettingsUiState(
             selectedTheme = prefs.selectedTheme,
+            darkThemeMode = prefs.darkThemeMode,
             screenPrivacyEnabled = prefs.screenPrivacyEnabled,
             appLockEnabled = prefs.appLockEnabled,
+            widgetHideAmountsEnabled = prefs.widgetHideAmountsEnabled,
             navBarAutoHideOption = prefs.navBarAutoHideOption,
             stockOcrBetaEnabled = prefs.stockOcrBetaEnabled,
             selectedCategoryType = selectedType,
@@ -106,8 +128,10 @@ class SettingsViewModel(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = SettingsUiState(
             selectedTheme = appContainer.selectedTheme.value,
+            darkThemeMode = appContainer.darkThemeMode.value,
             screenPrivacyEnabled = appContainer.screenPrivacyEnabled.value,
             appLockEnabled = appContainer.appLockEnabled.value,
+            widgetHideAmountsEnabled = appContainer.widgetHideAmountsEnabled.value,
             navBarAutoHideOption = appContainer.navBarAutoHideOption.value,
             stockOcrBetaEnabled = appContainer.stockOcrBetaEnabled.value
         )
@@ -116,6 +140,16 @@ class SettingsViewModel(
     fun selectTheme(theme: WidgetTheme) {
         appContainer.selectTheme(theme)
         feedbackMessageFlow.value = "已套用「${theme.displayName}」主題（App 與小工具同步更新）"
+    }
+
+    fun selectDarkThemeMode(mode: String) {
+        appContainer.setDarkThemeMode(mode)
+        val label = when (mode) {
+            AppSecurityPreferences.DARK_MODE_DARK -> "深色模式"
+            AppSecurityPreferences.DARK_MODE_LIGHT -> "淺色模式"
+            else -> "跟隨系統"
+        }
+        feedbackMessageFlow.value = "外觀模式已切換為「$label」"
     }
 
     fun setScreenPrivacyEnabled(enabled: Boolean) {
@@ -133,6 +167,15 @@ class SettingsViewModel(
             "已開啟 App 生物辨識／裝置密碼鎖"
         } else {
             "已關閉 App 生物辨識鎖"
+        }
+    }
+
+    fun setWidgetHideAmountsEnabled(enabled: Boolean) {
+        appContainer.setWidgetHideAmountsEnabled(enabled)
+        feedbackMessageFlow.value = if (enabled) {
+            "已開啟桌面小工具金額隱藏，桌面僅顯示遮蔽符號"
+        } else {
+            "已關閉桌面小工具金額隱藏，桌面將顯示實際金額"
         }
     }
 
@@ -169,7 +212,7 @@ class SettingsViewModel(
         if (uri == null) return
 
         viewModelScope.launch {
-            runCatching {
+            runCatchingCancellable {
                 val plainJson = repository.buildFullBackupJson()
                 val outputContent = if (passwordToUse != null) {
                     val pwdChars = passwordToUse.toCharArray()
@@ -205,7 +248,7 @@ class SettingsViewModel(
         if (uri == null) return
 
         viewModelScope.launch {
-            runCatching {
+            runCatchingCancellable {
                 val raw = withContext(Dispatchers.IO) {
                     contentResolver.openInputStream(uri)?.use { input ->
                         val buffer = ByteArray(8 * 1024)
@@ -255,7 +298,7 @@ class SettingsViewModel(
         viewModelScope.launch {
             val pwdChars = password.toCharArray()
             val result = try {
-                runCatching {
+                runCatchingCancellable {
                     val plainJson = withContext(Dispatchers.Default) {
                         BackupCrypto.decrypt(encryptedRaw, pwdChars).getOrThrow()
                     }
@@ -306,7 +349,7 @@ class SettingsViewModel(
         if (uri == null) return
 
         viewModelScope.launch {
-            runCatching {
+            runCatchingCancellable {
                 val csv = repository.buildExportCsv()
                 withContext(Dispatchers.IO) {
                     contentResolver.openOutputStream(uri, "wt")?.use { stream ->
@@ -321,10 +364,20 @@ class SettingsViewModel(
         }
     }
 
-    private data class SettingsPrefsSnapshot(
+    private data class PrimaryPrefsSnapshot(
         val selectedTheme: WidgetTheme,
+        val darkThemeMode: String,
         val screenPrivacyEnabled: Boolean,
         val appLockEnabled: Boolean,
+        val widgetHideAmountsEnabled: Boolean
+    )
+
+    private data class SettingsPrefsSnapshot(
+        val selectedTheme: WidgetTheme,
+        val darkThemeMode: String,
+        val screenPrivacyEnabled: Boolean,
+        val appLockEnabled: Boolean,
+        val widgetHideAmountsEnabled: Boolean,
         val navBarAutoHideOption: NavBarAutoHideOption,
         val stockOcrBetaEnabled: Boolean
     )
@@ -384,9 +437,24 @@ class SettingsViewModel(
         _backupTransferState.update { it.copy(pendingRestoreBackup = null) }
         viewModelScope.launch {
             repository.restoreFromFullBackup(snapshot)
-                .onSuccess { restored ->
-                    feedbackMessageFlow.value =
-                        "已完整還原：${restored.regularAccountCount} 個帳戶、${restored.paymentCards.size} 張卡片、${restored.stockHoldings.size} 檔股票、${restored.transactions.size} 筆交易"
+                .onSuccess { report ->
+                    val summary = "已完整還原：${report.regularAccountCount} 個帳戶、${report.paymentCardCount} 張卡片、${report.stockHoldingCount} 檔股票、${report.transactionCount} 筆交易"
+                    val warnings = buildList {
+                        if (report.totalDroppedCount > 0) {
+                            add("已略過 ${report.totalDroppedCount} 筆外鍵失效紀錄")
+                        }
+                        if (report.duplicateIdsCollapsed > 0) {
+                            add("已合併 ${report.duplicateIdsCollapsed} 筆重複 ID")
+                        }
+                        if (report.preRestoreSnapshotPath != null) {
+                            add("已自動留存還原前快照")
+                        }
+                    }
+                    feedbackMessageFlow.value = if (warnings.isEmpty()) {
+                        summary
+                    } else {
+                        "$summary（${warnings.joinToString("；")}）"
+                    }
                 }
                 .onFailure {
                     feedbackMessageFlow.value = it.message ?: "還原備份失敗"
@@ -400,7 +468,7 @@ class SettingsViewModel(
 
     fun resetAllData() {
         viewModelScope.launch {
-            runCatching { repository.resetAllData() }
+            runCatchingCancellable { repository.resetAllData() }
                 .onSuccess { feedbackMessageFlow.value = "已重置所有帳務與預設分類" }
                 .onFailure { feedbackMessageFlow.value = it.message ?: "重置失敗" }
         }

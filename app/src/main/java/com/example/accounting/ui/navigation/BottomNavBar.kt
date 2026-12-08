@@ -34,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,19 +43,27 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.annotation.StringRes
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.accounting.R
 import com.example.accounting.ui.theme.AccountingTheme
 
 enum class AppDestination(
     val route: String,
+    @StringRes val labelRes: Int,
     val label: String,
     val icon: ImageVector
 ) {
-    HOME("home", "明細", Icons.AutoMirrored.Rounded.ReceiptLong),
-    CHART("chart", "圖表", Icons.Rounded.PieChart),
-    ACCOUNT("account", "帳戶", Icons.Rounded.AccountBalanceWallet),
-    SETTINGS("settings", "設定", Icons.Rounded.Settings)
+    HOME("home", R.string.nav_home, "明細", Icons.AutoMirrored.Rounded.ReceiptLong),
+    CHART("chart", R.string.nav_chart, "圖表", Icons.Rounded.PieChart),
+    ACCOUNT("account", R.string.nav_account, "帳戶", Icons.Rounded.AccountBalanceWallet),
+    SETTINGS("settings", R.string.nav_settings, "設定", Icons.Rounded.Settings)
 }
 
 @Composable
@@ -88,7 +97,9 @@ fun FloatingCapsuleBottomBar(
                     shape = RoundedCornerShape(50),
                     color = ext.headerBackground,
                     shadowElevation = 8.dp,
-                    modifier = Modifier.height(44.dp)
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .height(48.dp)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 22.dp),
@@ -97,13 +108,13 @@ fun FloatingCapsuleBottomBar(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
-                            contentDescription = "記一筆",
+                            contentDescription = stringResource(R.string.action_quick_add),
                             tint = Color.White,
                             modifier = Modifier.size(19.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "記一筆",
+                            text = stringResource(R.string.action_quick_add),
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = Color.White
                         )
@@ -135,31 +146,37 @@ fun FloatingCapsuleBottomBar(
             ) {
                 AppDestination.entries.forEach { destination ->
                     val isSelected = currentRoute == destination.route
+                    val label = stringResource(destination.labelRes)
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(24.dp))
                             .background(
-                                if (isSelected) ext.headerBackground.copy(alpha = 0.28f) else Color.Transparent
+                                if (isSelected) ext.headerBackground.copy(alpha = 0.36f) else Color.Transparent
                             )
-                            .clickable { onNavigate(destination) }
-                            .padding(vertical = 7.dp),
+                            .semantics {
+                                selected = isSelected
+                                contentDescription = label
+                            }
+                            .clickable(role = Role.Tab) { onNavigate(destination) }
+                            .padding(vertical = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(
                                 imageVector = destination.icon,
-                                contentDescription = destination.label,
-                                tint = if (isSelected) Color.White else Color.White.copy(alpha = 0.56f),
+                                contentDescription = null,
+                                tint = if (isSelected) Color.White else Color.White.copy(alpha = 0.72f),
                                 modifier = Modifier.size(21.dp)
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = destination.label,
+                                text = label,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
                                 ),
-                                color = if (isSelected) Color.White else Color.White.copy(alpha = 0.56f)
+                                color = if (isSelected) Color.White else Color.White.copy(alpha = 0.72f)
                             )
                         }
                     }
@@ -167,7 +184,8 @@ fun FloatingCapsuleBottomBar(
             }
         }
 
-        // 導覽列隱藏時顯示極簡上拉／點擊喚出小把手，不遮擋畫面且隨時可喚回
+        // 導覽列隱藏時顯示極簡上拉／點擊喚出小把手，觸控區滿足 48dp 無障礙規範
+        val revealNavBarDesc = stringResource(R.string.cd_reveal_nav_bar)
         AnimatedVisibility(
             visible = !isNavBarVisible,
             enter = fadeIn(tween(200)) + expandVertically(tween(200), expandFrom = Alignment.Bottom),
@@ -176,7 +194,8 @@ fun FloatingCapsuleBottomBar(
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.45f)
-                    .height(26.dp)
+                    .minimumInteractiveComponentSize()
+                    .height(48.dp)
                     .pointerInput(Unit) {
                         detectVerticalDragGestures { _, dragAmount ->
                             if (dragAmount < -6f) {
@@ -184,7 +203,8 @@ fun FloatingCapsuleBottomBar(
                             }
                         }
                     }
-                    .clickable(onClick = onRevealNavBar),
+                    .semantics { contentDescription = revealNavBarDesc }
+                    .clickable(role = Role.Button, onClick = onRevealNavBar),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
@@ -192,13 +212,13 @@ fun FloatingCapsuleBottomBar(
                         .width(56.dp)
                         .height(18.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(ext.capsuleNavBackground.copy(alpha = 0.58f)),
+                        .background(ext.capsuleNavBackground.copy(alpha = 0.72f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowUp,
-                        contentDescription = "顯示導覽列",
-                        tint = Color.White.copy(alpha = 0.9f),
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.92f),
                         modifier = Modifier.size(16.dp)
                     )
                 }

@@ -59,11 +59,10 @@ import com.example.accounting.ui.theme.AccountingTheme
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.roundToLong
 
 private val QuickStockSymbols = listOf("2330", "0050", "0056", "00878", "00919", "006208", "AAPL", "NVDA")
 
-private enum class StockCostInputMode(val label: String) {
+internal enum class StockCostInputMode(val label: String) {
     TOTAL_COST("輸入總成本"),
     AVERAGE_COST("輸入每股均價")
 }
@@ -98,7 +97,9 @@ fun StockHoldingEditorDialog(
     }
     var sharesText by remember(initialHolding?.id) {
         mutableStateOf(
-            initialHolding?.shares?.let { formatNumberInput(it) }.orEmpty()
+            initialHolding?.shares?.takeIf { it > java.math.BigDecimal.ZERO }
+                ?.stripTrailingZeros()?.toPlainString()
+                .orEmpty()
         )
     }
     var lotSharesText by remember(initialHolding?.id) {
@@ -116,9 +117,12 @@ fun StockHoldingEditorDialog(
     var totalCostText by remember(initialHolding?.id) {
         mutableStateOf(
             initialHolding
-                ?.takeIf { it.averageCost > 0.0 && it.shares > 0.0 }
+                ?.takeIf { it.averageCostDouble > 0.0 && it.sharesDouble > 0.0 }
                 ?.let {
-                    val total = StockValuationCalculator.calculateTotalCostFromAverageCost(it.averageCost, it.shares)
+                    val total = StockValuationCalculator.calculateTotalCostFromAverageCost(
+                        it.averageCostDouble,
+                        it.sharesDouble
+                    )
                     formatTotalCostInput(total, isTwd = it.currency == "TWD")
                 }
                 .orEmpty()
@@ -126,7 +130,7 @@ fun StockHoldingEditorDialog(
     }
     var avgCostText by remember(initialHolding?.id) {
         mutableStateOf(
-            initialHolding?.averageCost?.takeIf { it > 0.0 }?.let { formatNumberInput(it) }.orEmpty()
+            initialHolding?.averageCostDouble?.takeIf { it > 0.0 }?.let { formatNumberInput(it) }.orEmpty()
         )
     }
     var savedMarketValueAdjustmentTwd by remember(initialHolding?.id) {
@@ -689,273 +693,50 @@ fun StockHoldingEditorDialog(
                     }
                 }
 
-                // 成本輸入模式切換：輸入總成本 / 輸入每股均價
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(ext.contentCard)
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        StockCostInputMode.entries.forEach { mode ->
-                            val active = costInputMode == mode
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(if (active) ext.headerBackground else Color.Transparent)
-                                    .clickable {
-                                        if (costInputMode == mode) return@clickable
-                                        if (mode == StockCostInputMode.AVERAGE_COST) {
-                                            if (effectiveAvgCost > 0.0) {
-                                                avgCostText = formatNumberInput(effectiveAvgCost)
-                                            }
-                                        } else {
-                                            if (effectiveTotalCost > 0.0) {
-                                                totalCostText = formatTotalCostInput(
-                                                    effectiveTotalCost,
-                                                    isTwd = activeCurrency == "TWD"
-                                                )
-                                            }
-                                        }
-                                        costInputMode = mode
-                                    }
-                                    .padding(vertical = 7.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = mode.label,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                    color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-
-                    if (costInputMode == StockCostInputMode.TOTAL_COST) {
-                        OutlinedTextField(
-                            value = totalCostText,
-                            onValueChange = { input ->
-                                totalCostText = filterDecimalInput(input)
-                            },
-                            label = { Text("總成本（直接對照券商 App 的總成本，含買進手續費）") },
-                            placeholder = { Text("例如 4700") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = ext.headerBackground
-                            )
-                        )
-                    } else {
-                        OutlinedTextField(
-                            value = avgCostText,
-                            onValueChange = { input ->
-                                avgCostText = filterDecimalInput(input)
-                            },
-                            label = { Text("每股平均成本（原幣別 $activeCurrency）") },
-                            placeholder = { Text("例如 91.98") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = ext.headerBackground
-                            )
-                        )
-                    }
-
-                    // 自動反推每股均價 / 總成本與即時損益試算卡
-                    if (parsedShares > 0.0 && effectiveAvgCost > 0.0) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = ext.contentCard,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                if (costInputMode == StockCostInputMode.TOTAL_COST) {
-                                    Text(
-                                        text = "自動帶入每股成本：$activeCurrency ${
-                                            String.format(Locale.US, "%.2f", effectiveAvgCost)
-                                        } / 股",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                        color = ext.sageDark
-                                    )
-                                } else {
-                                    val displayTotal = (effectiveTotalCost * activeRate).roundToLong()
-                                    Text(
-                                        text = "換算總成本：${DateAndCurrencyUtils.formatAmount(displayTotal)}",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                        color = ext.sageDark
-                                    )
-                                }
-
-                                if (previewValuation != null && previewValuation.hasCostBasis) {
-                                    val pnlTwd = previewValuation.unrealizedPnlTwd
-                                    val pnlPct = previewValuation.unrealizedPnlPercent
-                                    val pnlColor = when {
-                                        pnlTwd > 0L -> ext.expense
-                                        pnlTwd < 0L -> ext.income
-                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
-                                    val sign = if (pnlTwd > 0L) "+" else ""
-                                    val status = when {
-                                        pnlTwd > 0L -> "目前預估賺 "
-                                        pnlTwd < 0L -> "目前預估虧 "
-                                        else -> "目前損益 "
-                                    }
-                                    Text(
-                                        text = "$status${
-                                            DateAndCurrencyUtils.formatSignedAmount(pnlTwd, true)
-                                        } ($sign${String.format(Locale.US, "%.2f%%", pnlPct)})",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = pnlColor
-                                    )
-                                    val feeNote = if (previewValuation.estimatedSellCostTwd > 0L) {
-                                        "已對齊台股券商算法：預扣賣出手續費 ${
-                                            DateAndCurrencyUtils.formatAmount(previewValuation.estimatedSellFeeTwd)
-                                        } + 證交稅 ${
-                                            DateAndCurrencyUtils.formatAmount(previewValuation.estimatedSellTaxTwd)
-                                        }"
-                                    } else {
-                                        "外幣持股依最新匯率試算，未計入海外券商手續費"
-                                    }
-                                    Text(
-                                        text = feeNote,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    if (effectiveMarketValueAdjustmentTwd != 0L || effectivePnlAdjustmentTwd != 0L) {
-                                        val calibSummary = buildString {
-                                            append("券商校準：")
-                                            if (effectiveMarketValueAdjustmentTwd != 0L) {
-                                                append("市值 ${DateAndCurrencyUtils.formatSignedAmount(effectiveMarketValueAdjustmentTwd, true)}")
-                                                if (effectivePnlAdjustmentTwd != 0L) append("、")
-                                            }
-                                            if (effectivePnlAdjustmentTwd != 0L) {
-                                                append("稅費微調 ${DateAndCurrencyUtils.formatSignedAmount(effectivePnlAdjustmentTwd, true)}")
-                                            }
-                                            append("（後續皆隨股價即時連動）")
-                                        }
-                                        Text(
-                                            text = calibSummary,
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                            color = ext.sageDark
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // 券商市值與損益校準（選填）：解決定期定額／零股分批捨去造成的幾元差額
-                        if (rawPreviewValuation != null && rawPreviewValuation.hasCostBasis) {
-                            OutlinedTextField(
-                                value = brokerageTargetMarketValueText,
-                                onValueChange = { input ->
-                                    brokerageTargetMarketValueText = filterUnsignedIntegerInput(input)
-                                },
-                                label = { Text("券商目前市值（選填校準，NT$）") },
-                                placeholder = { Text("例如 4670（留空不變更校準）") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = ext.headerBackground
-                                )
-                            )
-
-                            OutlinedTextField(
-                                value = brokerageTargetPnlText,
-                                onValueChange = { input ->
-                                    brokerageTargetPnlText = filterSignedIntegerInput(input)
-                                },
-                                label = { Text("券商目前累積損益（選填校準，NT$）") },
-                                placeholder = { Text("例如 -42（留空不變更校準）") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                trailingIcon = {
-                                    Box(
-                                        modifier = Modifier
-                                            .padding(end = 6.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(ext.sageLight)
-                                            .clickable {
-                                                brokerageTargetPnlText = if (brokerageTargetPnlText.startsWith("-")) {
-                                                    brokerageTargetPnlText.removePrefix("-")
-                                                } else {
-                                                    "-$brokerageTargetPnlText"
-                                                }
-                                            }
-                                            .padding(horizontal = 9.dp, vertical = 5.dp)
-                                    ) {
-                                        Text(
-                                            text = "±",
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = ext.sageDark
-                                        )
-                                    }
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = ext.headerBackground
-                                )
-                            )
-
-                            if ((savedMarketValueAdjustmentTwd != 0L || savedPnlAdjustmentTwd != 0L) &&
-                                brokerageTargetMarketValueText.isBlank() &&
-                                brokerageTargetPnlText.isBlank()
-                            ) {
-                                val savedDesc = buildString {
-                                    append("已保存校準：")
-                                    if (savedMarketValueAdjustmentTwd != 0L) {
-                                        append("市值 ${DateAndCurrencyUtils.formatSignedAmount(savedMarketValueAdjustmentTwd, true)}")
-                                        if (savedPnlAdjustmentTwd != 0L) append(" · ")
-                                    }
-                                    if (savedPnlAdjustmentTwd != 0L) {
-                                        append("損益 ${DateAndCurrencyUtils.formatSignedAmount(savedPnlAdjustmentTwd, true)}")
-                                    }
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = savedDesc,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = ext.sageDark
-                                    )
-                                    Text(
-                                        text = "清除校準",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = ext.expense,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .clickable {
-                                                savedMarketValueAdjustmentTwd = 0L
-                                                savedPnlAdjustmentTwd = 0L
-                                            }
-                                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
+                // 成本輸入模式切換、即時損益試算與券商市值／損益校準
+                StockHoldingCostAndCalibrationSection(
+                    costInputMode = costInputMode,
+                    totalCostText = totalCostText,
+                    avgCostText = avgCostText,
+                    activeCurrency = activeCurrency,
+                    activeRate = activeRate,
+                    parsedShares = parsedShares,
+                    effectiveAvgCost = effectiveAvgCost,
+                    effectiveTotalCost = effectiveTotalCost,
+                    previewValuation = previewValuation,
+                    rawPreviewValuation = rawPreviewValuation,
+                    effectiveMarketValueAdjustmentTwd = effectiveMarketValueAdjustmentTwd,
+                    effectivePnlAdjustmentTwd = effectivePnlAdjustmentTwd,
+                    savedMarketValueAdjustmentTwd = savedMarketValueAdjustmentTwd,
+                    savedPnlAdjustmentTwd = savedPnlAdjustmentTwd,
+                    brokerageTargetMarketValueText = brokerageTargetMarketValueText,
+                    brokerageTargetPnlText = brokerageTargetPnlText,
+                    onSwitchCostInputMode = { mode ->
+                        if (costInputMode != mode) {
+                            if (mode == StockCostInputMode.AVERAGE_COST) {
+                                if (effectiveAvgCost > 0.0) {
+                                    avgCostText = formatNumberInput(effectiveAvgCost)
                                 }
                             } else {
-                                Text(
-                                    text = "定期定額／零股分批買進若與券商差幾元，照填券商顯示的「市值」與「累積損益」即可完全貼齊。",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                if (effectiveTotalCost > 0.0) {
+                                    totalCostText = formatTotalCostInput(
+                                        effectiveTotalCost,
+                                        isTwd = activeCurrency == "TWD"
+                                    )
+                                }
                             }
+                            costInputMode = mode
                         }
+                    },
+                    onTotalCostChange = { totalCostText = it },
+                    onAvgCostChange = { avgCostText = it },
+                    onBrokerageTargetMarketValueChange = { brokerageTargetMarketValueText = it },
+                    onBrokerageTargetPnlChange = { brokerageTargetPnlText = it },
+                    onClearSavedCalibration = {
+                        savedMarketValueAdjustmentTwd = 0L
+                        savedPnlAdjustmentTwd = 0L
                     }
-                }
+                )
             }
         },
         confirmButton = {
@@ -988,62 +769,4 @@ fun StockHoldingEditorDialog(
             }
         }
     )
-}
-
-private const val MAX_DECIMAL_INPUT_LENGTH = 12
-private const val MAX_SIGNED_INT_INPUT_LENGTH = 10
-
-private fun filterUnsignedIntegerInput(input: String): String {
-    return buildString {
-        input.forEach { ch ->
-            if (length >= MAX_SIGNED_INT_INPUT_LENGTH) return@forEach
-            if (ch.isDigit()) append(ch)
-        }
-    }
-}
-
-private fun filterSignedIntegerInput(input: String): String {
-    return buildString {
-        input.forEachIndexed { index, ch ->
-            if (length >= MAX_SIGNED_INT_INPUT_LENGTH) return@forEachIndexed
-            when {
-                ch == '-' && index == 0 && isEmpty() -> append(ch)
-                ch.isDigit() -> append(ch)
-            }
-        }
-    }
-}
-
-private fun filterDecimalInput(input: String): String {
-    var dotSeen = false
-    return buildString {
-        input.forEach { ch ->
-            if (length >= MAX_DECIMAL_INPUT_LENGTH) return@forEach
-            when {
-                ch.isDigit() -> append(ch)
-                ch == '.' && !dotSeen -> {
-                    dotSeen = true
-                    append(ch)
-                }
-            }
-        }
-    }
-}
-
-private fun formatNumberInput(value: Double): String {
-    return if (value % 1.0 == 0.0) {
-        value.toLong().toString()
-    } else {
-        String.format(Locale.US, "%.4f", value).trimEnd('0').trimEnd('.')
-    }
-}
-
-private fun formatTotalCostInput(value: Double, isTwd: Boolean): String {
-    if (isTwd) {
-        val rounded = value.roundToLong()
-        if (abs(value - rounded.toDouble()) < 0.05) {
-            return rounded.toString()
-        }
-    }
-    return String.format(Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
 }

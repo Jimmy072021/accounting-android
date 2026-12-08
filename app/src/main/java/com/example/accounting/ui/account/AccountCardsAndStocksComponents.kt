@@ -552,10 +552,10 @@ internal fun StockHoldingCard(
 ) {
     val ext = AccountingTheme.extendedColors
     val holding = valuation.holding
-    val sharesDisplay = if (holding.shares % 1.0 == 0.0) {
+    val sharesDisplay = if (holding.sharesDouble % 1.0 == 0.0) {
         "${holding.shares.toLong()} 股"
     } else {
-        "${String.format(Locale.US, "%.2f", holding.shares)} 股"
+        "${holding.shares.stripTrailingZeros().toPlainString()} 股"
     }
 
     val changeColor = when {
@@ -674,7 +674,7 @@ internal fun StockHoldingCard(
                     val sign = if (valuation.unrealizedPnlTwd > 0) "+" else ""
                     val costSummaryLine = buildString {
                         append("總成本 ${DateAndCurrencyUtils.formatAmount(valuation.costBasisTwd)}")
-                        append(" · 均價 ${String.format(Locale.US, "%.2f", holding.averageCost)}")
+                        append(" · 均價 ${String.format(Locale.US, "%.2f", holding.averageCostDouble)}")
                         if (valuation.estimatedSellCostTwd > 0L) {
                             append(" · 稅費 ${DateAndCurrencyUtils.formatAmount(valuation.estimatedSellCostTwd)}")
                         }

@@ -1,13 +1,10 @@
 package com.example.accounting.ui.settings
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,16 +19,18 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -57,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -66,102 +66,7 @@ import com.example.accounting.data.backup.BackupCrypto
 import com.example.accounting.security.AppSecurityPreferences
 import com.example.accounting.security.LegalClauseSection
 import com.example.accounting.security.LegalClauses
-import com.example.accounting.security.NavBarAutoHideOption
 import com.example.accounting.ui.theme.AccountingTheme
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun NavBarAutoHideCard(
-    selectedOption: NavBarAutoHideOption,
-    onSelectOption: (NavBarAutoHideOption) -> Unit
-) {
-    val ext = AccountingTheme.extendedColors
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = ext.contentCard,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = null,
-                        tint = ext.sageDark,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "底部導覽列自動縮起",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(MaterialTheme.colorScheme.surface)
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = selectedOption.label,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                        color = ext.sageDark
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = if (selectedOption == NavBarAutoHideOption.NEVER) {
-                    "底部導覽列將保持常駐顯示，向下捲動頁面也不會自動縮起"
-                } else {
-                    "閒置 ${selectedOption.label} 或向下捲動時自動收合，點一下底部細條即可展開"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                NavBarAutoHideOption.entries.forEach { option ->
-                    val isSelected = option == selectedOption
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(
-                                if (isSelected) ext.headerBackground else MaterialTheme.colorScheme.surface
-                            )
-                            .border(
-                                width = 1.dp,
-                                color = if (isSelected) ext.headerBackground else ext.subtleDivider,
-                                shape = RoundedCornerShape(50)
-                            )
-                            .clickable { onSelectOption(option) }
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Text(
-                            text = option.label,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
-                            ),
-                            color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 internal fun SecurityAndLegalCard(
@@ -169,8 +74,11 @@ internal fun SecurityAndLegalCard(
     onToggleAppLock: (Boolean) -> Unit,
     screenPrivacyEnabled: Boolean,
     onToggleScreenPrivacy: (Boolean) -> Unit,
+    widgetHideAmountsEnabled: Boolean,
+    onToggleWidgetHideAmounts: (Boolean) -> Unit,
     onOpenPrivacyPolicy: () -> Unit,
-    onOpenDisclaimer: () -> Unit
+    onOpenDisclaimer: () -> Unit,
+    onOpenOpenSourceLicense: () -> Unit
 ) {
     val ext = AccountingTheme.extendedColors
     Surface(
@@ -293,12 +201,63 @@ internal fun SecurityAndLegalCard(
 
             HorizontalDivider(color = ext.subtleDivider, modifier = Modifier.padding(vertical = 4.dp))
 
+            // S8：隱藏桌面小工具金額
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(role = Role.Switch) { onToggleWidgetHideAmounts(!widgetHideAmountsEnabled) }
+                    .padding(vertical = 10.dp, horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(ext.headerBackground.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Widgets,
+                        contentDescription = "隱藏桌面小工具金額",
+                        tint = ext.sageDark,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "隱藏桌面小工具金額",
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "開啟後桌面小工具將以 •••• 遮蔽花費與餘額，避免在主畫面外洩帳務（啟用 App 鎖時預設自動開啟）",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = widgetHideAmountsEnabled,
+                    onCheckedChange = onToggleWidgetHideAmounts,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = ext.headerBackground
+                    )
+                )
+            }
+
+            HorizontalDivider(color = ext.subtleDivider, modifier = Modifier.padding(vertical = 4.dp))
+
             // 隱私權與本機資料安全政策
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
                     .clip(RoundedCornerShape(14.dp))
-                    .clickable(onClick = onOpenPrivacyPolicy)
+                    .clickable(role = Role.Button, onClick = onOpenPrivacyPolicy)
                     .padding(vertical = 12.dp, horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -324,7 +283,7 @@ internal fun SecurityAndLegalCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "純本機儲存、網路連線範圍、權限說明與加密備份安全須知",
+                        text = "SQLCipher 加密本機資料庫、網路連線範圍、權限說明與加密備份安全須知",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -342,8 +301,9 @@ internal fun SecurityAndLegalCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
                     .clip(RoundedCornerShape(14.dp))
-                    .clickable(onClick = onOpenDisclaimer)
+                    .clickable(role = Role.Button, onClick = onOpenDisclaimer)
                     .padding(vertical = 12.dp, horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -370,6 +330,52 @@ internal fun SecurityAndLegalCard(
                     )
                     Text(
                         text = "非投顧聲明、股價與回饋範本試算免責、商標聲明及法定責任限制",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            HorizontalDivider(color = ext.subtleDivider, modifier = Modifier.padding(vertical = 4.dp))
+
+            // B6：開源授權條款（GNU GPL v3.0 與第三方開源元件聲明）
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(role = Role.Button, onClick = onOpenOpenSourceLicense)
+                    .padding(vertical = 12.dp, horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(ext.sageLight),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Code,
+                        contentDescription = "開源授權條款",
+                        tint = ext.sageDark,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "開源授權與第三方元件（GNU GPL v3.0）",
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "檢視本 App 之 GPL-3.0 授權聲明及 SQLCipher、Jetpack、ML Kit 等第三方授權",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

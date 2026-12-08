@@ -21,9 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AutoFixHigh
-import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -31,8 +29,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -58,9 +54,7 @@ import com.example.accounting.data.local.CardType
 import com.example.accounting.data.local.TaiwanBankCatalog
 import com.example.accounting.data.local.entity.PaymentCardEntity
 import com.example.accounting.data.local.model.AccountWithBalance
-import com.example.accounting.data.local.model.formatCardReward
 import com.example.accounting.data.local.model.formatRewardRate
-import com.example.accounting.domain.calculator.CardRewardCalculator
 import com.example.accounting.domain.calculator.CardRewardPreset
 import com.example.accounting.domain.calculator.CardRewardPresetsCatalog
 import com.example.accounting.domain.util.DateAndCurrencyUtils
@@ -69,11 +63,6 @@ import com.example.accounting.ui.theme.IconRegistry
 import com.example.accounting.ui.theme.MorandiColorHexOptions
 
 private val PopularCardBankCodes = listOf("808", "822", "013", "812", "012", "700", "824", "004")
-private val QuickRewardRates = listOf("0.5", "1", "1.5", "2", "3", "5")
-private val QuickSpendUnits = listOf(20L, 25L, 30L, 50L, 100L)
-private val QuickMinTxAmounts = listOf(50L, 100L, 300L, 500L, 1_000L)
-private val QuickMinMonthlyAmounts = listOf(1_000L, 3_000L, 5_000L, 10_000L)
-private val PopularPointNames = listOf("LINE POINTS", "小樹點", "玉山 e point", "街口幣", "OPENPOINT", "P幣")
 
 @Composable
 fun PaymentCardEditorDialog(
@@ -487,633 +476,36 @@ fun PaymentCardEditorDialog(
                 }
 
                 // 刷卡回饋設定（無回饋 / 現金回饋 / 點數回饋）
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("刷卡回饋設定（選填）", style = MaterialTheme.typography.labelMedium)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(ext.contentCard)
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        CardRewardType.entries.forEach { option ->
-                            val selected = rewardType == option
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(if (selected) ext.headerBackground else Color.Transparent)
-                                    .clickable {
-                                        rewardType = option
-                                        if (option != CardRewardType.NONE && rewardRateText.isBlank()) {
-                                            rewardRateText = "1"
-                                        }
-                                        if (option == CardRewardType.CASHBACK && rewardName in PopularPointNames) {
-                                            rewardName = ""
-                                        }
-                                    }
-                                    .padding(vertical = 7.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = option.displayName,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                                    ),
-                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-
-                    if (rewardType != CardRewardType.NONE) {
-                        // 回饋計算方式：依百分比 (%) 或 花多少給一點／元
-                        Text("計算方式", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(ext.contentCard)
-                                .padding(3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            CardRewardCalcMode.entries.forEach { modeOption ->
-                                val selected = rewardCalcMode == modeOption
-                                val modeLabel = when (modeOption) {
-                                    CardRewardCalcMode.PERCENTAGE -> "依百分比 (%)"
-                                    CardRewardCalcMode.SPEND_PER_UNIT ->
-                                        if (rewardType == CardRewardType.CASHBACK) "花多少給回饋" else "花多少給一點"
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(9.dp))
-                                        .background(if (selected) ext.headerBackground else Color.Transparent)
-                                        .clickable {
-                                            rewardCalcMode = modeOption
-                                            if (modeOption == CardRewardCalcMode.PERCENTAGE && rewardRateText.isBlank()) {
-                                                rewardRateText = "1"
-                                            }
-                                            if (modeOption == CardRewardCalcMode.SPEND_PER_UNIT && rewardSpendUnitText.isBlank()) {
-                                                rewardSpendUnitText = "20"
-                                            }
-                                            if (modeOption == CardRewardCalcMode.SPEND_PER_UNIT && rewardUnitsPerSpendText.isBlank()) {
-                                                rewardUnitsPerSpendText = "1"
-                                            }
-                                            if (modeOption == CardRewardCalcMode.SPEND_PER_UNIT && initialCard == null) {
-                                                rewardBasis = CardRewardBasis.PER_TRANSACTION
-                                            }
-                                        }
-                                        .padding(vertical = 7.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = modeLabel,
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                                        ),
-                                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-
-                        // 回饋計算週期：單筆計算 vs 整月計算
-                        Text(
-                            text = "計算週期（單筆 / 整月）",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(ext.contentCard)
-                                .padding(3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            CardRewardBasis.entries.forEach { basisOption ->
-                                val selected = rewardBasis == basisOption
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(9.dp))
-                                        .background(if (selected) ext.headerBackground else Color.Transparent)
-                                        .clickable { rewardBasis = basisOption }
-                                        .padding(vertical = 7.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = basisOption.displayName,
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                                        ),
-                                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                        Text(
-                            text = when {
-                                rewardCalcMode == CardRewardCalcMode.PERCENTAGE && rewardBasis == CardRewardBasis.PER_TRANSACTION ->
-                                    "每筆消費單獨乘以回饋率並進位／捨去（如中信 LINE Pay、郵政金融卡）"
-                                rewardCalcMode == CardRewardCalcMode.PERCENTAGE ->
-                                    "當月所有合格消費加總後，再一次乘以回饋率計算"
-                                rewardBasis == CardRewardBasis.PER_TRANSACTION ->
-                                    "每筆各自計算滿幾元給點，未滿單位不跨筆累計"
-                                else ->
-                                    "當月合格消費先全部加總，再除以每單位金額計算總點數"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        if (rewardCalcMode == CardRewardCalcMode.PERCENTAGE) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(ext.contentCard)
-                                    .padding(3.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                CardRewardRounding.entries.forEach { roundOption ->
-                                    val selected = rewardRounding == roundOption
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(if (selected) ext.sageDark else Color.Transparent)
-                                            .clickable { rewardRounding = roundOption }
-                                            .padding(vertical = 5.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = "${if (rewardBasis == CardRewardBasis.PER_TRANSACTION) "單筆" else "整月"}${roundOption.displayName}",
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                                            ),
-                                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (rewardCalcMode == CardRewardCalcMode.PERCENTAGE) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                QuickRewardRates.forEach { rateStr ->
-                                    val active = rewardRateText == rateStr
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(if (active) ext.headerBackground else ext.sageLight)
-                                            .clickable { rewardRateText = rateStr }
-                                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                                    ) {
-                                        Text(
-                                            text = "$rateStr%",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = if (active) Color.White else ext.sageDark
-                                        )
-                                    }
-                                }
-                            }
-
-                            OutlinedTextField(
-                                value = rewardRateText,
-                                onValueChange = { input ->
-                                    rewardRateText = filterRewardRateInput(input)
-                                },
-                                label = { Text("回饋比率 (%)") },
-                                placeholder = { Text("例如 1 或 3") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = ext.headerBackground)
-                            )
-                        } else {
-                            val unitLabel = if (rewardType == CardRewardType.CASHBACK) "元" else "點"
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                QuickSpendUnits.forEach { spendPreset ->
-                                    val active = rewardSpendUnitText == spendPreset.toString() && rewardUnitsPerSpendText == "1"
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(if (active) ext.headerBackground else ext.sageLight)
-                                            .clickable {
-                                                rewardSpendUnitText = spendPreset.toString()
-                                                rewardUnitsPerSpendText = "1"
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                                    ) {
-                                        Text(
-                                            text = "每${spendPreset}元給1$unitLabel",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = if (active) Color.White else ext.sageDark
-                                        )
-                                    }
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = rewardSpendUnitText,
-                                    onValueChange = { input ->
-                                        rewardSpendUnitText = input.filter { it.isDigit() }.take(7)
-                                    },
-                                    label = { Text("每消費 (NT$)") },
-                                    placeholder = { Text("例如 20") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.weight(1.2f),
-                                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = ext.headerBackground)
-                                )
-                                OutlinedTextField(
-                                    value = rewardUnitsPerSpendText,
-                                    onValueChange = { input ->
-                                        rewardUnitsPerSpendText = filterRewardRateInput(input)
-                                    },
-                                    label = { Text("給 ($unitLabel)") },
-                                    placeholder = { Text("例如 1") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.weight(0.8f),
-                                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = ext.headerBackground)
-                                )
-                            }
-
-                            val previewSpendUnit = rewardSpendUnitText.toLongOrNull() ?: 0L
-                            val previewUnits = rewardUnitsPerSpendText.toDoubleOrNull() ?: 0.0
-                            if (previewSpendUnit > 0L && previewUnits > 0.0) {
-                                val eqPct = formatRewardRate((previewUnits / previewSpendUnit.toDouble()) * 100.0)
-                                Text(
-                                    text = "單筆每滿 NT$$previewSpendUnit 給 ${formatRewardRate(previewUnits)} $unitLabel（未滿單位不給，約 $eqPct%）",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        if (rewardType == CardRewardType.POINTS) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                PopularPointNames.forEach { preset ->
-                                    val active = rewardName == preset
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(if (active) ext.headerBackground else ext.contentCard)
-                                            .clickable { rewardName = preset }
-                                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                                    ) {
-                                        Text(
-                                            text = preset,
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                            color = if (active) Color.White else MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        OutlinedTextField(
-                            value = rewardName,
-                            onValueChange = { rewardName = it.take(20) },
-                            label = {
-                                Text(
-                                    if (rewardType == CardRewardType.POINTS) {
-                                        "點數名稱（例：LINE POINTS、小樹點、紅利點）"
-                                    } else {
-                                        "回饋名稱（選填，預設：現金回饋）"
-                                    }
-                                )
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = ext.headerBackground)
-                        )
-
-                        // 回饋門檻開關（單筆滿額 / 當月累計滿額）
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (useRewardThreshold) ext.sageLight.copy(alpha = 0.45f) else ext.contentCard)
-                                .border(
-                                    width = 1.dp,
-                                    color = if (useRewardThreshold) ext.headerBackground.copy(alpha = 0.35f) else ext.subtleDivider,
-                                    shape = RoundedCornerShape(14.dp)
-                                )
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "設定回饋門檻（滿額才回饋）",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = if (useRewardThreshold) {
-                                            "可設單筆或當月累計滿多少才開始計算回饋"
-                                        } else {
-                                            "未開啟（所有合格消費皆計算回饋）"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Switch(
-                                    checked = useRewardThreshold,
-                                    onCheckedChange = { useRewardThreshold = it },
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color.White,
-                                        checkedTrackColor = ext.headerBackground
-                                    )
-                                )
-                            }
-
-                            if (useRewardThreshold) {
-                                Text(
-                                    text = "單筆最低消費門檻（選填，0 表示不限）",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    QuickMinTxAmounts.forEach { amt ->
-                                        val active = rewardMinTxText == amt.toString()
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(if (active) ext.headerBackground else ext.contentCard)
-                                                .clickable {
-                                                    rewardMinTxText = if (active) "" else amt.toString()
-                                                }
-                                                .padding(horizontal = 9.dp, vertical = 4.dp)
-                                        ) {
-                                            Text(
-                                                text = "滿$$amt",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                                color = if (active) Color.White else MaterialTheme.colorScheme.onSurface
-                                            )
-                                        }
-                                    }
-                                }
-                                OutlinedTextField(
-                                    value = rewardMinTxText,
-                                    onValueChange = { input ->
-                                        rewardMinTxText = input.filter { it.isDigit() }.take(8)
-                                    },
-                                    label = { Text("單筆滿多少才回饋 (NT$)") },
-                                    placeholder = { Text("例如 100（未滿此金額不回饋）") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = ext.headerBackground)
-                                )
-
-                                Text(
-                                    text = "當月累計消費門檻（選填，0 表示不限）",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    QuickMinMonthlyAmounts.forEach { amt ->
-                                        val active = rewardMinMonthlyText == amt.toString()
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(if (active) ext.headerBackground else ext.contentCard)
-                                                .clickable {
-                                                    rewardMinMonthlyText = if (active) "" else amt.toString()
-                                                }
-                                                .padding(horizontal = 9.dp, vertical = 4.dp)
-                                        ) {
-                                            Text(
-                                                text = "月滿$$amt",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                                color = if (active) Color.White else MaterialTheme.colorScheme.onSurface
-                                            )
-                                        }
-                                    }
-                                }
-                                OutlinedTextField(
-                                    value = rewardMinMonthlyText,
-                                    onValueChange = { input ->
-                                        rewardMinMonthlyText = input.filter { it.isDigit() }.take(9)
-                                    },
-                                    label = { Text("當月累計滿多少才回饋 (NT$)") },
-                                    placeholder = { Text("例如 3000（當月刷滿才解鎖回饋）") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = ext.headerBackground)
-                                )
-
-                                Text(
-                                    text = "超過門檻的計算方式",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(ext.contentCard)
-                                        .padding(3.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    CardRewardThresholdMode.entries.forEach { tMode ->
-                                        val selected = rewardThresholdMode == tMode
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(if (selected) ext.headerBackground else Color.Transparent)
-                                                .clickable { rewardThresholdMode = tMode }
-                                                .padding(vertical = 6.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = tMode.displayName,
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                                                ),
-                                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                }
-                                Text(
-                                    text = if (rewardThresholdMode == CardRewardThresholdMode.EXCESS_ONLY) {
-                                        "僅針對「超過門檻」的那部分金額計算回饋（例如門檻 1,000、刷 1,500，僅以 500 計算）"
-                                    } else {
-                                        "達門檻後，合格消費全額皆計算回饋（例如門檻 3,000、刷 3,500，以 3,500 全額計算）"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        // 即時試算預覽
-                        val previewRate = rewardRateText.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
-                        val previewSpendUnit = rewardSpendUnitText.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
-                        val previewUnitsPerSpend = rewardUnitsPerSpendText.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
-                        val previewMinTx = if (useRewardThreshold) (rewardMinTxText.toLongOrNull() ?: 0L) else 0L
-                        val previewMinMonthly = if (useRewardThreshold) (rewardMinMonthlyText.toLongOrNull() ?: 0L) else 0L
-                        val previewCard = PaymentCardEntity(
-                            name = name.ifBlank { "試算卡" },
-                            linkedAccountId = 0L,
-                            rewardType = rewardType,
-                            rewardRatePercent = previewRate,
-                            rewardName = rewardName,
-                            rewardCalcMode = rewardCalcMode,
-                            rewardSpendUnit = previewSpendUnit,
-                            rewardUnitsPerSpend = previewUnitsPerSpend,
-                            rewardMinTxAmount = previewMinTx,
-                            rewardMinMonthlySpend = previewMinMonthly,
-                            rewardThresholdMode = rewardThresholdMode,
-                            rewardBasis = rewardBasis,
-                            rewardRounding = rewardRounding
-                        )
-                        if (CardRewardCalculator.hasActiveRewardRule(previewCard)) {
-                            val sampleAmount = maxOf(
-                                1_000L,
-                                if (previewMinTx > 0L) previewMinTx + 500L else 0L,
-                                if (previewMinMonthly > 0L) previewMinMonthly + 1_000L else 0L,
-                                if (rewardCalcMode == CardRewardCalcMode.SPEND_PER_UNIT) previewSpendUnit * 5L else 0L
-                            )
-                            val sampleExact = CardRewardCalculator.estimateSampleReward(previewCard, sampleAmount)
-                            val sampleFormatted = formatCardReward(sampleExact, rewardType, rewardName)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(ext.sageLight)
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CardGiftcard,
-                                    contentDescription = null,
-                                    tint = ext.sageDark,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "試算：刷 ${DateAndCurrencyUtils.formatAmount(sampleAmount)} 約回饋 $sampleFormatted",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = ext.sageDark
-                                )
-                            }
-                        }
-
-                        appliedPreset?.let { preset ->
-                            if (preset.bonusHighlights.isNotEmpty() || preset.exclusions.isNotEmpty() || preset.note.isNotBlank()) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(ext.contentCard)
-                                        .border(1.dp, ext.subtleDivider, RoundedCornerShape(12.dp))
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = "已套用「${preset.name}」回饋資訊",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    preset.bonusHighlights.forEach { bonus ->
-                                        Text(
-                                            text = "＋ 加碼：$bonus",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = ext.income
-                                        )
-                                    }
-                                    preset.exclusions.forEach { excl ->
-                                        Text(
-                                            text = "－ 排除：$excl",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = ext.expense
-                                        )
-                                    }
-                                    if (preset.note.isNotBlank()) {
-                                        Text(
-                                            text = "※ ${preset.note}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { showExclusionGuide = true }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Info,
-                                contentDescription = null,
-                                tint = ext.sageDark,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = "查看各銀行回饋與不回饋指南（超商／全聯／電信費等）›",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = ext.sageDark
-                            )
-                        }
-                    }
-                }
+                PaymentCardRewardConfigSection(
+                    cardName = name,
+                    isEditing = isEditing,
+                    rewardType = rewardType,
+                    rewardCalcMode = rewardCalcMode,
+                    rewardRateText = rewardRateText,
+                    rewardSpendUnitText = rewardSpendUnitText,
+                    rewardUnitsPerSpendText = rewardUnitsPerSpendText,
+                    useRewardThreshold = useRewardThreshold,
+                    rewardMinTxText = rewardMinTxText,
+                    rewardMinMonthlyText = rewardMinMonthlyText,
+                    rewardThresholdMode = rewardThresholdMode,
+                    rewardBasis = rewardBasis,
+                    rewardRounding = rewardRounding,
+                    rewardName = rewardName,
+                    appliedPreset = appliedPreset,
+                    onRewardTypeChange = { rewardType = it },
+                    onRewardCalcModeChange = { rewardCalcMode = it },
+                    onRewardRateChange = { rewardRateText = it },
+                    onRewardSpendUnitChange = { rewardSpendUnitText = it },
+                    onRewardUnitsPerSpendChange = { rewardUnitsPerSpendText = it },
+                    onUseRewardThresholdChange = { useRewardThreshold = it },
+                    onRewardMinTxChange = { rewardMinTxText = it },
+                    onRewardMinMonthlyChange = { rewardMinMonthlyText = it },
+                    onRewardThresholdModeChange = { rewardThresholdMode = it },
+                    onRewardBasisChange = { rewardBasis = it },
+                    onRewardRoundingChange = { rewardRounding = it },
+                    onRewardNameChange = { rewardName = it },
+                    onShowExclusionGuide = { showExclusionGuide = true }
+                )
 
                 Text("卡片代表色", style = MaterialTheme.typography.labelMedium)
                 Row(
@@ -1302,21 +694,5 @@ fun PaymentCardEditorDialog(
                 showPresetPicker = false
             }
         )
-    }
-}
-
-private fun filterRewardRateInput(input: String): String {
-    var dotSeen = false
-    return buildString {
-        input.forEach { ch ->
-            if (length >= 6) return@forEach
-            when {
-                ch.isDigit() -> append(ch)
-                ch == '.' && !dotSeen -> {
-                    dotSeen = true
-                    append(ch)
-                }
-            }
-        }
     }
 }

@@ -12,10 +12,13 @@ import com.example.accounting.domain.calculator.RolloverBalanceCalculator
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.domain.util.DateAndCurrencyUtils.toYearMonthInt
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -59,7 +62,7 @@ data class HomeUiState(
     val dailyGroups: List<DailyTransactionGroup> = emptyList()
 )
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class HomeViewModel(
     private val appContainer: AppContainer
 ) : ViewModel() {
@@ -90,7 +93,15 @@ class HomeViewModel(
         balanceSummary to cashSummary
     }
 
-    private val transactionsFlow = combine(monthFlow, searchQuery) { ym, query ->
+    /**
+     * A13：搜尋輸入框即時顯示文字，但資料庫查詢延遲 300ms 去彈跳，避免每打一個字就重新查詢整月明細；
+     * 清空搜尋時立即生效。
+     */
+    private val debouncedSearchQuery = searchQuery
+        .debounce { query -> if (query.isEmpty()) 0L else SEARCH_DEBOUNCE_MS }
+        .distinctUntilChanged()
+
+    private val transactionsFlow = combine(monthFlow, debouncedSearchQuery) { ym, query ->
         ym.toYearMonthInt() to query
     }.flatMapLatest { (ymInt, query) ->
         repository.observeMonthlyTransactions(ymInt, query)
@@ -133,7 +144,7 @@ class HomeViewModel(
         )
     }.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.Eagerly,
+        started = SharingStarted.WhileSubscribed(5_000),
         initialValue = HomeUiState()
     )
 
@@ -151,5 +162,9 @@ class HomeViewModel(
 
     fun updateSearchQuery(query: String) {
         searchQuery.value = query
+    }
+
+    private companion object {
+        const val SEARCH_DEBOUNCE_MS = 300L
     }
 }
