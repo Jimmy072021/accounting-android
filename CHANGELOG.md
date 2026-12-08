@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [1.0.4] - 2026-12-08
+
+### Added
+- **圖表支出與收入總表皆支援大分類下鑽小分類**：在「支出總表」與「收入總表」點擊任一大分類列（或點選圓餅圖扇區兩次／點選「查看小分類圖表」膠囊）即可深入查看該大分類底下各小分類佔比，並支援返回總表與系統返回鍵。
+- 補齊 `TransactionDao#observeMonthlyIncomeBySubcategory` 收入小分類查詢與對應單元測試（[`SubcategoryPieChartTest.kt`](app/src/test/java/com/example/accounting/domain/calculator/SubcategoryPieChartTest.kt)）。
+
 ## [1.0.3] - 2026-12-08
 
 ### Added
