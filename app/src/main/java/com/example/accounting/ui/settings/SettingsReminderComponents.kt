@@ -20,11 +20,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -45,6 +48,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.accounting.data.remote.AppUpdateChecker
+import com.example.accounting.domain.util.DateAndCurrencyUtils
+import com.example.accounting.notification.AppUpdateReminderConfig
 import com.example.accounting.notification.DailyReminderConfig
 import com.example.accounting.notification.StockPnlReminderConfig
 import com.example.accounting.ui.theme.AccountingTheme
@@ -462,6 +468,171 @@ internal fun StockPnlReminderCard(
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = "受系統省電模式影響，實際推播時間可能略有誤差；鎖定畫面預設隱藏損益金額與個股明細。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+internal fun AppUpdateNotificationCard(
+    currentVersion: String,
+    config: AppUpdateReminderConfig,
+    isChecking: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onCheckNow: () -> Unit,
+    onDownloadKnownUpdate: (String) -> Unit
+) {
+    val ext = AccountingTheme.extendedColors
+    val hasDetectedNewerVersion = config.latestKnownVersion.isNotBlank() &&
+        AppUpdateChecker.isNewerVersion(currentVersion, config.latestKnownVersion) &&
+        config.latestKnownDownloadUrl.isNotBlank()
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = ext.contentCard,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(if (config.enabled) ext.sageLight else MaterialTheme.colorScheme.surface),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SystemUpdate,
+                        contentDescription = "新版本更新推播",
+                        tint = if (config.enabled) ext.sageDark else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "新版本更新推播",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (config.enabled) {
+                            "背景每 12 小時自動檢查 GitHub 新版，點擊通知直接下載 APK"
+                        } else {
+                            "關閉中，開啟後發現新正式版時將推播通知"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = config.enabled,
+                    onCheckedChange = onToggle,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = ext.headerBackground
+                    )
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            HorizontalDivider(color = ext.subtleDivider)
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "目前安裝版本：v$currentVersion",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (config.lastCheckedAt > 0L) {
+                            "上次檢查：${DateAndCurrencyUtils.formatCsvDateTime(config.lastCheckedAt)}"
+                        } else {
+                            "尚未執行線上版本檢查"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(ext.headerBackground)
+                        .clickable(enabled = !isChecking, onClick = onCheckNow)
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isChecking) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(13.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.White
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Text(
+                        text = if (isChecking) "檢查中..." else "立即檢查更新",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White
+                    )
+                }
+            }
+
+            if (hasDetectedNewerVersion) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ext.sageLight)
+                        .clickable { onDownloadKnownUpdate(config.latestKnownDownloadUrl) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "有新版本 v${config.latestKnownVersion} 可下載",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = ext.sageDark
+                        )
+                        if (config.latestKnownNotes.isNotBlank()) {
+                            Text(
+                                text = config.latestKnownNotes,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = "下載新版 APK",
+                        tint = ext.sageDark,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "僅透過 HTTPS 單向查詢 GitHub Releases 公開版本號，不傳送任何個人或帳務資料。",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

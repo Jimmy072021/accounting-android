@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [1.0.8] - 2026-12-08
+
+### Added
+- **新版本更新推播（免 Firebase／純本機零追蹤）**：新增 [`AppUpdateChecker.kt`](app/src/main/java/com/example/accounting/data/remote/AppUpdateChecker.kt)、[`AppUpdateNotificationManager.kt`](app/src/main/java/com/example/accounting/notification/AppUpdateNotificationManager.kt) 與 [`AppUpdateCheckWorker.kt`](app/src/main/java/com/example/accounting/notification/AppUpdateCheckWorker.kt)，每 12 小時及啟動時單向 HTTPS 查詢 GitHub Releases 最新正式版；發現新版即發送系統通知，點擊通知直接開啟瀏覽器下載最新 `Accounting-<version>.apk`，並於設定頁新增開關、版本顯示與「立即檢查更新」按鈕。
+- 同步更新 [`LegalClauses.kt`](app/src/main/java/com/example/accounting/security/LegalClauses.kt) 與 [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md) 補充說明公開版本檢查連線範圍與通知權限用途。
+- 新增 [`AppUpdateCheckerTest.kt`](app/src/test/java/com/example/accounting/data/remote/AppUpdateCheckerTest.kt) 與 [`StockValuationPrecisionTest.kt`](app/src/test/java/com/example/accounting/domain/calculator/StockValuationPrecisionTest.kt) 單元測試。
+
+### Fixed
+- 修正 [`StockValuationCalculator.kt`](app/src/main/java/com/example/accounting/domain/calculator/StockValuationCalculator.kt) 台股市值、賣出手續費、證交稅、成本與當日漲跌改以十進位 `BigDecimal` 運算，根治特定股價因 IEEE 754 浮點數誤差搭配無條件捨去導致少計 1 元的問題。
+
 ## [1.0.7] - 2026-12-08
 
 ### Added

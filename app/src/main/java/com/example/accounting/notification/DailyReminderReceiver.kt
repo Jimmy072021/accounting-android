@@ -72,6 +72,7 @@ class DailyReminderBootReceiver : BroadcastReceiver() {
                 val appContext = context.applicationContext
                 DailyReminderScheduler.rescheduleIfEnabled(appContext)
                 StockPnlScheduler.rescheduleIfEnabled(appContext)
+                AppUpdateScheduler.rescheduleIfEnabled(appContext)
             }
         }
     }

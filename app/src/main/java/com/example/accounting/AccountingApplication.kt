@@ -2,10 +2,13 @@ package com.example.accounting
 
 import android.app.Application
 import com.example.accounting.data.local.AccountingDatabase
+import com.example.accounting.data.remote.AppUpdateChecker
 import com.example.accounting.data.remote.CardPresetSyncManager
 import com.example.accounting.data.remote.RewardExclusionRuleManager
 import com.example.accounting.data.repository.AccountingRepository
 import com.example.accounting.domain.util.DateAndCurrencyUtils
+import com.example.accounting.notification.AppUpdateNotifier
+import com.example.accounting.notification.AppUpdateScheduler
 import com.example.accounting.notification.DailyReminderNotifier
 import com.example.accounting.notification.DailyReminderScheduler
 import com.example.accounting.notification.StockPnlNotifier
@@ -87,6 +90,8 @@ class AccountingApplication : Application() {
         DailyReminderScheduler.rescheduleIfEnabled(this)
         StockPnlNotifier.ensureChannel(this)
         StockPnlScheduler.rescheduleIfEnabled(this)
+        AppUpdateNotifier.ensureChannel(this)
+        AppUpdateScheduler.rescheduleIfEnabled(this)
         applicationScope.launch {
             container.rewardExclusionRuleManager.loadCachedRules()
             container.cardPresetSyncManager.loadCachedCatalog()
@@ -98,6 +103,10 @@ class AccountingApplication : Application() {
             container.repository.refreshAllStockPricesIfStale()
             container.rewardExclusionRuleManager.syncIfStale()
             container.cardPresetSyncManager.syncIfStale()
+            AppUpdateChecker.checkAndNotifyIfNeeded(
+                context = this@AccountingApplication,
+                respectStartupCooldown = true
+            )
         }
     }
 

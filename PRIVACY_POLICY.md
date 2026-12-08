@@ -24,6 +24,7 @@
 
 1. **公開股價與匯率查詢**：連線至臺灣證券交易所（`mis.twse.com.tw`）及 Yahoo Finance（`query1.finance.yahoo.com`、`query2.finance.yahoo.com`），僅傳送您查詢或持有的股票代碼／幣別代碼以取得公開報價與匯率。
 2. **公開信用卡規則檔單向同步**：連線至 GitHub 公開靜態檔主機（`raw.githubusercontent.com`、`gist.githubusercontent.com`），單向下載公開的「信用卡不回饋規則」與「各銀行卡片回饋範本」JSON 檔案（單檔上限 256 KB，且停用 HTTP 重新導向）。
+3. **公開版本更新檢查**：當啟用「新版本更新推播」或手動點擊「立即檢查更新」時，單向連線至 GitHub Releases 公開介面（`api.github.com`、`github.com`）查詢最新正式版本號與 APK 下載連結（回應上限 512 KB，停用 HTTP 重新導向）。
 
 上述連線**絕不會**傳送您的持股股數、買入成本、帳戶餘額、交易明細或任何個人識別資訊。惟依網際網路通訊特性，您的裝置 IP 位址與標準連線標頭將依各第三方服務之隱私權政策由其伺服器接收。若您於設定中手動填入自訂之第三方 GitHub 規則網址，請自行確認來源安全性。
 
@@ -33,9 +34,9 @@
 
 | 系統權限 | 使用目的與範圍 |
 | --- | --- |
-| `INTERNET` | 僅用於查詢公開股價／匯率與單向同步 GitHub 公開卡片規則 JSON。 |
-| `POST_NOTIFICATIONS` | Android 13 以上首次啟動時將詢問系統授權，惟於您主動開啟設定頁「每日記帳提醒」或「每日股票損益通知」前，不會發送任何推播通知。推播通知預設採用鎖定畫面隱私模式（`VISIBILITY_PRIVATE`），未解鎖前隱藏金額與個股明細。 |
-| `RECEIVE_BOOT_COMPLETED` | 僅於手機重新開機、時間／時區變更或更新 App 後，自動恢復您先前已開啟的本機定時提醒排程。 |
+| `INTERNET` | 僅用於查詢公開股價／匯率、單向同步 GitHub 公開卡片規則 JSON 與查詢 GitHub Releases 最新版本。 |
+| `POST_NOTIFICATIONS` | Android 13 以上首次啟動時將詢問系統授權，用於設定頁可獨立控制之「每日記帳提醒」、「每日股票損益通知」與「新版本更新推播」。帳務與股票通知預設採用鎖定畫面隱私模式（`VISIBILITY_PRIVATE`），未解鎖前隱藏金額與個股明細。 |
+| `RECEIVE_BOOT_COMPLETED` | 僅於手機重新開機、時間／時區變更或更新 App 後，自動恢復您先前已開啟的本機定時提醒與版本檢查排程。 |
 
 ---
 

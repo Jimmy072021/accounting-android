@@ -1,6 +1,8 @@
 package com.example.accounting.ui.settings
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -63,7 +65,11 @@ import com.example.accounting.data.backup.FullBackupSerializer
 import com.example.accounting.data.backup.FullBackupSnapshot
 import com.example.accounting.data.local.CategoryType
 import com.example.accounting.data.local.entity.CategoryEntity
+import com.example.accounting.data.remote.AppReleaseInfo
+import com.example.accounting.data.remote.AppUpdateCheckResult
+import com.example.accounting.data.remote.AppUpdateChecker
 import com.example.accounting.domain.util.DateAndCurrencyUtils
+import com.example.accounting.notification.AppUpdatePreferences
 import com.example.accounting.notification.DailyReminderNotifier
 import com.example.accounting.notification.DailyReminderPreferences
 import com.example.accounting.notification.StockPnlNotifier
@@ -110,36 +116,72 @@ fun SettingsScreen(
     var showReminderTimePicker by remember { mutableStateOf(false) }
     var stockPnlConfig by remember { mutableStateOf(StockPnlReminderPreferences.getConfig(context)) }
     var showStockPnlTimePicker by remember { mutableStateOf(false) }
+    val installedVersionName = remember(context) { AppUpdateChecker.getInstalledVersionName(context) }
+    var appUpdateConfig by remember { mutableStateOf(AppUpdatePreferences.getConfig(context)) }
+    var isCheckingAppUpdate by remember { mutableStateOf(false) }
+    var availableReleaseDialog by remember { mutableStateOf<AppReleaseInfo?>(null) }
     var pendingNotificationPermissionTarget by remember { mutableStateOf<String?>(null) }
+
+    val openTrustedUpdateUrl: (String) -> Unit = { url ->
+        if (AppUpdateChecker.isTrustedDownloadUrl(url)) {
+            runCatching {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            }.onFailure {
+                viewModel.notifyMessage("無法開啟瀏覽器下載連結，請稍後再試")
+            }
+        } else {
+            viewModel.notifyMessage("更新連結驗證未通過，已取消開啟")
+        }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         val target = pendingNotificationPermissionTarget
         pendingNotificationPermissionTarget = null
-        if (target == "stock_pnl") {
-            if (granted) {
-                val updated = stockPnlConfig.copy(enabled = true)
-                stockPnlConfig = updated
-                StockPnlReminderPreferences.saveConfig(context, updated)
-                viewModel.notifyMessage("已開啟每日 ${updated.formattedTime()} 股票損益通知")
-            } else {
-                val updated = stockPnlConfig.copy(enabled = false)
-                stockPnlConfig = updated
-                StockPnlReminderPreferences.saveConfig(context, updated)
-                viewModel.notifyMessage("未授權通知權限，請於系統設定允許通知後再開啟")
+        when (target) {
+            "stock_pnl" -> {
+                if (granted) {
+                    val updated = stockPnlConfig.copy(enabled = true)
+                    stockPnlConfig = updated
+                    StockPnlReminderPreferences.saveConfig(context, updated)
+                    viewModel.notifyMessage("已開啟每日 ${updated.formattedTime()} 股票損益通知")
+                } else {
+                    val updated = stockPnlConfig.copy(enabled = false)
+                    stockPnlConfig = updated
+                    StockPnlReminderPreferences.saveConfig(context, updated)
+                    viewModel.notifyMessage("未授權通知權限，請於系統設定允許通知後再開啟")
+                }
             }
-        } else {
-            if (granted) {
-                val updated = reminderConfig.copy(enabled = true)
-                reminderConfig = updated
-                DailyReminderPreferences.saveConfig(context, updated)
-                viewModel.notifyMessage("已開啟每日 ${updated.formattedTime()} 記帳提醒")
-            } else {
-                val updated = reminderConfig.copy(enabled = false)
-                reminderConfig = updated
-                DailyReminderPreferences.saveConfig(context, updated)
-                viewModel.notifyMessage("未授權通知權限，請於系統設定允許通知後再開啟")
+
+            "app_update" -> {
+                if (granted) {
+                    AppUpdatePreferences.setEnabled(context, true)
+                    appUpdateConfig = AppUpdatePreferences.getConfig(context)
+                    viewModel.notifyMessage("已開啟新版本更新推播，發現新版時將自動通知")
+                } else {
+                    AppUpdatePreferences.setEnabled(context, false)
+                    appUpdateConfig = AppUpdatePreferences.getConfig(context)
+                    viewModel.notifyMessage("未授權通知權限，請於系統設定允許通知後再開啟")
+                }
+            }
+
+            else -> {
+                if (granted) {
+                    val updated = reminderConfig.copy(enabled = true)
+                    reminderConfig = updated
+                    DailyReminderPreferences.saveConfig(context, updated)
+                    viewModel.notifyMessage("已開啟每日 ${updated.formattedTime()} 記帳提醒")
+                } else {
+                    val updated = reminderConfig.copy(enabled = false)
+                    reminderConfig = updated
+                    DailyReminderPreferences.saveConfig(context, updated)
+                    viewModel.notifyMessage("未授權通知權限，請於系統設定允許通知後再開啟")
+                }
             }
         }
     }
@@ -471,6 +513,57 @@ fun SettingsScreen(
                             )
                         }
                     }
+                )
+            }
+
+            // 區塊 0.9：新版本更新推播（背景檢查 GitHub Releases，點擊通知直接下載新版 APK）
+            item(key = "app_update_notification_card") {
+                AppUpdateNotificationCard(
+                    currentVersion = installedVersionName,
+                    config = appUpdateConfig,
+                    isChecking = isCheckingAppUpdate,
+                    onToggle = { turnOn ->
+                        if (turnOn) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                !DailyReminderNotifier.hasNotificationPermission(context)
+                            ) {
+                                pendingNotificationPermissionTarget = "app_update"
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else if (!DailyReminderNotifier.hasNotificationPermission(context)) {
+                                viewModel.notifyMessage("系統通知已關閉，請先至手機設定開啟本 App 通知")
+                            } else {
+                                AppUpdatePreferences.setEnabled(context, true)
+                                appUpdateConfig = AppUpdatePreferences.getConfig(context)
+                                viewModel.notifyMessage("已開啟新版本更新推播，發現新版時將自動通知")
+                            }
+                        } else {
+                            AppUpdatePreferences.setEnabled(context, false)
+                            appUpdateConfig = AppUpdatePreferences.getConfig(context)
+                            viewModel.notifyMessage("已關閉新版本更新推播")
+                        }
+                    },
+                    onCheckNow = {
+                        if (isCheckingAppUpdate) return@AppUpdateNotificationCard
+                        isCheckingAppUpdate = true
+                        scope.launch {
+                            val result = AppUpdateChecker.checkForUpdate(context)
+                            isCheckingAppUpdate = false
+                            appUpdateConfig = AppUpdatePreferences.getConfig(context)
+                            result.onSuccess { checkResult ->
+                                when (checkResult) {
+                                    is AppUpdateCheckResult.UpdateAvailable -> {
+                                        availableReleaseDialog = checkResult.release
+                                    }
+                                    is AppUpdateCheckResult.UpToDate -> {
+                                        viewModel.notifyMessage("目前已是最新版本（v${checkResult.currentVersion}）")
+                                    }
+                                }
+                            }.onFailure { err ->
+                                viewModel.notifyMessage(err.message ?: "檢查更新失敗，請確認網路連線")
+                            }
+                        }
+                    },
+                    onDownloadKnownUpdate = openTrustedUpdateUrl
                 )
             }
 
@@ -1248,6 +1341,71 @@ fun SettingsScreen(
                     }
                 ) {
                     Text("取消")
+                }
+            }
+        )
+    }
+
+    availableReleaseDialog?.let { release ->
+        AlertDialog(
+            onDismissRequest = { availableReleaseDialog = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(24.dp),
+            title = {
+                Text(
+                    text = "發現新版本 v${release.versionName}",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "目前版本：v$installedVersionName → 最新版本：v${release.versionName}",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                        color = ext.sageDark
+                    )
+                    if (!release.apkAssetName.isNullOrBlank()) {
+                        Text(
+                            text = "安裝檔：${release.apkAssetName}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = release.releaseNotesSummary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val targetUrl = release.preferredDownloadUrl
+                        availableReleaseDialog = null
+                        openTrustedUpdateUrl(targetUrl)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ext.headerBackground)
+                ) {
+                    Text("立即下載 APK", color = Color.White)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (release.htmlUrl != release.preferredDownloadUrl) {
+                        TextButton(
+                            onClick = {
+                                val notesUrl = release.htmlUrl
+                                availableReleaseDialog = null
+                                openTrustedUpdateUrl(notesUrl)
+                            }
+                        ) {
+                            Text("查看更新頁", color = ext.sageDark)
+                        }
+                    }
+                    TextButton(onClick = { availableReleaseDialog = null }) {
+                        Text("稍後")
+                    }
                 }
             }
         )

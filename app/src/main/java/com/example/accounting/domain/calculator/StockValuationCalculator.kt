@@ -1,8 +1,8 @@
 package com.example.accounting.domain.calculator
 
 import com.example.accounting.data.local.entity.StockHoldingEntity
-import kotlin.math.floor
-import kotlin.math.roundToLong
+import java.math.BigDecimal
+import java.math.RoundingMode
 
 data class StockHoldingValuation(
     val holding: StockHoldingEntity,
@@ -50,6 +50,10 @@ object StockValuationCalculator {
     const val TAIWAN_STOCK_TAX_RATE = 0.003     // 台股一般個股賣出證交稅 0.3%
     const val TAIWAN_MIN_SELL_FEE_TWD = 1L      // 零股／電子下單最低手續費 NT$1
 
+    private val TAIWAN_BROKER_FEE_RATE_BD = BigDecimal("0.001425")
+    private val TAIWAN_ETF_TAX_RATE_BD = BigDecimal("0.001")
+    private val TAIWAN_STOCK_TAX_RATE_BD = BigDecimal("0.003")
+
     /**
      * 判斷是否為台股 ETF／ETN（代碼以 00 開頭，如 0050、0056、00878、00981A、00679B）。
      */
@@ -68,6 +72,7 @@ object StockValuationCalculator {
 
     /**
      * 對齊台灣券商 App 的未實現損益算法：預估賣出時會扣除的「賣出手續費」與「證券交易稅」。
+     * 採十進位 BigDecimal 無條件捨去，避免二進位浮點數誤差導致稅費少計 1 元。
      * 非台幣持股（例如美股）回傳 (0L, 0L)。
      */
     fun estimateTaiwanSellCosts(
@@ -78,16 +83,21 @@ object StockValuationCalculator {
         if (!currency.equals("TWD", ignoreCase = true) || marketValueTwd <= 0L) {
             return 0L to 0L
         }
+        val marketValueBd = BigDecimal.valueOf(marketValueTwd)
         val sellFee = maxOf(
             TAIWAN_MIN_SELL_FEE_TWD,
-            floor(marketValueTwd * TAIWAN_BROKER_FEE_RATE).toLong()
+            marketValueBd.multiply(TAIWAN_BROKER_FEE_RATE_BD)
+                .setScale(0, RoundingMode.FLOOR)
+                .toLong()
         )
-        val taxRate = when {
-            isTaiwanBondEtf(symbol) -> 0.0
-            isTaiwanEtf(symbol) -> TAIWAN_ETF_TAX_RATE
-            else -> TAIWAN_STOCK_TAX_RATE
+        val taxRateBd = when {
+            isTaiwanBondEtf(symbol) -> BigDecimal.ZERO
+            isTaiwanEtf(symbol) -> TAIWAN_ETF_TAX_RATE_BD
+            else -> TAIWAN_STOCK_TAX_RATE_BD
         }
-        val sellTax = floor(marketValueTwd * taxRate).toLong()
+        val sellTax = marketValueBd.multiply(taxRateBd)
+            .setScale(0, RoundingMode.FLOOR)
+            .toLong()
         return sellFee to sellTax
     }
 
@@ -131,12 +141,20 @@ object StockValuationCalculator {
         val rate = holding.exchangeRateToTwd.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
         val isTwd = holding.currency.equals("TWD", ignoreCase = true)
 
-        val marketValueOriginal = shares * lastPrice
-        // 台股券商市值採無條件捨去至整數元；外幣持股換算台幣則四捨五入
+        val sharesBd = BigDecimal.valueOf(shares)
+        val lastPriceBd = BigDecimal.valueOf(lastPrice)
+        val rateBd = BigDecimal.valueOf(rate)
+
+        val exactMarketValueOriginal = sharesBd.multiply(lastPriceBd)
+        val marketValueOriginal = exactMarketValueOriginal.toDouble()
+        val exactMarketValueTwd = exactMarketValueOriginal.multiply(rateBd)
+
+        // 台股券商市值採十進位無條件捨去至整數元（避免 Double 浮點數 xxx.9999999999995 造成少算 1 元）；
+        // 外幣持股換算台幣則採四捨五入
         val rawMarketValueTwd = if (isTwd) {
-            floor(marketValueOriginal * rate).toLong()
+            exactMarketValueTwd.setScale(0, RoundingMode.FLOOR).toLong()
         } else {
-            (marketValueOriginal * rate).roundToLong()
+            exactMarketValueTwd.setScale(0, RoundingMode.HALF_UP).toLong()
         }
         val appliedMarketValueAdjustmentTwd = if (shares > 0.0 && lastPrice > 0.0) {
             holding.marketValueAdjustmentTwd
@@ -156,7 +174,14 @@ object StockValuationCalculator {
 
         // 僅在「同時具有有效平均成本與有效現價」時才計算未實現損益，避免離線尚無現價時誤顯示 -100% 虧損
         val hasValidCostComparison = avgCost > 0.0 && lastPrice > 0.0
-        val costBasisTwd = if (avgCost > 0.0) (shares * avgCost * rate).roundToLong() else 0L
+        val costBasisTwd = if (avgCost > 0.0) {
+            sharesBd.multiply(BigDecimal.valueOf(avgCost))
+                .multiply(rateBd)
+                .setScale(0, RoundingMode.HALF_UP)
+                .toLong()
+        } else {
+            0L
+        }
         val rawUnrealizedPnlTwd = if (hasValidCostComparison) {
             marketValueTwd - sellCostTwd - costBasisTwd
         } else {
@@ -175,14 +200,22 @@ object StockValuationCalculator {
         }
 
         val hasPrevClose = prevClose > 0.0 && lastPrice > 0.0
-        val dailyChange = if (hasPrevClose) lastPrice - prevClose else 0.0
+        val dailyChangeBd = if (hasPrevClose) {
+            lastPriceBd.subtract(BigDecimal.valueOf(prevClose))
+        } else {
+            BigDecimal.ZERO
+        }
+        val dailyChange = dailyChangeBd.toDouble()
         val dailyChangePercent = if (hasPrevClose) {
             (dailyChange / prevClose) * 100.0
         } else {
             0.0
         }
         val dailyPnlTwd = if (hasPrevClose && shares > 0.0) {
-            (dailyChange * shares * rate).roundToLong()
+            dailyChangeBd.multiply(sharesBd)
+                .multiply(rateBd)
+                .setScale(0, RoundingMode.HALF_UP)
+                .toLong()
         } else {
             0L
         }
