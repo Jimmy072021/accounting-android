@@ -1,5 +1,6 @@
 package com.example.accounting.data.remote
 
+import com.example.accounting.domain.util.runCatchingCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -35,7 +36,7 @@ class StockPriceService {
         fallbackCurrency: String? = null,
         fallbackExchangeRateToTwd: Double? = null
     ): Result<StockQuote> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val cleaned = rawInput.trim().uppercase()
             require(cleaned.isNotEmpty()) { "請輸入股票代碼（例：2330、0050、AAPL）" }
             require(validTickerRegex.matches(cleaned)) { "股票代碼格式不正確，僅限英數字、點號與連字號" }

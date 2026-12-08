@@ -17,6 +17,7 @@ import com.example.accounting.data.local.entity.RecurringExpenseEntity
 import com.example.accounting.data.local.entity.StockHoldingEntity
 import com.example.accounting.data.local.entity.SubcategoryEntity
 import com.example.accounting.data.local.entity.TransactionEntity
+import java.math.BigDecimal
 
 /**
  * 完整帳本備份快照，涵蓋所有資料庫表格：
@@ -52,6 +53,7 @@ object FullBackupSerializer {
     const val MAX_MONETARY_AMOUNT = 99_999_999_999L // 11 位數金額上限（999 億），防止 SQLite SUM() 64 位元溢位
     const val MAX_STOCK_HOLDINGS = 500
     private const val MAX_STOCK_NUMERIC = 100_000_000_000.0
+    private val MAX_STOCK_DECIMAL = BigDecimal("100000000000")
     private const val MAX_JSON_DEPTH = 32          // JSON 巢狀層數上限，防止惡意檔案造成 StackOverflowError
     private const val MAX_NAME_LENGTH = 60
     private const val MAX_NOTE_LENGTH = 500
@@ -126,8 +128,8 @@ object FullBackupSerializer {
                     "symbol" to stock.symbol,
                     "resolvedSymbol" to stock.resolvedSymbol,
                     "name" to stock.name,
-                    "shares" to stock.shares,
-                    "averageCost" to stock.averageCost,
+                    "shares" to stock.shares.stripTrailingZeros().toPlainString(),
+                    "averageCost" to stock.averageCost.stripTrailingZeros().toPlainString(),
                     "lastPrice" to stock.lastPrice,
                     "previousClose" to stock.previousClose,
                     "currency" to stock.currency,
@@ -218,6 +220,14 @@ object FullBackupSerializer {
         require(hasKnownTable) { "此 JSON 檔案不是記帳 App 的完整備份檔" }
 
         val backupVersion = root.intOrDefault("backupVersion", FullBackupSnapshot.CURRENT_BACKUP_VERSION)
+        // D14：檢查備份檔格式版本，拒絕高於本 App 支援版本或非法版本號，避免未知欄位遭靜默丟棄
+        require(backupVersion in 1..FullBackupSnapshot.CURRENT_BACKUP_VERSION) {
+            if (backupVersion > FullBackupSnapshot.CURRENT_BACKUP_VERSION) {
+                "此備份檔為較新版本格式（v$backupVersion），本 App 目前僅支援至 v${FullBackupSnapshot.CURRENT_BACKUP_VERSION}，請先更新 App 後再還原"
+            } else {
+                "備份檔版本號無效（v$backupVersion），無法還原"
+            }
+        }
         val exportedAt = root.longOrDefault("exportedAt", System.currentTimeMillis())
 
         val accounts = root.objectList("accounts").map { obj ->
@@ -338,10 +348,16 @@ object FullBackupSerializer {
         }.filter { it.linkedAccountId > 0L }
 
         val stockHoldings = root.objectList("stockHoldings").take(MAX_STOCK_HOLDINGS).map { obj ->
-            val safeShares = obj.doubleOrDefault("shares", 0.0)
-                .takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(MAX_STOCK_NUMERIC) ?: 0.0
-            val safeAvgCost = obj.doubleOrDefault("averageCost", 0.0)
-                .takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(MAX_STOCK_NUMERIC) ?: 0.0
+            val safeShares = obj.bigDecimalOrDefault("shares", BigDecimal.ZERO)
+                .takeIf { it >= BigDecimal.ZERO }
+                ?.coerceAtMost(MAX_STOCK_DECIMAL)
+                ?.stripTrailingZeros()
+                ?: BigDecimal.ZERO
+            val safeAvgCost = obj.bigDecimalOrDefault("averageCost", BigDecimal.ZERO)
+                .takeIf { it >= BigDecimal.ZERO }
+                ?.coerceAtMost(MAX_STOCK_DECIMAL)
+                ?.stripTrailingZeros()
+                ?: BigDecimal.ZERO
             val safeLastPrice = obj.doubleOrDefault("lastPrice", 0.0)
                 .takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(MAX_STOCK_NUMERIC) ?: 0.0
             val safePrevClose = obj.doubleOrDefault("previousClose", 0.0)
@@ -568,6 +584,17 @@ object FullBackupSerializer {
         is String -> v.toDoubleOrNull() ?: default
         else -> default
     }
+
+    private fun Map<*, *>.bigDecimalOrDefault(key: String, default: BigDecimal): BigDecimal =
+        when (val v = this[key]) {
+            is BigDecimal -> v
+            is Long -> BigDecimal.valueOf(v)
+            is Int -> BigDecimal.valueOf(v.toLong())
+            is Double -> if (v.isFinite()) BigDecimal.valueOf(v) else default
+            is Number -> v.toDouble().takeIf { it.isFinite() }?.let { BigDecimal.valueOf(it) } ?: default
+            is String -> v.trim().toBigDecimalOrNull() ?: default
+            else -> default
+        }
 
     private fun Map<*, *>.booleanOrDefault(key: String, default: Boolean): Boolean = when (val v = this[key]) {
         is Boolean -> v

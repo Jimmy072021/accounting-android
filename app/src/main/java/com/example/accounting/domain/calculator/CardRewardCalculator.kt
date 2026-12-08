@@ -1,11 +1,11 @@
 package com.example.accounting.domain.calculator
 
-import com.example.accounting.data.local.CardRewardBasis
-import com.example.accounting.data.local.CardRewardCalcMode
-import com.example.accounting.data.local.CardRewardRounding
-import com.example.accounting.data.local.CardRewardThresholdMode
-import com.example.accounting.data.local.CardRewardType
 import com.example.accounting.data.local.entity.PaymentCardEntity
+import com.example.accounting.domain.model.CardRewardBasis
+import com.example.accounting.domain.model.CardRewardCalcMode
+import com.example.accounting.domain.model.CardRewardRounding
+import com.example.accounting.domain.model.CardRewardThresholdMode
+import com.example.accounting.domain.model.CardRewardType
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -154,11 +154,8 @@ object CardRewardCalculator {
                         perTxSum
                     }
                     val rawBd = calculatePercentageRewardDecimal(finalBase, card.rewardRatePercent)
-                    if (card.rewardRounding == CardRewardRounding.FLOOR) {
-                        rawBd.setScale(0, RoundingMode.FLOOR).toDouble()
-                    } else {
-                        rawBd.toDouble()
-                    }
+                    // D12：整月計算時不論四捨五入或無條件捨去，都以「每月」為單位先取整再跨月加總
+                    applyRounding(rawBd, card.rewardRounding)
                 }
             }
 
@@ -223,11 +220,7 @@ object CardRewardCalculator {
         return when (card.rewardCalcMode) {
             CardRewardCalcMode.PERCENTAGE -> {
                 val rawBd = calculatePercentageRewardDecimal(effectiveBase, card.rewardRatePercent)
-                if (card.rewardRounding == CardRewardRounding.FLOOR) {
-                    rawBd.setScale(0, RoundingMode.FLOOR).toDouble()
-                } else {
-                    rawBd.toDouble()
-                }
+                applyRounding(rawBd, card.rewardRounding)
             }
             CardRewardCalcMode.SPEND_PER_UNIT ->
                 calculateSpendPerUnitReward(effectiveBase, card.rewardSpendUnit, card.rewardUnitsPerSpend)

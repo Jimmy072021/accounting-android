@@ -6,6 +6,7 @@ import androidx.work.WorkerParameters
 import com.example.accounting.AccountingApplication
 import com.example.accounting.data.local.AccountingDatabase
 import com.example.accounting.domain.calculator.StockValuationCalculator
+import com.example.accounting.domain.util.runCatchingCancellable
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.seconds
 
@@ -24,16 +25,16 @@ class StockPnlReportWorker(
 
         val repo = (appContext as? AccountingApplication)?.container?.repository
         val stockDao = AccountingDatabase.getInstance(appContext).stockHoldingDao()
-        val existing = runCatching { stockDao.getAllOnce() }.getOrDefault(emptyList())
+        val existing = runCatchingCancellable { stockDao.getAllOnce() }.getOrDefault(emptyList())
 
         // 若有持股，嘗試更新最新收盤價（離線或逾時則沿用本機最新報價）
         if (existing.isNotEmpty() && repo != null) {
             withTimeoutOrNull(15.seconds) {
-                runCatching { repo.refreshAllStockPrices() }
+                runCatchingCancellable { repo.refreshAllStockPrices() }
             }
         }
 
-        val latestHoldings = runCatching { stockDao.getAllOnce() }.getOrDefault(existing)
+        val latestHoldings = runCatchingCancellable { stockDao.getAllOnce() }.getOrDefault(existing)
         val summary = StockValuationCalculator.summarize(latestHoldings)
         StockPnlNotifier.showStockPnlNotification(
             context = appContext,

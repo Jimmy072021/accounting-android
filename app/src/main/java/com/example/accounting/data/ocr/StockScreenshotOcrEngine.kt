@@ -6,6 +6,7 @@ import com.example.accounting.domain.ocr.OcrTextBox
 import com.example.accounting.domain.ocr.StockLotOcrResult
 import com.example.accounting.domain.ocr.StockPortfolioOcrResult
 import com.example.accounting.domain.ocr.StockScreenshotParser
+import com.example.accounting.domain.util.runCatchingCancellable
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
@@ -26,7 +27,7 @@ object StockScreenshotOcrEngine {
         context: Context,
         imageUri: Uri
     ): Result<StockPortfolioOcrResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val boxes = extractTextBoxes(context.applicationContext, imageUri)
             StockScreenshotParser.parsePortfolioOverview(boxes)
         }
@@ -37,7 +38,7 @@ object StockScreenshotOcrEngine {
         imageUri: Uri,
         expectedTotalShares: Double? = null
     ): Result<StockLotOcrResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val boxes = extractTextBoxes(context.applicationContext, imageUri)
             StockScreenshotParser.parseLotSharesDetail(
                 rawBoxes = boxes,

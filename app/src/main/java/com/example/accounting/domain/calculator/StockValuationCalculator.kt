@@ -202,14 +202,15 @@ object StockValuationCalculator {
         targetBrokeragePnlTwd - rawUnrealizedPnlTwd
 
     fun evaluate(holding: StockHoldingEntity): StockHoldingValuation {
-        val shares = holding.shares.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+        val sharesBd = holding.shares.takeIf { it > BigDecimal.ZERO } ?: BigDecimal.ZERO
+        val avgCostBd = holding.averageCost.takeIf { it > BigDecimal.ZERO } ?: BigDecimal.ZERO
+        val shares = sharesBd.toDouble()
         val lastPrice = holding.lastPrice.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
-        val avgCost = holding.averageCost.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+        val avgCost = avgCostBd.toDouble()
         val prevClose = holding.previousClose.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
         val rate = holding.exchangeRateToTwd.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
         val isTwd = holding.currency.equals("TWD", ignoreCase = true)
 
-        val sharesBd = BigDecimal.valueOf(shares)
         val lastPriceBd = BigDecimal.valueOf(lastPrice)
         val rateBd = BigDecimal.valueOf(rate)
 
@@ -285,8 +286,8 @@ object StockValuationCalculator {
 
         // 僅在「同時具有有效平均成本與有效現價」時才計算未實現損益，避免離線尚無現價時誤顯示 -100% 虧損
         val hasValidCostComparison = avgCost > 0.0 && lastPrice > 0.0
-        val costBasisTwd = if (avgCost > 0.0) {
-            sharesBd.multiply(BigDecimal.valueOf(avgCost))
+        val costBasisTwd = if (avgCostBd > BigDecimal.ZERO) {
+            sharesBd.multiply(avgCostBd)
                 .multiply(rateBd)
                 .setScale(0, RoundingMode.HALF_UP)
                 .toLong()
@@ -372,11 +373,11 @@ object StockValuationCalculator {
             0.0
         }
 
-        val withDaily = evaluated.filter { it.hasDailyChange && it.holding.shares > 0.0 }
+        val withDaily = evaluated.filter { it.hasDailyChange && it.holding.shares > BigDecimal.ZERO }
         val totalDailyPnl = withDaily.sumOf { it.dailyPnlTwd }
         val totalPrevMarketValue = withDaily.sumOf { item ->
             val rate = item.holding.exchangeRateToTwd.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
-            item.holding.shares * item.holding.previousClose * rate
+            item.holding.sharesDouble * item.holding.previousClose * rate
         }
         val totalDailyChangePct = if (totalPrevMarketValue > 0.0) {
             (totalDailyPnl.toDouble() / totalPrevMarketValue) * 100.0

@@ -9,15 +9,16 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.accounting.AccountingApplication
-import com.example.accounting.data.remote.AppUpdateChecker
+import com.example.accounting.domain.util.runCatchingCancellable
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 
 /**
  * 具備網路連線條件的定期背景同步任務（A4）：
- * 將股價過期刷新、回饋排除規則同步、卡片預設目錄同步與版本檢查從 Application.onCreate 移至 WorkManager，
+ * 將股價過期刷新、回饋排除規則同步與卡片預設目錄同步從 Application.onCreate 移至 WorkManager，
  * 避免小工具／鬧鐘／開機廣播喚醒進程時發起不必要的網路連線。
+ * N6：版本更新檢查僅由 [AppUpdateCheckWorker] 負責，此處不再重複向 GitHub 發送請求。
  */
 class BackgroundSyncWorker(
     appContext: Context,
@@ -30,10 +31,6 @@ class BackgroundSyncWorker(
             app.container.repository.refreshAllStockPricesIfStale()
             app.container.rewardExclusionRuleManager.syncIfStale()
             app.container.cardPresetSyncManager.syncIfStale()
-            AppUpdateChecker.checkAndNotifyIfNeeded(
-                context = applicationContext,
-                respectStartupCooldown = true
-            )
         }
         return Result.success()
     }
@@ -55,7 +52,7 @@ object BackgroundSyncScheduler {
             .setConstraints(constraints)
             .build()
 
-        runCatching {
+        runCatchingCancellable {
             WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
                 UNIQUE_WORK_NAME,
                 ExistingPeriodicWorkPolicy.KEEP,

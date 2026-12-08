@@ -7,8 +7,38 @@ import com.example.accounting.data.local.AccountType
 import com.example.accounting.data.local.AccountingDatabase
 import com.example.accounting.data.local.DefaultSeedData
 import com.example.accounting.data.local.TransactionType
+import com.example.accounting.domain.calculator.StockValuationCalculator
 import com.example.accounting.domain.util.DateAndCurrencyUtils
-import kotlin.math.roundToLong
+import com.example.accounting.domain.util.runCatchingCancellable
+
+/**
+ * D14 + N7：完整還原回報，精確記錄實際寫入的快照、因外鍵或重複 ID 被略過的筆數，
+ * 以及還原前自動留存於本機私有目錄的安全快照路徑。
+ */
+data class RestoreBackupReport(
+    val restoredSnapshot: FullBackupSnapshot,
+    val droppedSubcategories: Int = 0,
+    val droppedCards: Int = 0,
+    val droppedRecurringExpenses: Int = 0,
+    val droppedTransactions: Int = 0,
+    val duplicateIdsCollapsed: Int = 0,
+    val preRestoreSnapshotPath: String? = null
+) {
+    val totalDroppedCount: Int
+        get() = droppedSubcategories + droppedCards + droppedRecurringExpenses + droppedTransactions
+
+    val regularAccountCount: Int
+        get() = restoredSnapshot.regularAccountCount
+
+    val paymentCardCount: Int
+        get() = restoredSnapshot.paymentCards.size
+
+    val stockHoldingCount: Int
+        get() = restoredSnapshot.stockHoldings.size
+
+    val transactionCount: Int
+        get() = restoredSnapshot.transactions.size
+}
 
 /**
  * 負責完整 JSON 備份／還原、完整 CSV 報表匯出與資料庫重置，由 [AccountingRepository] 委派呼叫。
@@ -16,7 +46,8 @@ import kotlin.math.roundToLong
 internal class AccountingBackupAndExportHelper(
     private val database: AccountingDatabase,
     private val seedDefaultSubcategoriesIfEmpty: suspend () -> Unit,
-    private val onTransactionsChanged: () -> Unit
+    private val onTransactionsChanged: () -> Unit,
+    private val savePreRestoreSnapshot: (suspend (String) -> String?)? = null
 ) {
     private val accountDao = database.accountDao()
     private val categoryDao = database.categoryDao()
@@ -48,82 +79,161 @@ internal class AccountingBackupAndExportHelper(
     fun parseFullBackupJson(rawJson: String): Result<FullBackupSnapshot> =
         FullBackupSerializer.decode(rawJson)
 
-    suspend fun restoreFromFullBackup(snapshot: FullBackupSnapshot): Result<FullBackupSnapshot> = runCatching {
-        require(snapshot.accounts.isNotEmpty() || snapshot.categories.isNotEmpty()) {
-            "備份檔中沒有有效的帳戶或分類資料，無法還原"
+    /**
+     * D14 + S10 + N7：
+     * 1. 驗證 `backupVersion` 合法性。
+     * 2. 若注入了 [savePreRestoreSnapshot]，在清空資料前自動將目前帳本存成一份安全快照。
+     * 3. 統一去重重複 ID（以最後一筆為準，與 REPLACE 一致），統計被外鍵過濾掉的無效紀錄筆數。
+     * 4. 回傳實際還原後的快照與過濾統計（而非原封不動回傳輸入 snapshot）。
+     */
+    suspend fun restoreFromFullBackup(snapshot: FullBackupSnapshot): Result<RestoreBackupReport> =
+        runCatchingCancellable {
+            require(snapshot.backupVersion in 1..FullBackupSnapshot.CURRENT_BACKUP_VERSION) {
+                if (snapshot.backupVersion > FullBackupSnapshot.CURRENT_BACKUP_VERSION) {
+                    "此備份檔版本過新（v${snapshot.backupVersion}），請先更新 App 後再還原"
+                } else {
+                    "備份檔版本號無效（v${snapshot.backupVersion}），無法還原"
+                }
+            }
+            require(snapshot.accounts.isNotEmpty() || snapshot.categories.isNotEmpty()) {
+                "備份檔中沒有有效的帳戶或分類資料，無法還原"
+            }
+
+            // N7：還原覆寫前先於內部私有儲存空間自動建立還原前安全快照
+            val preRestorePath = savePreRestoreSnapshot?.let { writer ->
+                val currentJson = buildFullBackupJson()
+                writer(currentJson)
+            }
+
+            var droppedSubs = 0
+            var droppedCards = 0
+            var droppedRecurring = 0
+            var droppedTransactions = 0
+            var duplicateIdsCollapsed = 0
+            lateinit var actualRestored: FullBackupSnapshot
+
+            database.withTransaction {
+                // 先依外鍵相依順序（子表 -> 父表）清空既有資料
+                transactionDao.deleteAll()
+                recurringExpenseDao.deleteAll()
+                manualRewardDao.deleteAll()
+                paymentCardDao.deleteAll()
+                stockHoldingDao.deleteAll()
+                subcategoryDao.deleteAll()
+                categoryDao.deleteAll()
+                accountDao.deleteAll()
+
+                // S10：對所有表以相同策略去重正數 ID（保留最後一筆，與 OnConflictStrategy.REPLACE 一致）
+                val (dedupAccounts, dupAcc) = deduplicateByPositiveId(
+                    snapshot.accounts.ifEmpty { DefaultSeedData.defaultAccounts() }
+                ) { it.id }
+                duplicateIdsCollapsed += dupAcc
+                accountDao.insertAll(dedupAccounts)
+                val insertedAccounts = accountDao.getAllOnce()
+                val validAccountIds = insertedAccounts.map { it.id }.toSet()
+
+                val (dedupCategories, dupCat) = deduplicateByPositiveId(
+                    snapshot.categories.ifEmpty { DefaultSeedData.defaultCategories() }
+                ) { it.id }
+                duplicateIdsCollapsed += dupCat
+                categoryDao.insertAll(dedupCategories)
+                val insertedCategories = categoryDao.getAllOnce()
+                val validCategoryIds = insertedCategories.map { it.id }.toSet()
+
+                val (dedupSubs, dupSub) = deduplicateByPositiveId(snapshot.subcategories) { it.id }
+                duplicateIdsCollapsed += dupSub
+                val validSubcategories = dedupSubs.filter { it.categoryId in validCategoryIds }
+                droppedSubs = dedupSubs.size - validSubcategories.size
+                if (validSubcategories.isNotEmpty()) {
+                    subcategoryDao.insertAll(validSubcategories)
+                }
+                val insertedSubcategories = subcategoryDao.getAllOnce()
+                val validSubcategoryIds = insertedSubcategories.map { it.id }.toSet()
+
+                val (dedupCards, dupCard) = deduplicateByPositiveId(snapshot.paymentCards) { it.id }
+                duplicateIdsCollapsed += dupCard
+                val validCards = dedupCards.filter { it.linkedAccountId in validAccountIds }
+                droppedCards = dedupCards.size - validCards.size
+                if (validCards.isNotEmpty()) {
+                    paymentCardDao.insertAll(validCards)
+                }
+                val insertedCards = paymentCardDao.getAllOnce()
+                val validCardIds = insertedCards.map { it.id }.toSet()
+
+                val (dedupStocks, dupStock) = deduplicateByPositiveId(snapshot.stockHoldings) { it.id }
+                duplicateIdsCollapsed += dupStock
+                if (dedupStocks.isNotEmpty()) {
+                    stockHoldingDao.insertAll(dedupStocks)
+                }
+                val insertedStocks = stockHoldingDao.getAllOnce()
+
+                val (dedupRecurring, dupRec) = deduplicateByPositiveId(snapshot.recurringExpenses) { it.id }
+                duplicateIdsCollapsed += dupRec
+                val validRecurring = dedupRecurring
+                    .filter { it.accountId in validAccountIds }
+                    .map { rec ->
+                        rec.copy(
+                            categoryId = rec.categoryId?.takeIf { it in validCategoryIds },
+                            cardId = rec.cardId?.takeIf { it in validCardIds }
+                        )
+                    }
+                droppedRecurring = dedupRecurring.size - validRecurring.size
+                if (validRecurring.isNotEmpty()) {
+                    recurringExpenseDao.insertAll(validRecurring)
+                }
+                val insertedRecurring = recurringExpenseDao.getAllOnce()
+
+                val (dedupTx, dupTx) = deduplicateByPositiveId(snapshot.transactions) { it.id }
+                duplicateIdsCollapsed += dupTx
+                val validTransactions = dedupTx
+                    .filter { tx ->
+                        tx.accountId in validAccountIds &&
+                            (tx.toAccountId == null || tx.toAccountId in validAccountIds)
+                    }
+                    .map { tx ->
+                        tx.copy(
+                            categoryId = tx.categoryId?.takeIf { it in validCategoryIds },
+                            subcategoryId = tx.subcategoryId?.takeIf { it in validSubcategoryIds },
+                            cardId = tx.cardId?.takeIf { it in validCardIds }
+                        )
+                    }
+                droppedTransactions = dedupTx.size - validTransactions.size
+                if (validTransactions.isNotEmpty()) {
+                    transactionDao.insertAll(validTransactions)
+                }
+                val insertedTransactions = transactionDao.getAllOnce()
+
+                val (dedupRewards, dupRew) = deduplicateByPositiveId(snapshot.manualRewards) { it.id }
+                duplicateIdsCollapsed += dupRew
+                if (dedupRewards.isNotEmpty()) {
+                    manualRewardDao.insertAll(dedupRewards)
+                }
+                val insertedRewards = manualRewardDao.getAllOnce()
+
+                actualRestored = FullBackupSnapshot(
+                    backupVersion = snapshot.backupVersion,
+                    exportedAt = snapshot.exportedAt,
+                    accounts = insertedAccounts,
+                    categories = insertedCategories,
+                    subcategories = insertedSubcategories,
+                    paymentCards = insertedCards,
+                    stockHoldings = insertedStocks,
+                    recurringExpenses = insertedRecurring,
+                    transactions = insertedTransactions,
+                    manualRewards = insertedRewards
+                )
+            }
+            onTransactionsChanged()
+            RestoreBackupReport(
+                restoredSnapshot = actualRestored,
+                droppedSubcategories = droppedSubs,
+                droppedCards = droppedCards,
+                droppedRecurringExpenses = droppedRecurring,
+                droppedTransactions = droppedTransactions,
+                duplicateIdsCollapsed = duplicateIdsCollapsed,
+                preRestoreSnapshotPath = preRestorePath
+            )
         }
-
-        database.withTransaction {
-            // 先依外鍵相依順序（子表 -> 父表）清空既有資料
-            transactionDao.deleteAll()
-            recurringExpenseDao.deleteAll()
-            manualRewardDao.deleteAll()
-            paymentCardDao.deleteAll()
-            stockHoldingDao.deleteAll()
-            subcategoryDao.deleteAll()
-            categoryDao.deleteAll()
-            accountDao.deleteAll()
-
-            // 再依父表 -> 子表順序還原，並驗證外鍵參照完整性
-            val accountsToInsert = snapshot.accounts.ifEmpty { DefaultSeedData.defaultAccounts() }
-            accountDao.insertAll(accountsToInsert)
-            val validAccountIds = accountDao.getAllOnce().map { it.id }.toSet()
-
-            val categoriesToInsert = snapshot.categories.ifEmpty { DefaultSeedData.defaultCategories() }
-            categoryDao.insertAll(categoriesToInsert)
-            val validCategoryIds = categoryDao.getAllOnce().map { it.id }.toSet()
-
-            val validSubcategories = snapshot.subcategories.filter { it.categoryId in validCategoryIds }
-            if (validSubcategories.isNotEmpty()) {
-                subcategoryDao.insertAll(validSubcategories)
-            }
-            val validSubcategoryIds = subcategoryDao.getAllOnce().map { it.id }.toSet()
-
-            val validCards = snapshot.paymentCards.filter { it.linkedAccountId in validAccountIds }
-            if (validCards.isNotEmpty()) {
-                paymentCardDao.insertAll(validCards)
-            }
-            val validCardIds = paymentCardDao.getAllOnce().map { it.id }.toSet()
-
-            if (snapshot.stockHoldings.isNotEmpty()) {
-                stockHoldingDao.insertAll(snapshot.stockHoldings)
-            }
-
-            val validRecurring = snapshot.recurringExpenses
-                .filter { it.accountId in validAccountIds }
-                .map { rec ->
-                    rec.copy(
-                        categoryId = rec.categoryId?.takeIf { it in validCategoryIds },
-                        cardId = rec.cardId?.takeIf { it in validCardIds }
-                    )
-                }
-            if (validRecurring.isNotEmpty()) {
-                recurringExpenseDao.insertAll(validRecurring)
-            }
-
-            val validTransactions = snapshot.transactions
-                .filter { tx ->
-                    tx.accountId in validAccountIds &&
-                        (tx.toAccountId == null || tx.toAccountId in validAccountIds)
-                }
-                .map { tx ->
-                    tx.copy(
-                        categoryId = tx.categoryId?.takeIf { it in validCategoryIds },
-                        subcategoryId = tx.subcategoryId?.takeIf { it in validSubcategoryIds },
-                        cardId = tx.cardId?.takeIf { it in validCardIds }
-                    )
-                }
-            if (validTransactions.isNotEmpty()) {
-                transactionDao.insertAll(validTransactions)
-            }
-
-            if (snapshot.manualRewards.isNotEmpty()) {
-                manualRewardDao.insertAll(snapshot.manualRewards)
-            }
-        }
-        onTransactionsChanged()
-        snapshot
-    }
 
     suspend fun buildExportCsv(): String {
         val transactions = transactionDao.getAllWithDetailsOnce()
@@ -159,7 +269,7 @@ internal class AccountingBackupAndExportHelper(
                     escapeCsvCell(typeStr),
                     escapeCsvCell(categoryStr),
                     escapeCsvCell(subcategoryStr),
-                    escapeCsvCell(tx.amount.toString(), neutralizeFormula = false),
+                    escapeCsvCell(tx.amount.toString()),
                     escapeCsvCell(accountStr),
                     escapeCsvCell(toAccountStr),
                     escapeCsvCell(cardStr),
@@ -180,9 +290,9 @@ internal class AccountingBackupAndExportHelper(
                     listOf(
                         escapeCsvCell(acc.name),
                         escapeCsvCell(acc.type.displayName),
-                        escapeCsvCell(acc.bankCode.orEmpty(), neutralizeFormula = false),
-                        escapeCsvCell(acc.initialBalance.toString(), neutralizeFormula = false),
-                        escapeCsvCell(item.currentBalance.toString(), neutralizeFormula = false),
+                        escapeCsvCell(acc.bankCode.orEmpty()),
+                        escapeCsvCell(acc.initialBalance.toString()),
+                        escapeCsvCell(item.currentBalance.toString()),
                         escapeCsvCell(if (acc.isLocked) "已鎖定" else "正常")
                     ).joinToString(",")
                 )
@@ -198,34 +308,34 @@ internal class AccountingBackupAndExportHelper(
                 listOf(
                     escapeCsvCell(card.name),
                     escapeCsvCell(card.cardType.displayName),
-                    escapeCsvCell(card.bankCode.orEmpty(), neutralizeFormula = false),
-                    escapeCsvCell(card.lastFourDigits, neutralizeFormula = false),
-                    escapeCsvCell(card.creditLimit.toString(), neutralizeFormula = false),
+                    escapeCsvCell(card.bankCode.orEmpty()),
+                    escapeCsvCell(card.lastFourDigits),
+                    escapeCsvCell(card.creditLimit.toString()),
                     escapeCsvCell(linkedName),
                     escapeCsvCell(card.rewardType.displayName),
-                    escapeCsvCell(card.rewardRatePercent.toString(), neutralizeFormula = false),
+                    escapeCsvCell(card.rewardRatePercent.toString()),
                     escapeCsvCell(card.rewardName)
                 ).joinToString(",")
             )
         }
 
-        // 4. 股票持股
+        // 4. 股票持股（N3：改用 StockValuationCalculator 與 App 顯示一致，包含分批零股與校準值）
         sb.appendLine()
         sb.appendLine("【股票持股】")
         sb.appendLine("代碼,報價代碼,名稱,股數,平均成本,最新現價,幣別,換算匯率,約當台幣市值")
         stocks.forEach { stock ->
-            val twdValue = (stock.shares * stock.lastPrice * stock.exchangeRateToTwd).roundToLong()
+            val twdValue = StockValuationCalculator.evaluate(stock).marketValueTwd
             sb.appendLine(
                 listOf(
-                    escapeCsvCell(stock.symbol, neutralizeFormula = false),
-                    escapeCsvCell(stock.resolvedSymbol, neutralizeFormula = false),
+                    escapeCsvCell(stock.symbol),
+                    escapeCsvCell(stock.resolvedSymbol),
                     escapeCsvCell(stock.name),
-                    escapeCsvCell(stock.shares.toString(), neutralizeFormula = false),
-                    escapeCsvCell(stock.averageCost.toString(), neutralizeFormula = false),
-                    escapeCsvCell(stock.lastPrice.toString(), neutralizeFormula = false),
+                    escapeCsvCell(stock.shares.toString()),
+                    escapeCsvCell(stock.averageCost.toString()),
+                    escapeCsvCell(stock.lastPrice.toString()),
                     escapeCsvCell(stock.currency),
-                    escapeCsvCell(stock.exchangeRateToTwd.toString(), neutralizeFormula = false),
-                    escapeCsvCell(twdValue.toString(), neutralizeFormula = false)
+                    escapeCsvCell(stock.exchangeRateToTwd.toString()),
+                    escapeCsvCell(twdValue.toString())
                 ).joinToString(",")
             )
         }
@@ -257,7 +367,7 @@ internal class AccountingBackupAndExportHelper(
             sb.appendLine(
                 listOf(
                     escapeCsvCell(rec.name),
-                    escapeCsvCell(rec.amount.toString(), neutralizeFormula = false),
+                    escapeCsvCell(rec.amount.toString()),
                     escapeCsvCell("${rec.billingDay}日"),
                     escapeCsvCell(accName),
                     escapeCsvCell(cardName),
@@ -290,6 +400,37 @@ internal class AccountingBackupAndExportHelper(
     }
 
     companion object {
+        private val PURE_NUMBER_REGEX = Regex("^-?\\d+(?:\\.\\d+)?$")
+
+        private fun <T> deduplicateByPositiveId(
+            items: List<T>,
+            idSelector: (T) -> Long
+        ): Pair<List<T>, Int> {
+            val result = ArrayList<T>(items.size)
+            val indexById = HashMap<Long, Int>()
+            var collapsed = 0
+            items.forEach { item ->
+                val id = idSelector(item)
+                if (id > 0L) {
+                    val prevIndex = indexById[id]
+                    if (prevIndex != null) {
+                        result[prevIndex] = item
+                        collapsed += 1
+                    } else {
+                        indexById[id] = result.size
+                        result.add(item)
+                    }
+                } else {
+                    result.add(item)
+                }
+            }
+            return result to collapsed
+        }
+
+        /**
+         * S5：對所有欄位啟用試算表公式注入中和（`=`、`+`、`-`、`@`、`\t`、`\r`），
+         * 僅純數值字面量（例如 `-500` 或 `91.3`）豁免以免破壞負數餘額的數值格式。
+         */
         internal fun escapeCsvCell(value: String, neutralizeFormula: Boolean = true): String {
             val safeValue = if (neutralizeFormula && isFormulaTrigger(value)) {
                 "'$value"
@@ -309,6 +450,7 @@ internal class AccountingBackupAndExportHelper(
 
         private fun isFormulaTrigger(value: String): Boolean {
             if (value.isEmpty()) return false
+            if (PURE_NUMBER_REGEX.matches(value)) return false
             val firstNonSpace = value.firstOrNull { it != ' ' } ?: return false
             return firstNonSpace == '=' ||
                 firstNonSpace == '+' ||

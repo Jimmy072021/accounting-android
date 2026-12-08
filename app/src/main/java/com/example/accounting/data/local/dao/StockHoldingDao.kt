@@ -12,7 +12,8 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface StockHoldingDao {
 
-    @Query("SELECT * FROM stock_holdings ORDER BY (shares * lastPrice * exchangeRateToTwd) DESC, id ASC")
+    // D16：shares 已改為 TEXT 儲存精確十進位，排序時明確轉型為 REAL 以數值大小排序
+    @Query("SELECT * FROM stock_holdings ORDER BY (CAST(shares AS REAL) * lastPrice * exchangeRateToTwd) DESC, id ASC")
     fun observeAll(): Flow<List<StockHoldingEntity>>
 
     @Query("SELECT * FROM stock_holdings ORDER BY id ASC")

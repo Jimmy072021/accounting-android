@@ -1,61 +1,18 @@
 package com.example.accounting.data.local
 
 import androidx.room.TypeConverter
+import java.math.BigDecimal
 
-enum class AccountType(val displayName: String) {
-    CASH("現金"),
-    POST_OFFICE("郵局"),
-    BANK("銀行"),
-    E_WALLET("電子支付"),
-    CREDIT_CARD("信用卡"),
-    OTHER("其他");
-
-    companion object {
-        val regularTypes: List<AccountType> = listOf(CASH, POST_OFFICE, BANK, E_WALLET, OTHER)
-    }
-}
-
-enum class CardType(val displayName: String) {
-    DEBIT("簽帳金融卡"),
-    CREDIT("信用卡")
-}
-
-enum class CardRewardType(val displayName: String) {
-    NONE("無回饋"),
-    CASHBACK("現金回饋"),
-    POINTS("點數回饋")
-}
-
-enum class CardRewardCalcMode(val displayName: String) {
-    PERCENTAGE("依百分比 (%)"),
-    SPEND_PER_UNIT("滿額給點／元")
-}
-
-enum class CardRewardThresholdMode(val displayName: String) {
-    FULL_WHEN_MET("達門檻全額計"),
-    EXCESS_ONLY("僅超過部分計")
-}
-
-enum class CardRewardBasis(val displayName: String) {
-    PER_TRANSACTION("單筆計算"),
-    MONTHLY_TOTAL("整月計算")
-}
-
-enum class CardRewardRounding(val displayName: String) {
-    ROUND("四捨五入"),
-    FLOOR("無條件捨去")
-}
-
-enum class CategoryType(val displayName: String) {
-    EXPENSE("支出"),
-    INCOME("收入")
-}
-
-enum class TransactionType(val displayName: String) {
-    EXPENSE("支出"),
-    INCOME("收入"),
-    TRANSFER("轉帳")
-}
+// A16：保留 data.local 同名 typealias 供資料層與既有呼叫端使用，本體已移至 domain.model
+typealias AccountType = com.example.accounting.domain.model.AccountType
+typealias CardType = com.example.accounting.domain.model.CardType
+typealias CardRewardType = com.example.accounting.domain.model.CardRewardType
+typealias CardRewardCalcMode = com.example.accounting.domain.model.CardRewardCalcMode
+typealias CardRewardThresholdMode = com.example.accounting.domain.model.CardRewardThresholdMode
+typealias CardRewardBasis = com.example.accounting.domain.model.CardRewardBasis
+typealias CardRewardRounding = com.example.accounting.domain.model.CardRewardRounding
+typealias CategoryType = com.example.accounting.domain.model.CategoryType
+typealias TransactionType = com.example.accounting.domain.model.TransactionType
 
 class Converters {
     @TypeConverter
@@ -120,4 +77,22 @@ class Converters {
     @TypeConverter
     fun toTransactionType(value: String): TransactionType =
         TransactionType.entries.firstOrNull { it.name == value } ?: TransactionType.EXPENSE
+
+    /** D16：以精確十進位純字串儲存股數與平均成本，避免 SQLite REAL 二進位浮點數誤差 */
+    @TypeConverter
+    fun fromBigDecimal(value: BigDecimal?): String {
+        if (value == null) return "0"
+        return if (value.compareTo(BigDecimal.ZERO) == 0) {
+            "0"
+        } else {
+            value.stripTrailingZeros().toPlainString()
+        }
+    }
+
+    @TypeConverter
+    fun toBigDecimal(raw: String?): BigDecimal {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return BigDecimal.ZERO
+        return trimmed.toBigDecimalOrNull() ?: BigDecimal.ZERO
+    }
 }

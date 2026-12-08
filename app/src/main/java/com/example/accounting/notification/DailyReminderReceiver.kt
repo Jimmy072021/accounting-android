@@ -4,13 +4,14 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.example.accounting.data.local.AccountingDatabase
+import com.example.accounting.domain.util.DateAndCurrencyUtils
+import com.example.accounting.domain.util.runCatchingCancellable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
-import java.time.ZoneId
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -31,14 +32,15 @@ class DailyReminderReceiver : BroadcastReceiver() {
         receiverScope.launch {
             try {
                 withTimeoutOrNull(6.seconds) {
-                    val zone = ZoneId.systemDefault()
+                    // N4：與帳本其他統計一致使用固定會計時區，避免出國時「今日支出」與小工具不一致
+                    val zone = DateAndCurrencyUtils.ACCOUNTING_ZONE_ID
                     val today = LocalDate.now(zone)
                     val startMillis = today.atStartOfDay(zone).toInstant().toEpochMilli()
                     val endMillis = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
                     val txDao = AccountingDatabase.getInstance(appContext).transactionDao()
-                    val count = runCatching { txDao.getExpenseCountInRangeOnce(startMillis, endMillis) }
+                    val count = runCatchingCancellable { txDao.getExpenseCountInRangeOnce(startMillis, endMillis) }
                         .getOrDefault(0)
-                    val amount = runCatching { txDao.getExpenseInRangeOnce(startMillis, endMillis) }
+                    val amount = runCatchingCancellable { txDao.getExpenseInRangeOnce(startMillis, endMillis) }
                         .getOrDefault(0L)
 
                     DailyReminderNotifier.showReminderNotification(

@@ -60,7 +60,8 @@ interface AccountDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(account: AccountEntity): Long
 
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    // S10：與其他 DAO 一致採 REPLACE，避免還原重複 ID 時行為不一致
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(accounts: List<AccountEntity>)
 
     @Update

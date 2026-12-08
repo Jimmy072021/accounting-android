@@ -35,7 +35,7 @@ import com.example.accounting.data.local.entity.TransactionEntity
         RecurringExpenseEntity::class,
         ManualRewardEntity::class
     ],
-    version = 15,
+    version = 16,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -327,6 +327,55 @@ abstract class AccountingDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * D16：將 `stock_holdings.shares` 與 `averageCost` 由二進位浮點數 `REAL` 轉為十進位精確字串 `TEXT`。
+         */
+        private val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `stock_holdings_new` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `symbol` TEXT NOT NULL,
+                        `resolvedSymbol` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `shares` TEXT NOT NULL,
+                        `averageCost` TEXT NOT NULL,
+                        `lastPrice` REAL NOT NULL,
+                        `previousClose` REAL NOT NULL,
+                        `currency` TEXT NOT NULL,
+                        `exchangeRateToTwd` REAL NOT NULL,
+                        `marketValueAdjustmentTwd` INTEGER NOT NULL,
+                        `pnlAdjustmentTwd` INTEGER NOT NULL,
+                        `lotSharesSpec` TEXT NOT NULL,
+                        `lastUpdatedAt` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `stock_holdings_new` (
+                        `id`, `symbol`, `resolvedSymbol`, `name`, `shares`, `averageCost`,
+                        `lastPrice`, `previousClose`, `currency`, `exchangeRateToTwd`,
+                        `marketValueAdjustmentTwd`, `pnlAdjustmentTwd`, `lotSharesSpec`,
+                        `lastUpdatedAt`, `createdAt`
+                    )
+                    SELECT
+                        `id`, `symbol`, `resolvedSymbol`, `name`,
+                        CAST(`shares` AS TEXT), CAST(`averageCost` AS TEXT),
+                        `lastPrice`, `previousClose`, `currency`, `exchangeRateToTwd`,
+                        `marketValueAdjustmentTwd`, `pnlAdjustmentTwd`, `lotSharesSpec`,
+                        `lastUpdatedAt`, `createdAt`
+                    FROM `stock_holdings`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `stock_holdings`")
+                db.execSQL("ALTER TABLE `stock_holdings_new` RENAME TO `stock_holdings`")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_stock_holdings_symbol` ON `stock_holdings` (`symbol`)")
+            }
+        }
+
         internal val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -341,19 +390,32 @@ abstract class AccountingDatabase : RoomDatabase() {
             MIGRATION_11_12,
             MIGRATION_12_13,
             MIGRATION_13_14,
-            MIGRATION_14_15
+            MIGRATION_14_15,
+            MIGRATION_15_16
         )
+
+        private const val DATABASE_NAME = "morandi_accounting.db"
 
         fun getInstance(context: Context): AccountingDatabase {
             return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: Room.databaseBuilder(
-                    context.applicationContext,
-                    AccountingDatabase::class.java,
-                    "morandi_accounting.db"
-                )
-                    .addMigrations(*ALL_MIGRATIONS)
-                    .build()
-                    .also { INSTANCE = it }
+                INSTANCE ?: run {
+                    val appContext = context.applicationContext
+                    val builder = Room.databaseBuilder(
+                        appContext,
+                        AccountingDatabase::class.java,
+                        DATABASE_NAME
+                    ).addMigrations(*ALL_MIGRATIONS)
+
+                    // S13：在 Android 裝置上使用 SQLCipher 靜態加密資料庫並自動升級既有明文檔
+                    val encryptedFactory = DatabaseEncryptionHelper.createOpenHelperFactoryOrNull(
+                        context = appContext,
+                        dbName = DATABASE_NAME
+                    )
+                    if (encryptedFactory != null) {
+                        builder.openHelperFactory(encryptedFactory)
+                    }
+                    builder.build()
+                }.also { INSTANCE = it }
             }
         }
     }

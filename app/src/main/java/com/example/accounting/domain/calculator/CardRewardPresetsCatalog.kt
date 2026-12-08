@@ -1,14 +1,14 @@
 package com.example.accounting.domain.calculator
 
 import com.example.accounting.data.backup.FullBackupSerializer
-import com.example.accounting.data.local.CardRewardBasis
-import com.example.accounting.data.local.CardRewardCalcMode
-import com.example.accounting.data.local.CardRewardRounding
-import com.example.accounting.data.local.CardRewardThresholdMode
-import com.example.accounting.data.local.CardRewardType
-import com.example.accounting.data.local.CardType
 import com.example.accounting.data.local.TaiwanBankCatalog
 import com.example.accounting.data.local.model.formatRewardRate
+import com.example.accounting.domain.model.CardRewardBasis
+import com.example.accounting.domain.model.CardRewardCalcMode
+import com.example.accounting.domain.model.CardRewardRounding
+import com.example.accounting.domain.model.CardRewardThresholdMode
+import com.example.accounting.domain.model.CardRewardType
+import com.example.accounting.domain.model.CardType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
