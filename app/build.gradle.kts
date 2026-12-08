@@ -1,3 +1,6 @@
+import com.android.build.api.artifact.SingleArtifact
+import com.android.build.api.variant.BuiltArtifactsLoader
+import java.io.File
 import java.util.Properties
 
 plugins {
@@ -79,6 +82,51 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
         isCoreLibraryDesugaringEnabled = true
+    }
+}
+
+abstract class PackageNamedReleaseApkTask : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val apkFolder: DirectoryProperty
+
+    @get:Internal
+    abstract val builtArtifactsLoader: Property<BuiltArtifactsLoader>
+
+    @get:Input
+    abstract val outputFileName: Property<String>
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copyApk() {
+        val builtArtifacts = builtArtifactsLoader.get().load(apkFolder.get())
+            ?: error("無法載入建置完成的 APK 產物")
+        val targetDir = outputDir.get().asFile
+        targetDir.deleteRecursively()
+        targetDir.mkdirs()
+        builtArtifacts.elements.forEach { element ->
+            File(element.outputFile).copyTo(
+                target = File(targetDir, outputFileName.get()),
+                overwrite = true
+            )
+        }
+    }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        val apkName = "Accounting-${android.defaultConfig.versionName}.apk"
+        val taskName = "packageNamed${variant.name.replaceFirstChar { it.uppercase() }}Apk"
+        val copyTask = tasks.register<PackageNamedReleaseApkTask>(taskName) {
+            builtArtifactsLoader.set(variant.artifacts.getBuiltArtifactsLoader())
+            outputFileName.set(apkName)
+            outputDir.set(layout.buildDirectory.dir("outputs/release-apk"))
+        }
+        variant.artifacts.use(copyTask)
+            .wiredWith(PackageNamedReleaseApkTask::apkFolder)
+            .toListenTo(SingleArtifact.APK)
     }
 }
 
