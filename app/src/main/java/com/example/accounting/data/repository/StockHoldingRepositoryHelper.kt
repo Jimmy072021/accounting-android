@@ -6,6 +6,7 @@ import com.example.accounting.data.remote.StockPriceService
 import com.example.accounting.data.remote.StockQuote
 import com.example.accounting.domain.calculator.StockPortfolioSummary
 import com.example.accounting.domain.calculator.StockValuationCalculator
+import com.example.accounting.domain.calculator.StockValuationConfig
 import com.example.accounting.domain.util.runCatchingCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
@@ -17,7 +18,8 @@ import kotlinx.coroutines.sync.withLock
 internal class StockHoldingRepositoryHelper(
     database: AccountingDatabase,
     private val stockPriceService: StockPriceService,
-    private val onLedgerDataChanged: () -> Unit
+    private val onLedgerDataChanged: () -> Unit,
+    private val stockValuationConfigProvider: () -> StockValuationConfig = { StockValuationConfig.DEFAULT }
 ) {
     private val stockHoldingDao = database.stockHoldingDao()
     private val stockRefreshMutex = Mutex()
@@ -26,7 +28,10 @@ internal class StockHoldingRepositoryHelper(
         stockHoldingDao.observeAll()
 
     suspend fun getStockPortfolioSummaryOnce(): StockPortfolioSummary =
-        StockValuationCalculator.summarize(stockHoldingDao.getAllOnce())
+        StockValuationCalculator.summarize(
+            holdings = stockHoldingDao.getAllOnce(),
+            config = stockValuationConfigProvider()
+        )
 
     suspend fun lookupStockQuote(symbolInput: String): Result<StockQuote> =
         stockPriceService.fetchQuote(symbolInput)
@@ -158,7 +163,8 @@ internal class StockHoldingRepositoryHelper(
                     pnlAdjustmentTwd = 0L,
                     lotSharesSpec = preservedLotSpec
                 )
-                val rawEval = StockValuationCalculator.evaluate(baseForCalibration)
+                val valuationConfig = stockValuationConfigProvider()
+                val rawEval = StockValuationCalculator.evaluate(baseForCalibration, valuationConfig)
                 if (item.marketValueTwd != null && item.marketValueTwd > 0L && rawEval.marketValueTwd > 0L) {
                     mvAdj = StockValuationCalculator.calculateMarketValueAdjustment(
                         targetBrokerageMarketValueTwd = item.marketValueTwd,
@@ -166,7 +172,8 @@ internal class StockHoldingRepositoryHelper(
                     )
                 }
                 val mvOnlyEval = StockValuationCalculator.evaluate(
-                    baseForCalibration.copy(marketValueAdjustmentTwd = mvAdj)
+                    baseForCalibration.copy(marketValueAdjustmentTwd = mvAdj),
+                    valuationConfig
                 )
                 if (item.unrealizedPnlTwd != null && mvOnlyEval.hasCostBasis) {
                     pnlAdj = StockValuationCalculator.calculatePnlAdjustment(

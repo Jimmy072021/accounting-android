@@ -8,6 +8,7 @@ import com.example.accounting.data.local.AccountingDatabase
 import com.example.accounting.data.local.DefaultSeedData
 import com.example.accounting.data.local.TransactionType
 import com.example.accounting.domain.calculator.StockValuationCalculator
+import com.example.accounting.domain.calculator.StockValuationConfig
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.domain.util.runCatchingCancellable
 
@@ -47,7 +48,9 @@ internal class AccountingBackupAndExportHelper(
     private val database: AccountingDatabase,
     private val seedDefaultSubcategoriesIfEmpty: suspend () -> Unit,
     private val onTransactionsChanged: () -> Unit,
-    private val savePreRestoreSnapshot: (suspend (String) -> String?)? = null
+    private val savePreRestoreSnapshot: (suspend (String) -> String?)? = null,
+    private val clearPreRestoreSnapshots: (suspend () -> Unit)? = null,
+    private val stockValuationConfigProvider: () -> StockValuationConfig = { StockValuationConfig.DEFAULT }
 ) {
     private val accountDao = database.accountDao()
     private val categoryDao = database.categoryDao()
@@ -323,8 +326,9 @@ internal class AccountingBackupAndExportHelper(
         sb.appendLine()
         sb.appendLine("【股票持股】")
         sb.appendLine("代碼,報價代碼,名稱,股數,平均成本,最新現價,幣別,換算匯率,約當台幣市值")
+        val valuationConfig = stockValuationConfigProvider()
         stocks.forEach { stock ->
-            val twdValue = StockValuationCalculator.evaluate(stock).marketValueTwd
+            val twdValue = StockValuationCalculator.evaluate(stock, valuationConfig).marketValueTwd
             sb.appendLine(
                 listOf(
                     escapeCsvCell(stock.symbol),
@@ -396,6 +400,8 @@ internal class AccountingBackupAndExportHelper(
             categoryDao.insertAll(DefaultSeedData.defaultCategories())
             seedDefaultSubcategoriesIfEmpty()
         }
+        // P2：重置所有資料時同步永久刪除所有還原前安全快照
+        clearPreRestoreSnapshots?.invoke()
         onTransactionsChanged()
     }
 

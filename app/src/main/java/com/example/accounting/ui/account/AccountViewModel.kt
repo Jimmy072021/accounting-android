@@ -25,6 +25,7 @@ import com.example.accounting.data.repository.AccountingRepository
 import com.example.accounting.data.repository.ReconcileMode
 import com.example.accounting.domain.calculator.StockPortfolioSummary
 import com.example.accounting.domain.calculator.StockValuationCalculator
+import com.example.accounting.domain.calculator.StockValuationConfig
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.domain.util.DateAndCurrencyUtils.toYearMonthInt
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -77,6 +78,7 @@ class AccountViewModel(
     appContainer: AppContainer
 ) : ViewModel() {
 
+    private val appContainerRef = appContainer
     private val repository = appContainer.repository
     private val rewardRuleManager = appContainer.rewardExclusionRuleManager
     private val cardPresetManager = appContainer.cardPresetSyncManager
@@ -96,6 +98,7 @@ class AccountViewModel(
     val isSyncingCardPresets: StateFlow<Boolean> = cardPresetManager.isSyncing
     val cardPresetsLastSyncedAt: StateFlow<Long> = cardPresetManager.lastSyncedAt
     val stockOcrBetaEnabled: StateFlow<Boolean> = appContainer.stockOcrBetaEnabled
+    val stockValuationConfig: StateFlow<StockValuationConfig> = appContainer.stockValuationConfig
 
     private val currentYearMonthFlow = MutableStateFlow(DateAndCurrencyUtils.currentYearMonth())
 
@@ -125,13 +128,20 @@ class AccountViewModel(
         )
     }
 
+    private val stockPortfolioFlow = combine(
+        repository.observeStockHoldings(),
+        stockValuationConfig
+    ) { stockEntities, valuationConfig ->
+        StockValuationCalculator.summarize(stockEntities, valuationConfig)
+    }
+
     private val baseAssetsFlow = combine(
         activeTabFlow,
         repository.observeAccountsWithBalance(),
         cardsWithStatsFlow,
-        repository.observeStockHoldings(),
+        stockPortfolioFlow,
         refreshBundleFlow
-    ) { tab, allAccounts, cards, stockEntities, refresh ->
+    ) { tab, allAccounts, cards, stockPortfolio, refresh ->
         val regularAccounts = allAccounts.filter { it.account.type != AccountType.CREDIT_CARD }
         val cardSummary = CardPortfolioSummary(
             cards = cards,
@@ -144,7 +154,7 @@ class AccountViewModel(
             tab = tab,
             regularAccounts = regularAccounts,
             cardSummary = cardSummary,
-            stockPortfolio = StockValuationCalculator.summarize(stockEntities),
+            stockPortfolio = stockPortfolio,
             refreshingStocks = refresh.refreshingStocks,
             accountSync = refresh.accountSync
         )
@@ -762,6 +772,12 @@ class AccountViewModel(
                 }
             }
         }
+    }
+
+    fun updateStockValuationConfig(config: StockValuationConfig) {
+        val sanitized = config.sanitized()
+        appContainerRef.setStockValuationConfig(sanitized)
+        feedbackMessageFlow.value = "已套用台股算法：${sanitized.formattedSummaryTag}"
     }
 
     fun showFeedbackMessage(message: String) {

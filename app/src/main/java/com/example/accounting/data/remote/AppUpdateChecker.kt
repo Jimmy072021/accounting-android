@@ -23,9 +23,19 @@ data class AppReleaseInfo(
     val apkDownloadUrl: String?,
     val apkAssetName: String?
 ) {
-    /** 點擊通知後優先直接開啟 `.apk` 下載連結，若該版本未附 APK 則退回 Release 頁面 */
+    /** R1：若版本說明包含套件名稱異動／移轉提醒，優先導向 Release 頁面閱讀完整步驟，避免直接下載 APK 漏看警告 */
+    val requiresManualMigration: Boolean
+        get() = releaseNotesSummary.contains("移轉") ||
+            releaseNotesSummary.contains("套件名稱") ||
+            (releaseNotesSummary.contains("舊版") && releaseNotesSummary.contains("備份"))
+
+    /** 點擊通知後優先直接開啟 `.apk` 下載連結；若含移轉提醒或未附 APK 則開啟 Release 說明頁面 */
     val preferredDownloadUrl: String
-        get() = apkDownloadUrl?.takeIf { it.isNotBlank() } ?: htmlUrl
+        get() = if (requiresManualMigration) {
+            htmlUrl
+        } else {
+            apkDownloadUrl?.takeIf { it.isNotBlank() } ?: htmlUrl
+        }
 }
 
 sealed class AppUpdateCheckResult {

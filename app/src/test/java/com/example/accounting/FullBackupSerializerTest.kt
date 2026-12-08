@@ -1,5 +1,6 @@
 package com.example.accounting
 
+import com.example.accounting.data.backup.BackupCrypto
 import com.example.accounting.data.backup.FullBackupSerializer
 import com.example.accounting.data.backup.FullBackupSnapshot
 import com.example.accounting.data.local.AccountType
@@ -20,8 +21,10 @@ import com.example.accounting.data.local.entity.StockHoldingEntity
 import com.example.accounting.data.local.entity.SubcategoryEntity
 import com.example.accounting.data.local.entity.TransactionEntity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.math.BigDecimal
 
 class FullBackupSerializerTest {
 
@@ -367,5 +370,101 @@ class FullBackupSerializerTest {
         val reDecoded = FullBackupSerializer.decode(reEncoded).getOrThrow()
         assertEquals("0.12345678", reDecoded.stockHoldings.single().shares.toPlainString())
         assertEquals("185.123456", reDecoded.stockHoldings.single().averageCost.toPlainString())
+    }
+
+    @Test
+    fun t2_allDatabaseEntityFields_areCoveredByFullBackupSerialization() {
+        val sample = FullBackupSnapshot(
+            accounts = listOf(AccountEntity(id = 1L, name = "現金", type = AccountType.CASH)),
+            categories = listOf(CategoryEntity(id = 1L, name = "餐飲", type = CategoryType.EXPENSE, iconKey = "food", colorHex = 0xFF112233)),
+            subcategories = listOf(SubcategoryEntity(id = 1L, categoryId = 1L, name = "早午餐")),
+            paymentCards = listOf(PaymentCardEntity(id = 1L, name = "測試卡", cardType = CardType.CREDIT, linkedAccountId = 1L)),
+            stockHoldings = listOf(
+                StockHoldingEntity(
+                    id = 1L,
+                    symbol = "0050",
+                    resolvedSymbol = "0050.TW",
+                    name = "元大台灣50",
+                    shares = BigDecimal.ONE,
+                    averageCost = BigDecimal.TEN
+                )
+            ),
+            recurringExpenses = listOf(RecurringExpenseEntity(id = 1L, name = "房租", amount = 10_000L, billingDay = 1, accountId = 1L, categoryId = 1L)),
+            transactions = listOf(TransactionEntity(id = 1L, type = TransactionType.EXPENSE, amount = 100L, accountId = 1L, categoryId = 1L, timestamp = 1L, yearMonth = 202601)),
+            manualRewards = listOf(ManualRewardEntity(id = 1L, rewardType = CardRewardType.CASHBACK, rewardName = "現金", amount = 50L, timestamp = 1L, yearMonth = 202601))
+        )
+
+        val encoded = FullBackupSerializer.encode(sample)
+        val root = FullBackupSerializer.parseJsonObject(encoded)
+
+        val tableEntityPairs: List<Pair<String, Class<*>>> = listOf(
+            "accounts" to AccountEntity::class.java,
+            "categories" to CategoryEntity::class.java,
+            "subcategories" to SubcategoryEntity::class.java,
+            "paymentCards" to PaymentCardEntity::class.java,
+            "stockHoldings" to StockHoldingEntity::class.java,
+            "recurringExpenses" to RecurringExpenseEntity::class.java,
+            "transactions" to TransactionEntity::class.java,
+            "manualRewards" to ManualRewardEntity::class.java
+        )
+
+        tableEntityPairs.forEach { (tableKey, entityClass) ->
+            val rows = root[tableKey] as? List<*>
+            assertTrue("備份缺少表格 $tableKey", !rows.isNullOrEmpty())
+            val serializedKeys = (rows!!.first() as Map<*, *>).keys.map { it.toString() }.toSet()
+            val entityFields = entityClass.declaredFields
+                .filterNot { java.lang.reflect.Modifier.isStatic(it.modifiers) || it.isSynthetic }
+                .map { it.name }
+                .toSet()
+
+            val missingFields = entityFields - serializedKeys
+            assertTrue(
+                "Entity ${entityClass.simpleName} 有欄位漏未加入 FullBackupSerializer：$missingFields",
+                missingFields.isEmpty()
+            )
+        }
+    }
+
+    @Test
+    fun b2_largeBackup_30000Transactions_roundTripsCompactAndGzipEncrypted() {
+        val txs = (1L..30_000L).map { id ->
+            TransactionEntity(
+                id = id,
+                type = if (id % 10L == 0L) TransactionType.INCOME else TransactionType.EXPENSE,
+                amount = 50L + (id % 2_000L),
+                accountId = 1L,
+                categoryId = 1L,
+                timestamp = 1_700_000_000_000L + id * 60_000L,
+                yearMonth = 202601 + ((id % 12L).toInt()),
+                note = "日常記帳項目 #$id",
+                createdAt = 1_700_000_000_000L,
+                updatedAt = 1_700_000_000_000L
+            )
+        }
+        val snapshot = FullBackupSnapshot(
+            accounts = listOf(AccountEntity(id = 1L, name = "現金", type = AccountType.CASH)),
+            categories = listOf(CategoryEntity(id = 1L, name = "餐飲", type = CategoryType.EXPENSE, iconKey = "food", colorHex = 0xFF112233)),
+            transactions = txs
+        )
+
+        val compactJson = FullBackupSerializer.encode(snapshot)
+        assertFalse("預設應輸出精簡 JSON 不含換行縮排", compactJson.contains("\n  "))
+        val plainBytes = compactJson.toByteArray(Charsets.UTF_8).size
+        assertTrue("3 萬筆交易明文應遠低於 50 MB 上限（實際 ${plainBytes / 1024} KB）", plainBytes < FullBackupSerializer.MAX_BACKUP_BYTES)
+
+        val password = "LargeBackup#2026".toCharArray()
+        val encrypted = BackupCrypto.encrypt(compactJson, password).getOrThrow()
+        val encryptedBytes = encrypted.toByteArray(Charsets.UTF_8).size
+        assertTrue(
+            "GZIP 壓縮加密後體積（$encryptedBytes）應遠小於明文（$plainBytes）",
+            encryptedBytes < plainBytes / 3
+        )
+        assertTrue(encryptedBytes < FullBackupSerializer.MAX_ENCRYPTED_FILE_BYTES)
+
+        val decrypted = BackupCrypto.decrypt(encrypted, password).getOrThrow()
+        val decoded = FullBackupSerializer.decode(decrypted).getOrThrow()
+        assertEquals(30_000, decoded.transactions.size)
+        assertEquals(txs.first(), decoded.transactions.first())
+        assertEquals(txs.last(), decoded.transactions.last())
     }
 }

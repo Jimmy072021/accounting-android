@@ -6,6 +6,83 @@ import java.math.RoundingMode
 import java.util.Locale
 import kotlin.math.abs
 
+/**
+ * 台股市值（現值）進位方式：
+ * - [FLOOR]：無條件捨去至整數元（多數台股券商預設）
+ * - [HALF_UP]：四捨五入至整數元（適用以四捨五入呈現現值的券商）
+ */
+enum class TaiwanStockMarketValueRounding(
+    val storageKey: String,
+    val label: String,
+    val description: String,
+    val roundingMode: RoundingMode
+) {
+    FLOOR(
+        storageKey = "FLOOR",
+        label = "無條件捨去",
+        description = "多數台股券商預設，小數直接捨去至整數元",
+        roundingMode = RoundingMode.FLOOR
+    ),
+    HALF_UP(
+        storageKey = "HALF_UP",
+        label = "四捨五入",
+        description = "小數達 0.5 進位 1 元，若券商現值多 1 元可改選此項",
+        roundingMode = RoundingMode.HALF_UP
+    );
+
+    companion object {
+        val DEFAULT: TaiwanStockMarketValueRounding = FLOOR
+
+        fun fromStorageKey(key: String?): TaiwanStockMarketValueRounding =
+            entries.firstOrNull { it.storageKey.equals(key, ignoreCase = true) } ?: DEFAULT
+    }
+}
+
+/**
+ * 台股估值與券商試算偏好設定（進位規則 + 賣出手續費折數）。
+ */
+data class StockValuationConfig(
+    val taiwanMarketValueRounding: TaiwanStockMarketValueRounding = TaiwanStockMarketValueRounding.DEFAULT,
+    val taiwanBrokerFeeDiscountZhe: Double = DEFAULT_TAIWAN_FEE_DISCOUNT_ZHE
+) {
+    val safeFeeDiscountZhe: Double
+        get() = taiwanBrokerFeeDiscountZhe
+            .takeIf { it.isFinite() }
+            ?.coerceIn(MIN_TAIWAN_FEE_DISCOUNT_ZHE, DEFAULT_TAIWAN_FEE_DISCOUNT_ZHE)
+            ?: DEFAULT_TAIWAN_FEE_DISCOUNT_ZHE
+
+    val feeDiscountMultiplier: BigDecimal
+        get() = BigDecimal.valueOf(safeFeeDiscountZhe).movePointLeft(1)
+
+    val hasFeeDiscount: Boolean
+        get() = safeFeeDiscountZhe < DEFAULT_TAIWAN_FEE_DISCOUNT_ZHE - 0.0001
+
+    val formattedDiscountLabel: String
+        get() = if (!hasFeeDiscount) {
+            "無折扣"
+        } else {
+            val text = if (safeFeeDiscountZhe % 1.0 == 0.0) {
+                safeFeeDiscountZhe.toInt().toString()
+            } else {
+                String.format(Locale.US, "%.2f", safeFeeDiscountZhe).trimEnd('0').trimEnd('.')
+            }
+            "$text 折"
+        }
+
+    val formattedSummaryTag: String
+        get() = "${taiwanMarketValueRounding.label} · $formattedDiscountLabel"
+
+    fun sanitized(): StockValuationConfig = copy(
+        taiwanBrokerFeeDiscountZhe = safeFeeDiscountZhe
+    )
+
+    companion object {
+        const val MIN_TAIWAN_FEE_DISCOUNT_ZHE = 0.1
+        const val DEFAULT_TAIWAN_FEE_DISCOUNT_ZHE = 10.0
+        val DEFAULT = StockValuationConfig()
+    }
+}
+
 data class StockHoldingValuation(
     val holding: StockHoldingEntity,
     val marketValueOriginal: Double,
@@ -134,6 +211,7 @@ object StockValuationCalculator {
     /**
      * 對齊台灣券商 App 的未實現損益算法：預估賣出時會扣除的「賣出手續費」與「證券交易稅」。
      * 採十進位 BigDecimal 無條件捨去，避免二進位浮點數誤差導致稅費少計 1 元。
+     * 支援自訂台股券商手續費折數（[feeDiscountZhe] = 10.0 表原價、2.8 表 2.8 折）。
      * 整股（[shares] >= 1000）採用法定最低手續費 NT$20，零股採用 NT$1。
      * 非台幣持股（例如美股）回傳 (0L, 0L)。
      */
@@ -141,7 +219,8 @@ object StockValuationCalculator {
         symbol: String,
         currency: String,
         marketValueTwd: Long,
-        shares: Double = 0.0
+        shares: Double = 0.0,
+        feeDiscountZhe: Double = StockValuationConfig.DEFAULT_TAIWAN_FEE_DISCOUNT_ZHE
     ): Pair<Long, Long> {
         if (!currency.equals("TWD", ignoreCase = true) || marketValueTwd <= 0L) {
             return 0L to 0L
@@ -152,9 +231,18 @@ object StockValuationCalculator {
         } else {
             TAIWAN_MIN_SELL_FEE_TWD
         }
+        val clampedDiscount = feeDiscountZhe
+            .takeIf { it.isFinite() }
+            ?.coerceIn(
+                StockValuationConfig.MIN_TAIWAN_FEE_DISCOUNT_ZHE,
+                StockValuationConfig.DEFAULT_TAIWAN_FEE_DISCOUNT_ZHE
+            )
+            ?: StockValuationConfig.DEFAULT_TAIWAN_FEE_DISCOUNT_ZHE
+        val discountMultiplier = BigDecimal.valueOf(clampedDiscount).movePointLeft(1)
         val sellFee = maxOf(
             minFeeTwd,
             marketValueBd.multiply(TAIWAN_BROKER_FEE_RATE_BD)
+                .multiply(discountMultiplier)
                 .setScale(0, RoundingMode.FLOOR)
                 .toLong()
         )
@@ -201,7 +289,10 @@ object StockValuationCalculator {
     fun calculatePnlAdjustment(targetBrokeragePnlTwd: Long, rawUnrealizedPnlTwd: Long): Long =
         targetBrokeragePnlTwd - rawUnrealizedPnlTwd
 
-    fun evaluate(holding: StockHoldingEntity): StockHoldingValuation {
+    fun evaluate(
+        holding: StockHoldingEntity,
+        config: StockValuationConfig = StockValuationConfig.DEFAULT
+    ): StockHoldingValuation {
         val sharesBd = holding.shares.takeIf { it > BigDecimal.ZERO } ?: BigDecimal.ZERO
         val avgCostBd = holding.averageCost.takeIf { it > BigDecimal.ZERO } ?: BigDecimal.ZERO
         val shares = sharesBd.toDouble()
@@ -210,6 +301,8 @@ object StockValuationCalculator {
         val prevClose = holding.previousClose.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
         val rate = holding.exchangeRateToTwd.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
         val isTwd = holding.currency.equals("TWD", ignoreCase = true)
+        val sanitizedConfig = config.sanitized()
+        val twRoundingMode = sanitizedConfig.taiwanMarketValueRounding.roundingMode
 
         val lastPriceBd = BigDecimal.valueOf(lastPrice)
         val rateBd = BigDecimal.valueOf(rate)
@@ -237,18 +330,18 @@ object StockValuationCalculator {
                 BigDecimal.valueOf(lotShares)
                     .multiply(lastPriceBd)
                     .multiply(rateBd)
-                    .setScale(0, RoundingMode.FLOOR)
+                    .setScale(0, twRoundingMode)
                     .toLong()
             }
         } else {
             emptyList()
         }
 
-        // 台股券商市值：若有分批股數則比照券商逐筆無條件捨去後加總；否則以總股數十進位無條件捨去至整數元
+        // 台股券商市值：依使用者設定之進位方式（預設無條件捨去，可改四捨五入）；若有分批股數則逐筆取整後加總
         // 外幣持股換算台幣則採四捨五入
         val rawMarketValueTwd = when {
             lotMarketValues.isNotEmpty() -> lotMarketValues.sum()
-            isTwd -> exactMarketValueTwd.setScale(0, RoundingMode.FLOOR).toLong()
+            isTwd -> exactMarketValueTwd.setScale(0, twRoundingMode).toLong()
             else -> exactMarketValueTwd.setScale(0, RoundingMode.HALF_UP).toLong()
         }
         val appliedMarketValueAdjustmentTwd = if (shares > 0.0 && lastPrice > 0.0) {
@@ -258,7 +351,8 @@ object StockValuationCalculator {
         }
         val marketValueTwd = (rawMarketValueTwd + appliedMarketValueAdjustmentTwd).coerceAtLeast(0L)
 
-        val sellCosts = if (lotMarketValues.isNotEmpty() && appliedMarketValueAdjustmentTwd == 0L) {
+        // 若有分批股數，即使同時啟用市值微調仍維持逐筆估算賣出稅費，避免切換校準時跳脫分批手續費算法
+        val sellCosts = if (lotMarketValues.isNotEmpty()) {
             var totalFee = 0L
             var totalTax = 0L
             lotMarketValues.forEachIndexed { idx, lotMv ->
@@ -266,7 +360,8 @@ object StockValuationCalculator {
                     symbol = resolvedSymbolForTax,
                     currency = holding.currency,
                     marketValueTwd = lotMv,
-                    shares = activeLots[idx]
+                    shares = activeLots[idx],
+                    feeDiscountZhe = sanitizedConfig.taiwanBrokerFeeDiscountZhe
                 )
                 totalFee += fee
                 totalTax += tax
@@ -277,7 +372,8 @@ object StockValuationCalculator {
                 symbol = resolvedSymbolForTax,
                 currency = holding.currency,
                 marketValueTwd = marketValueTwd,
-                shares = shares
+                shares = shares,
+                feeDiscountZhe = sanitizedConfig.taiwanBrokerFeeDiscountZhe
             )
         }
         val sellFeeTwd = sellCosts.first
@@ -352,8 +448,11 @@ object StockValuationCalculator {
         )
     }
 
-    fun summarize(holdings: List<StockHoldingEntity>): StockPortfolioSummary {
-        val rawEvaluated = holdings.map { evaluate(it) }
+    fun summarize(
+        holdings: List<StockHoldingEntity>,
+        config: StockValuationConfig = StockValuationConfig.DEFAULT
+    ): StockPortfolioSummary {
+        val rawEvaluated = holdings.map { evaluate(it, config) }
         val totalMarketValue = rawEvaluated.sumOf { it.marketValueTwd }
         val evaluated = rawEvaluated.map { item ->
             val pct = if (totalMarketValue > 0L && item.marketValueTwd > 0L) {

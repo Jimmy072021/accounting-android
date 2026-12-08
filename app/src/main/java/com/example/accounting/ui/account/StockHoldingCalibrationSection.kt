@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.accounting.domain.calculator.StockHoldingValuation
+import com.example.accounting.domain.calculator.StockValuationConfig
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.ui.theme.AccountingTheme
 import java.util.Locale
@@ -41,6 +42,7 @@ internal fun StockHoldingCostAndCalibrationSection(
     effectiveTotalCost: Double,
     previewValuation: StockHoldingValuation?,
     rawPreviewValuation: StockHoldingValuation?,
+    valuationConfig: StockValuationConfig = StockValuationConfig.DEFAULT,
     effectiveMarketValueAdjustmentTwd: Long,
     effectivePnlAdjustmentTwd: Long,
     savedMarketValueAdjustmentTwd: Long,
@@ -152,6 +154,11 @@ internal fun StockHoldingCostAndCalibrationSection(
                             else -> "目前損益 "
                         }
                         Text(
+                            text = "目前預估現值：${DateAndCurrencyUtils.formatAmount(previewValuation.marketValueTwd)}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
                             text = "$status${
                                 DateAndCurrencyUtils.formatSignedAmount(pnlTwd, true)
                             } ($sign${String.format(Locale.US, "%.2f%%", pnlPct)})",
@@ -159,7 +166,7 @@ internal fun StockHoldingCostAndCalibrationSection(
                             color = pnlColor
                         )
                         val feeNote = if (previewValuation.estimatedSellCostTwd > 0L) {
-                            "已對齊台股券商算法：預扣賣出手續費 ${
+                            "已對齊台股券商算法（${valuationConfig.formattedSummaryTag}）：預扣賣出手續費 ${
                                 DateAndCurrencyUtils.formatAmount(previewValuation.estimatedSellFeeTwd)
                             } + 證交稅 ${
                                 DateAndCurrencyUtils.formatAmount(previewValuation.estimatedSellTaxTwd)
@@ -277,6 +284,15 @@ internal fun StockHoldingCostAndCalibrationSection(
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
+                } else if (brokerageTargetMarketValueText.isNotBlank() &&
+                    brokerageTargetPnlText.isBlank() &&
+                    savedPnlAdjustmentTwd == 0L
+                ) {
+                    Text(
+                        text = "提醒：只填市值會同步帶動預估損益；若只想修正現值並維持原本損益不變，請將券商累積損益也一併填入。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ext.sageDark
+                    )
                 } else {
                     Text(
                         text = "定期定額／零股分批買進若與券商差幾元，照填券商顯示的「市值」與「累積損益」即可完全貼齊。",

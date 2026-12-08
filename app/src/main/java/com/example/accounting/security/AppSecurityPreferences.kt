@@ -2,6 +2,8 @@ package com.example.accounting.security
 
 import android.content.Context
 import androidx.core.content.edit
+import com.example.accounting.domain.calculator.StockValuationConfig
+import com.example.accounting.domain.calculator.TaiwanStockMarketValueRounding
 
 /**
  * 底部導覽列自動縮起時間選項（0L 表示永遠顯示、不自動縮起）。
@@ -17,7 +19,8 @@ enum class NavBarAutoHideOption(
     TEN_SECONDS(10_000L, "10 秒");
 
     companion object {
-        val DEFAULT: NavBarAutoHideOption = THREE_HALF_SECONDS
+        // U1（WCAG 2.2.1）：預設永久顯示導覽列，避免新使用者與無障礙使用者操作時導覽列突發消失
+        val DEFAULT: NavBarAutoHideOption = NEVER
 
         fun fromDelayMillis(delayMillis: Long): NavBarAutoHideOption =
             entries.firstOrNull { it.delayMillis == delayMillis } ?: DEFAULT
@@ -40,6 +43,9 @@ object AppSecurityPreferences {
     private const val KEY_NOTIFICATION_PERMISSION_REQUESTED = "notification_permission_requested"
     private const val KEY_NAV_BAR_AUTO_HIDE_MS = "nav_bar_auto_hide_ms"
     private const val KEY_STOCK_OCR_BETA_ENABLED = "stock_ocr_beta_enabled"
+    private const val KEY_STOCK_TW_MV_ROUNDING = "stock_tw_mv_rounding"
+    private const val KEY_STOCK_TW_FEE_DISCOUNT_ZHE = "stock_tw_fee_discount_zhe"
+    private const val KEY_MIGRATION_HINT_DISMISSED = "migration_hint_v110_dismissed"
 
     const val CURRENT_TERMS_VERSION = 3
     const val DARK_MODE_SYSTEM = "SYSTEM"
@@ -152,6 +158,46 @@ object AppSecurityPreferences {
     fun setStockOcrBetaEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(UI_PREFS_NAME, Context.MODE_PRIVATE).edit {
             putBoolean(KEY_STOCK_OCR_BETA_ENABLED, enabled)
+        }
+    }
+
+    /**
+     * 台股估值算法偏好：市值取整方式（無條件捨去 / 四捨五入）與券商賣出手續費折數（預設 10 折無折扣）。
+     */
+    fun getStockValuationConfig(context: Context): StockValuationConfig {
+        val prefs = context.getSharedPreferences(UI_PREFS_NAME, Context.MODE_PRIVATE)
+        val rounding = TaiwanStockMarketValueRounding.fromStorageKey(
+            prefs.getString(KEY_STOCK_TW_MV_ROUNDING, TaiwanStockMarketValueRounding.DEFAULT.storageKey)
+        )
+        val discountRaw = prefs.getFloat(
+            KEY_STOCK_TW_FEE_DISCOUNT_ZHE,
+            StockValuationConfig.DEFAULT_TAIWAN_FEE_DISCOUNT_ZHE.toFloat()
+        ).toDouble()
+        return StockValuationConfig(
+            taiwanMarketValueRounding = rounding,
+            taiwanBrokerFeeDiscountZhe = discountRaw
+        ).sanitized()
+    }
+
+    fun setStockValuationConfig(context: Context, config: StockValuationConfig) {
+        val sanitized = config.sanitized()
+        context.getSharedPreferences(UI_PREFS_NAME, Context.MODE_PRIVATE).edit {
+            putString(KEY_STOCK_TW_MV_ROUNDING, sanitized.taiwanMarketValueRounding.storageKey)
+            putFloat(KEY_STOCK_TW_FEE_DISCOUNT_ZHE, sanitized.safeFeeDiscountZhe.toFloat())
+        }
+    }
+
+    /**
+     * R1：記錄使用者是否已關閉首次安裝後的「舊版資料還原引導」提示卡片。
+     */
+    fun isMigrationHintDismissed(context: Context): Boolean {
+        return context.getSharedPreferences(UI_PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_MIGRATION_HINT_DISMISSED, false)
+    }
+
+    fun markMigrationHintDismissed(context: Context) {
+        context.getSharedPreferences(UI_PREFS_NAME, Context.MODE_PRIVATE).edit {
+            putBoolean(KEY_MIGRATION_HINT_DISMISSED, true)
         }
     }
 }

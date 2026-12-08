@@ -54,6 +54,7 @@ import com.example.accounting.data.local.entity.StockHoldingEntity
 import com.example.accounting.data.ocr.StockScreenshotOcrEngine
 import com.example.accounting.data.remote.StockQuote
 import com.example.accounting.domain.calculator.StockValuationCalculator
+import com.example.accounting.domain.calculator.StockValuationConfig
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.ui.theme.AccountingTheme
 import kotlinx.coroutines.launch
@@ -70,6 +71,7 @@ internal enum class StockCostInputMode(val label: String) {
 @Composable
 fun StockHoldingEditorDialog(
     initialHolding: StockHoldingEntity?,
+    valuationConfig: StockValuationConfig = StockValuationConfig.DEFAULT,
     showScreenshotOcr: Boolean = false,
     onLookupQuote: (String, (Result<StockQuote>) -> Unit) -> Unit,
     onDismiss: () -> Unit,
@@ -292,7 +294,7 @@ fun StockHoldingEditorDialog(
             null
         }
     }
-    val rawPreviewValuation = baseEntity?.let { StockValuationCalculator.evaluate(it) }
+    val rawPreviewValuation = baseEntity?.let { StockValuationCalculator.evaluate(it, valuationConfig) }
     val parsedBrokerageTargetMarketValue = brokerageTargetMarketValueText.toLongOrNull()?.takeIf { it >= 0L }
     val effectiveMarketValueAdjustmentTwd = if (
         parsedBrokerageTargetMarketValue != null &&
@@ -313,7 +315,8 @@ fun StockHoldingEditorDialog(
             it.copy(
                 marketValueAdjustmentTwd = effectiveMarketValueAdjustmentTwd,
                 pnlAdjustmentTwd = 0L
-            )
+            ),
+            valuationConfig
         )
     }
     val savedDisplayValuation = baseEntity?.let {
@@ -321,7 +324,8 @@ fun StockHoldingEditorDialog(
             it.copy(
                 marketValueAdjustmentTwd = savedMarketValueAdjustmentTwd,
                 pnlAdjustmentTwd = savedPnlAdjustmentTwd
-            )
+            ),
+            valuationConfig
         )
     }
     val parsedBrokerageTargetPnl = brokerageTargetPnlText.toLongOrNull()
@@ -352,7 +356,8 @@ fun StockHoldingEditorDialog(
             it.copy(
                 marketValueAdjustmentTwd = effectiveMarketValueAdjustmentTwd,
                 pnlAdjustmentTwd = effectivePnlAdjustmentTwd
-            )
+            ),
+            valuationConfig
         )
     }
     val previewMarketValueTwd = previewValuation?.marketValueTwd
@@ -705,6 +710,7 @@ fun StockHoldingEditorDialog(
                     effectiveTotalCost = effectiveTotalCost,
                     previewValuation = previewValuation,
                     rawPreviewValuation = rawPreviewValuation,
+                    valuationConfig = valuationConfig,
                     effectiveMarketValueAdjustmentTwd = effectiveMarketValueAdjustmentTwd,
                     effectivePnlAdjustmentTwd = effectivePnlAdjustmentTwd,
                     savedMarketValueAdjustmentTwd = savedMarketValueAdjustmentTwd,

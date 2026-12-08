@@ -33,6 +33,7 @@ import com.example.accounting.data.remote.StockPriceService
 import com.example.accounting.data.remote.StockQuote
 import com.example.accounting.domain.calculator.CardRewardExclusionRules
 import com.example.accounting.domain.calculator.StockPortfolioSummary
+import com.example.accounting.domain.calculator.StockValuationConfig
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.domain.util.DateAndCurrencyUtils.toYearMonthInt
 import com.example.accounting.domain.util.runCatchingCancellable
@@ -46,7 +47,9 @@ class AccountingRepository(
     private val database: AccountingDatabase,
     private val stockPriceService: StockPriceService = StockPriceService(),
     private val onTransactionsChanged: () -> Unit = {},
-    private val savePreRestoreSnapshot: (suspend (String) -> String?)? = null
+    private val savePreRestoreSnapshot: (suspend (String) -> String?)? = null,
+    private val clearPreRestoreSnapshots: (suspend () -> Unit)? = null,
+    stockValuationConfigProvider: () -> StockValuationConfig = { StockValuationConfig.DEFAULT }
 ) {
     private val accountDao = database.accountDao()
     private val categoryDao = database.categoryDao()
@@ -83,7 +86,9 @@ class AccountingRepository(
         database = database,
         seedDefaultSubcategoriesIfEmpty = ::seedDefaultSubcategoriesIfEmpty,
         onTransactionsChanged = ::notifyLedgerDataChanged,
-        savePreRestoreSnapshot = savePreRestoreSnapshot
+        savePreRestoreSnapshot = savePreRestoreSnapshot,
+        clearPreRestoreSnapshots = clearPreRestoreSnapshots,
+        stockValuationConfigProvider = stockValuationConfigProvider
     )
 
     private val paymentCardHelper = PaymentCardRepositoryHelper(
@@ -107,7 +112,8 @@ class AccountingRepository(
     private val stockHoldingHelper = StockHoldingRepositoryHelper(
         database = database,
         stockPriceService = stockPriceService,
-        onLedgerDataChanged = ::notifyLedgerDataChanged
+        onLedgerDataChanged = ::notifyLedgerDataChanged,
+        stockValuationConfigProvider = stockValuationConfigProvider
     )
 
     private val recurringExpenseHelper = RecurringExpenseRepositoryHelper(
@@ -888,7 +894,8 @@ class AccountingRepository(
         note: String = "",
         isActive: Boolean = true,
         autoRecord: Boolean = true,
-        postImmediatelyForCurrentMonth: Boolean = false
+        postImmediatelyForCurrentMonth: Boolean = false,
+        today: LocalDate = DateAndCurrencyUtils.currentDate()
     ): Result<Long> = recurringExpenseHelper.saveRecurringExpense(
         id = id,
         name = name,
@@ -900,11 +907,15 @@ class AccountingRepository(
         note = note,
         isActive = isActive,
         autoRecord = autoRecord,
-        postImmediatelyForCurrentMonth = postImmediatelyForCurrentMonth
+        postImmediatelyForCurrentMonth = postImmediatelyForCurrentMonth,
+        today = today
     )
 
-    suspend fun toggleRecurringExpenseActive(item: RecurringExpenseEntity): Result<Unit> =
-        recurringExpenseHelper.toggleRecurringExpenseActive(item)
+    suspend fun toggleRecurringExpenseActive(
+        item: RecurringExpenseEntity,
+        today: LocalDate = DateAndCurrencyUtils.currentDate()
+    ): Result<Unit> =
+        recurringExpenseHelper.toggleRecurringExpenseActive(item, today)
 
     suspend fun deleteRecurringExpense(item: RecurringExpenseEntity): Result<Unit> =
         recurringExpenseHelper.deleteRecurringExpense(item)

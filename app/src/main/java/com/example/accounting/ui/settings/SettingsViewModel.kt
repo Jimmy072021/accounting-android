@@ -226,17 +226,38 @@ class SettingsViewModel(
                 } else {
                     plainJson
                 }
+                val outputBytes = outputContent.toByteArray(Charsets.UTF_8)
+                val maxAllowedBytes = if (passwordToUse != null) {
+                    FullBackupSerializer.MAX_ENCRYPTED_FILE_BYTES
+                } else {
+                    FullBackupSerializer.MAX_BACKUP_BYTES
+                }
+                require(outputBytes.size <= maxAllowedBytes) {
+                    val limitMb = maxAllowedBytes / (1024 * 1024)
+                    "備份檔大小超過匯入上限（$limitMb MB），請改用密碼加密備份（內建壓縮）或清理舊資料後再試"
+                }
                 withContext(Dispatchers.IO) {
                     // 使用 "wt" 模式強制截斷既有內容，避免覆蓋明文備份時尾端殘留舊資料
                     contentResolver.openOutputStream(uri, "wt")?.use { stream ->
-                        stream.write(outputContent.toByteArray(Charsets.UTF_8))
+                        stream.write(outputBytes)
                     } ?: error("無法開啟輸出檔案")
                 }
-            }.onSuccess {
-                feedbackMessageFlow.value = if (passwordToUse != null) {
-                    "已成功建立加密完整備份（AES-256-GCM）"
+                outputBytes.size
+            }.onSuccess { writtenBytes ->
+                val warningSuffix = if (writtenBytes >= FullBackupSerializer.BACKUP_SIZE_WARNING_BYTES) {
+                    val sizeMb = writtenBytes / (1024 * 1024)
+                    if (passwordToUse == null) {
+                        "（檔案約 $sizeMb MB，建議改用密碼加密以啟用壓縮縮小體積）"
+                    } else {
+                        "（檔案約 $sizeMb MB，已接近單檔上限）"
+                    }
                 } else {
-                    "已成功建立完整備份（含帳戶、卡片、股票、分類與明細）"
+                    ""
+                }
+                feedbackMessageFlow.value = if (passwordToUse != null) {
+                    "已成功建立加密完整備份（AES-256-GCM 壓縮加密）$warningSuffix"
+                } else {
+                    "已成功建立完整備份（含帳戶、卡片、股票、分類與明細）$warningSuffix"
                 }
             }.onFailure {
                 feedbackMessageFlow.value = "完整備份失敗：${it.message}"
@@ -258,8 +279,8 @@ class SettingsViewModel(
                             val read = input.read(buffer)
                             if (read <= 0) break
                             totalRead += read
-                            if (totalRead > FullBackupSerializer.MAX_BACKUP_BYTES) {
-                                error("所選檔案超過 10 MB 上限，請確認是否為本 App 的 JSON 備份檔")
+                            if (totalRead > FullBackupSerializer.MAX_ENCRYPTED_FILE_BYTES) {
+                                error("所選檔案超過 70 MB 上限，請確認是否為本 App 的 JSON 備份檔")
                             }
                             out.write(buffer, 0, read)
                         }

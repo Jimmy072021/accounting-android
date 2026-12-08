@@ -83,4 +83,32 @@ class AppUpdateCheckerTest {
             parsed.preferredDownloadUrl
         )
     }
+
+    @Test
+    fun `r1 migration warning release opens release page instead of direct apk download`() {
+        val migrationReleaseJson = """
+            {
+              "tag_name": "v1.1.0",
+              "name": "v1.1.0",
+              "draft": false,
+              "prerelease": false,
+              "html_url": "https://github.com/Jimmy072021/accounting-android/releases/tag/v1.1.0",
+              "body": "⚠️ 重要移轉提醒：v1.1.0 起更換全新套件名稱，舊版（v1.0.9 以下）更新前請務必先至「設定 → 完整備份」匯出資料！\n切勿直接移除舊版 App，請安裝新版並於設定還原備份確認資料完整後，再移除舊版 App。\n",
+              "assets": [
+                {
+                  "name": "Accounting-1.1.0.apk",
+                  "browser_download_url": "https://github.com/Jimmy072021/accounting-android/releases/download/v1.1.0/Accounting-1.1.0.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val release = AppUpdateChecker.parseLatestReleaseJson(migrationReleaseJson).getOrThrow()
+        assertTrue(release.requiresManualMigration)
+        assertTrue(release.releaseNotesSummary.contains("完整備份"))
+        assertEquals(
+            "https://github.com/Jimmy072021/accounting-android/releases/tag/v1.1.0",
+            release.preferredDownloadUrl
+        )
+    }
 }

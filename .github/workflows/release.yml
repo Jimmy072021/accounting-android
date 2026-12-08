@@ -99,9 +99,19 @@ jobs:
           name: signed-release-assets
           path: release-assets
 
+      - name: Generate Release Notes with Migration Warning
+        run: |
+          cat <<'EOF' > release-assets/RELEASE_NOTES.md
+          ⚠️ 重要移轉提醒：v1.1.0 起更換全新套件名稱，舊版（v1.0.9 以下）更新前請務必先至「設定 → 完整備份」匯出資料！
+          切勿直接移除舊版 App，請安裝新版並於設定還原備份確認資料完整後，再移除舊版 App。
+
+          ---
+          EOF
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
+          body_path: release-assets/RELEASE_NOTES.md
           generate_release_notes: true
           files: |
             release-assets/*.apk

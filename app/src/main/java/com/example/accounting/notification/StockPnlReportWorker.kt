@@ -7,6 +7,7 @@ import com.example.accounting.AccountingApplication
 import com.example.accounting.data.local.AccountingDatabase
 import com.example.accounting.domain.calculator.StockValuationCalculator
 import com.example.accounting.domain.util.runCatchingCancellable
+import com.example.accounting.security.AppSecurityPreferences
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.seconds
 
@@ -35,7 +36,8 @@ class StockPnlReportWorker(
         }
 
         val latestHoldings = runCatchingCancellable { stockDao.getAllOnce() }.getOrDefault(existing)
-        val summary = StockValuationCalculator.summarize(latestHoldings)
+        val valuationConfig = AppSecurityPreferences.getStockValuationConfig(appContext)
+        val summary = StockValuationCalculator.summarize(latestHoldings, valuationConfig)
         StockPnlNotifier.showStockPnlNotification(
             context = appContext,
             summary = summary,

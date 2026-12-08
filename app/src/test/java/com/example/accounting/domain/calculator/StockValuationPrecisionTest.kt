@@ -195,4 +195,108 @@ class StockValuationPrecisionTest {
         assertEquals(84.5, majorPrice, 0.0001)
         assertEquals("GBP", majorCur)
     }
+
+    @Test
+    fun `taiwan market value HALF_UP rounding aligns brokers that round up fractional cents`() {
+        // 51 * 91.58 = 4670.58 -> FLOOR=4670, HALF_UP=4671
+        val holding = StockHoldingEntity(
+            symbol = "0050",
+            resolvedSymbol = "0050.TW",
+            name = "元大台灣50",
+            shares = 51.0,
+            averageCost = 90.0,
+            lastPrice = 91.58,
+            currency = "TWD",
+            exchangeRateToTwd = 1.0
+        )
+
+        val floorEval = StockValuationCalculator.evaluate(
+            holding,
+            StockValuationConfig(taiwanMarketValueRounding = TaiwanStockMarketValueRounding.FLOOR)
+        )
+        val halfUpEval = StockValuationCalculator.evaluate(
+            holding,
+            StockValuationConfig(taiwanMarketValueRounding = TaiwanStockMarketValueRounding.HALF_UP)
+        )
+        assertEquals(4_670L, floorEval.marketValueTwd)
+        assertEquals(4_671L, halfUpEval.marketValueTwd)
+
+        // 分批定期定額亦套用設定之進位規則：4*46.5=186(x4=744), 5*46.5=232.5 -> HALF_UP=233(x2=466) => 1210
+        val lotHolding = StockHoldingEntity(
+            symbol = "0056",
+            resolvedSymbol = "0056.TW",
+            name = "元大高股息",
+            shares = 26.0,
+            averageCost = 50.0,
+            lastPrice = 46.50,
+            currency = "TWD",
+            exchangeRateToTwd = 1.0,
+            lotSharesSpec = "4, 4, 4, 4, 5, 5"
+        )
+        val lotHalfUp = StockValuationCalculator.evaluate(
+            lotHolding,
+            StockValuationConfig(taiwanMarketValueRounding = TaiwanStockMarketValueRounding.HALF_UP)
+        )
+        assertEquals(1_210L, lotHalfUp.marketValueTwd)
+        assertEquals(6, lotHalfUp.lotCount)
+    }
+
+    @Test
+    fun `taiwan broker fee discount applies exact BigDecimal multiplier and respects minimum fee`() {
+        // 2.8 折（口袋證券）：100,000 * 0.001425 * 0.28 = 39.9 -> 39 元（高於整股最低 20 元）
+        val (wholeLot28Fee, wholeLotTax) = StockValuationCalculator.estimateTaiwanSellCosts(
+            symbol = "0050",
+            currency = "TWD",
+            marketValueTwd = 100_000L,
+            shares = 1_000.0,
+            feeDiscountZhe = 2.8
+        )
+        assertEquals(39L, wholeLot28Fee)
+        assertEquals(100L, wholeLotTax)
+
+        // 零股 5,932 元、2.8 折：5,932 * 0.001425 * 0.28 = 2.366868 -> 2 元（無折扣為 8 元）
+        val (oddLot28Fee, _) = StockValuationCalculator.estimateTaiwanSellCosts(
+            symbol = "0050",
+            currency = "TWD",
+            marketValueTwd = 5_932L,
+            shares = 60.0,
+            feeDiscountZhe = 2.8
+        )
+        assertEquals(2L, oddLot28Fee)
+
+        // 小額零股 1,000 元、2.8 折：1,000 * 0.001425 * 0.28 = 0.399 -> 仍套用零股最低 1 元
+        val (tinyOddLot28Fee, _) = StockValuationCalculator.estimateTaiwanSellCosts(
+            symbol = "0050",
+            currency = "TWD",
+            marketValueTwd = 1_000L,
+            shares = 10.0,
+            feeDiscountZhe = 2.8
+        )
+        assertEquals(1L, tinyOddLot28Fee)
+
+        // 異常折數安全夾擠至 [0.1, 10.0]
+        assertEquals(0.1, StockValuationConfig(taiwanBrokerFeeDiscountZhe = -5.0).safeFeeDiscountZhe, 0.0001)
+        assertEquals(10.0, StockValuationConfig(taiwanBrokerFeeDiscountZhe = 99.0).safeFeeDiscountZhe, 0.0001)
+        assertEquals(10.0, StockValuationConfig(taiwanBrokerFeeDiscountZhe = Double.NaN).safeFeeDiscountZhe, 0.0001)
+    }
+
+    @Test
+    fun `per-lot sell costs remain per-lot even when marketValueAdjustmentTwd is non-zero`() {
+        val lotHolding = StockHoldingEntity(
+            symbol = "0056",
+            resolvedSymbol = "0056.TW",
+            name = "元大高股息",
+            shares = 26.0,
+            averageCost = 50.0,
+            lastPrice = 46.50,
+            currency = "TWD",
+            exchangeRateToTwd = 1.0,
+            lotSharesSpec = "4, 4, 4, 4, 5, 5",
+            marketValueAdjustmentTwd = 1L
+        )
+        val evaluated = StockValuationCalculator.evaluate(lotHolding)
+        assertEquals(1_209L, evaluated.marketValueTwd)
+        // 仍維持 6 筆逐筆最低手續費（6 元），不會因市值微調跳回整包 1 元
+        assertEquals(6L, evaluated.estimatedSellFeeTwd)
+    }
 }

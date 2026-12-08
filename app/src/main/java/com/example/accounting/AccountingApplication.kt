@@ -5,6 +5,7 @@ import com.example.accounting.data.local.AccountingDatabase
 import com.example.accounting.data.remote.CardPresetSyncManager
 import com.example.accounting.data.remote.RewardExclusionRuleManager
 import com.example.accounting.data.repository.AccountingRepository
+import com.example.accounting.domain.calculator.StockValuationConfig
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.domain.util.runCatchingCancellable
 import com.example.accounting.notification.AppUpdateNotifier
@@ -16,7 +17,9 @@ import com.example.accounting.notification.RecurringExpenseScheduler
 import com.example.accounting.notification.StockPnlNotifier
 import com.example.accounting.notification.StockPnlScheduler
 import com.example.accounting.security.AppSecurityPreferences
+import com.example.accounting.security.DatabaseKeyUnwrapException
 import com.example.accounting.security.NavBarAutoHideOption
+import com.example.accounting.security.PreRestoreSnapshotStore
 import com.example.accounting.widget.ExpenseWidgetProvider
 import com.example.accounting.widget.WidgetTheme
 import com.example.accounting.widget.WidgetThemePreferences
@@ -28,7 +31,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.time.YearMonth
 
 class AppContainer(
@@ -36,10 +38,15 @@ class AppContainer(
     databaseOverride: AccountingDatabase? = null
 ) {
     private val database: AccountingDatabase = databaseOverride ?: AccountingDatabase.getInstance(application)
+    private val _stockValuationConfig = MutableStateFlow(AppSecurityPreferences.getStockValuationConfig(application))
+    val stockValuationConfig: StateFlow<StockValuationConfig> = _stockValuationConfig.asStateFlow()
+
     val repository: AccountingRepository = AccountingRepository(
         database = database,
         onTransactionsChanged = { ExpenseWidgetProvider.requestUpdate(application) },
-        savePreRestoreSnapshot = { json -> savePreRestoreSnapshotToInternalStorage(json) }
+        savePreRestoreSnapshot = { json -> savePreRestoreSnapshotToInternalStorage(json) },
+        clearPreRestoreSnapshots = { clearPreRestoreSnapshotsFromInternalStorage() },
+        stockValuationConfigProvider = { _stockValuationConfig.value }
     )
     val rewardExclusionRuleManager: RewardExclusionRuleManager = RewardExclusionRuleManager(application)
     val cardPresetSyncManager: CardPresetSyncManager = CardPresetSyncManager(application)
@@ -129,6 +136,12 @@ class AppContainer(
         AppSecurityPreferences.setStockOcrBetaEnabled(application, enabled)
     }
 
+    fun setStockValuationConfig(config: StockValuationConfig) {
+        val sanitized = config.sanitized()
+        _stockValuationConfig.value = sanitized
+        AppSecurityPreferences.setStockValuationConfig(application, sanitized)
+    }
+
     fun postGlobalNotice(message: String) {
         _globalNotice.value = message
     }
@@ -152,26 +165,28 @@ class AppContainer(
     }
 
     /**
-     * N7：還原覆寫前自動將現有帳本快照存入私有內部目錄（保留最近 3 份），避免誤還原舊備份造成資料遺失。
+     * P1：還原覆寫前先以 Keystore AES-256-GCM + GZIP 加密存至 `noBackupFilesDir`（不進入雲端備份），
+     * 同時主動清理舊版遺留於 `filesDir` 的明文快照。
      */
     private suspend fun savePreRestoreSnapshotToInternalStorage(json: String): String? =
         withContext(Dispatchers.IO) {
             runCatchingCancellable {
-                val dir = File(application.filesDir, PRE_RESTORE_DIR_NAME).apply { mkdirs() }
-                val target = File(dir, "pre_restore_${System.currentTimeMillis()}.json")
-                target.writeText(json, Charsets.UTF_8)
-                val existing = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
-                    ?.sortedByDescending { it.lastModified() }
-                    .orEmpty()
-                existing.drop(MAX_PRE_RESTORE_SNAPSHOTS).forEach { it.delete() }
-                target.absolutePath
+                PreRestoreSnapshotStore.saveEncryptedSnapshot(application, json)
             }.getOrNull()
+        }
+
+    /**
+     * P2：重置所有資料時同步清除所有還原前安全快照。
+     */
+    private suspend fun clearPreRestoreSnapshotsFromInternalStorage() =
+        withContext(Dispatchers.IO) {
+            runCatchingCancellable {
+                PreRestoreSnapshotStore.clearAllSnapshots(application)
+            }
         }
 
     companion object {
         private const val EXTERNAL_PICKER_GRACE_MS = 3 * 60 * 1000L
-        private const val PRE_RESTORE_DIR_NAME = "pre_restore_backups"
-        private const val MAX_PRE_RESTORE_SNAPSHOTS = 3
     }
 }
 
@@ -186,11 +201,40 @@ class AccountingApplication : Application() {
     lateinit var container: AppContainer
         private set
 
+    /** S1：若啟動時 Android Keystore 無法解鎖既有 SQLCipher 金鑰，保留明確錯誤供 MainActivity 顯示重試與還原引導 */
+    @Volatile
+    var databaseInitError: Throwable? = null
+        private set
+
+    val isContainerReady: Boolean
+        get() = ::container.isInitialized && databaseInitError == null
+
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
-        container = AppContainer(this)
+        // P1：啟動時順手清除舊版可能遺留於 filesDir 的明文還原前快照
+        applicationScope.launch {
+            runCatchingCancellable { PreRestoreSnapshotStore.purgeLegacyPlaintextDir(this@AccountingApplication) }
+        }
+        tryInitializeContainer()
+    }
+
+    @Synchronized
+    fun tryInitializeContainer(): Boolean {
+        if (::container.isInitialized && databaseInitError == null) return true
+        return try {
+            container = AppContainer(this)
+            databaseInitError = null
+            scheduleBackgroundJobsAndSeed()
+            true
+        } catch (err: DatabaseKeyUnwrapException) {
+            databaseInitError = err
+            false
+        }
+    }
+
+    private fun scheduleBackgroundJobsAndSeed() {
         DailyReminderNotifier.ensureChannel(this)
         DailyReminderScheduler.rescheduleIfEnabled(this)
         StockPnlNotifier.ensureChannel(this)

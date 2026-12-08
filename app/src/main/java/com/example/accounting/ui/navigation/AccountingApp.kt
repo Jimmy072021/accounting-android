@@ -1,7 +1,10 @@
 package com.example.accounting.ui.navigation
 
 import android.Manifest
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.Context
 import android.os.Build
+import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateDpAsState
@@ -30,9 +33,10 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,11 +46,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -79,6 +85,21 @@ import com.example.accounting.ui.viewmodel.AccountingViewModelFactory
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/**
+ * A2 + S4：提供目前 App 鎖定／隱私遮罩狀態，供子畫面避免於鎖定期間開啟新視窗或外洩語意樹。
+ */
+val LocalAppLocked = compositionLocalOf { false }
+
+private fun isAssistiveNavigationActive(manager: AccessibilityManager?): Boolean {
+    if (manager == null) return false
+    if (manager.isTouchExplorationEnabled) return true
+    val assistiveFeedbackMask = AccessibilityServiceInfo.FEEDBACK_SPOKEN or
+        AccessibilityServiceInfo.FEEDBACK_BRAILLE or
+        AccessibilityServiceInfo.FEEDBACK_AUDIBLE or
+        AccessibilityServiceInfo.FEEDBACK_HAPTIC
+    return manager.getEnabledAccessibilityServiceList(assistiveFeedbackMask).isNotEmpty()
+}
+
 @Composable
 fun AccountingApp(
     appContainer: AppContainer,
@@ -86,6 +107,7 @@ fun AccountingApp(
     openStocksTrigger: Int = 0
 ) {
     val context = LocalContext.current
+    val isAppLocked = LocalAppLocked.current
     val ext = AccountingTheme.extendedColors
     val navController = rememberNavController()
     val factory = remember(appContainer) { AccountingViewModelFactory(appContainer) }
@@ -104,10 +126,52 @@ fun AccountingApp(
     val globalNotice by appContainer.globalNotice.collectAsStateWithLifecycle()
     val editingTransaction by editorViewModel.editingTransaction.collectAsStateWithLifecycle()
 
+    // U1：偵測 TalkBack／切換存取等輔助服務與系統建議操作逾時，啟用時停用自動縮起
+    val systemAccessibilityManager = remember(context) {
+        context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+    }
+    var isAccessibilityActive by remember(systemAccessibilityManager) {
+        mutableStateOf(isAssistiveNavigationActive(systemAccessibilityManager))
+    }
+    DisposableEffect(systemAccessibilityManager) {
+        if (systemAccessibilityManager == null) return@DisposableEffect onDispose {}
+        val touchListener = AccessibilityManager.TouchExplorationStateChangeListener {
+            isAccessibilityActive = isAssistiveNavigationActive(systemAccessibilityManager)
+        }
+        val stateListener = AccessibilityManager.AccessibilityStateChangeListener {
+            isAccessibilityActive = isAssistiveNavigationActive(systemAccessibilityManager)
+        }
+        systemAccessibilityManager.addTouchExplorationStateChangeListener(touchListener)
+        systemAccessibilityManager.addAccessibilityStateChangeListener(stateListener)
+        onDispose {
+            systemAccessibilityManager.removeTouchExplorationStateChangeListener(touchListener)
+            systemAccessibilityManager.removeAccessibilityStateChangeListener(stateListener)
+        }
+    }
+    val composeAccessibilityManager = LocalAccessibilityManager.current
+    val effectiveAutoHideDelayMs = remember(
+        navBarAutoHideDelayMs,
+        isAccessibilityActive,
+        composeAccessibilityManager
+    ) {
+        if (navBarAutoHideDelayMs <= 0L || isAccessibilityActive) {
+            0L
+        } else {
+            val recommended = composeAccessibilityManager?.calculateRecommendedTimeoutMillis(
+                originalTimeoutMillis = navBarAutoHideDelayMs,
+                containsIcons = true,
+                containsText = true,
+                containsControls = true
+            ) ?: navBarAutoHideDelayMs
+            if (recommended == Long.MAX_VALUE) 0L else maxOf(navBarAutoHideDelayMs, recommended)
+        }
+    }
+
     var showTransactionSheet by rememberSaveable { mutableStateOf(false) }
     var editingTransactionId by rememberSaveable { mutableStateOf<Long?>(null) }
     var showRecurringSheet by rememberSaveable { mutableStateOf(false) }
     var isNavBarVisible by rememberSaveable { mutableStateOf(true) }
+    var isNavBarFocused by remember { mutableStateOf(false) }
     var navBarRevealNonce by remember { mutableIntStateOf(0) }
     var showTermsConsentDialog by rememberSaveable {
         mutableStateOf(!AppSecurityPreferences.hasAcceptedCurrentTerms(context))
@@ -177,21 +241,27 @@ fun AccountingApp(
         }
     }
 
-    // 依使用者設定的時間自動收起導覽列；若設為「不縮起（0L）」則永久保持顯示
-    LaunchedEffect(isNavBarVisible, navBarRevealNonce, currentRoute, navBarAutoHideDelayMs) {
-        if (navBarAutoHideDelayMs <= 0L) {
+    // U1：依有效自動縮起時間收起導覽列；若設為「不縮起」、啟用無障礙輔助或導覽列具焦點時保持常駐顯示
+    LaunchedEffect(
+        isNavBarVisible,
+        navBarRevealNonce,
+        currentRoute,
+        effectiveAutoHideDelayMs,
+        isNavBarFocused
+    ) {
+        if (effectiveAutoHideDelayMs <= 0L || isNavBarFocused) {
             isNavBarVisible = true
         } else if (isNavBarVisible) {
-            delay(navBarAutoHideDelayMs)
+            delay(effectiveAutoHideDelayMs)
             isNavBarVisible = false
         }
     }
 
-    // 往下滑動瀏覽清單時立即收起導覽列（僅在啟用自動縮起時）；往上回滑時重新喚出並重啟倒數
-    val nestedScrollConnection = remember(navBarAutoHideDelayMs) {
+    // 往下滑動瀏覽清單時立即收起導覽列（僅在啟用自動縮起且未啟用無障礙服務時）；往上回滑時重新喚出並重啟倒數
+    val nestedScrollConnection = remember(effectiveAutoHideDelayMs, isNavBarFocused) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (navBarAutoHideDelayMs <= 0L) return Offset.Zero
+                if (effectiveAutoHideDelayMs <= 0L || isNavBarFocused) return Offset.Zero
                 if (source == NestedScrollSource.UserInput) {
                     if (available.y < -18f && isNavBarVisible) {
                         isNavBarVisible = false
@@ -240,7 +310,17 @@ fun AccountingApp(
                         editorViewModel.setEditingTransaction(tx)
                         showTransactionSheet = true
                     },
-                    onOpenRecurring = { showRecurringSheet = true }
+                    onOpenRecurring = { showRecurringSheet = true },
+                    onOpenSettings = {
+                        navController.navigate(AppDestination.SETTINGS.route) {
+                            popUpTo(navController.graph.findStartDestination().id) {
+                                saveState = true
+                            }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                        revealNavBar()
+                    }
                 )
             }
             composable(AppDestination.CHART.route) {
@@ -300,6 +380,7 @@ fun AccountingApp(
                 editorViewModel.setEditingTransaction(null)
                 showTransactionSheet = true
             },
+            onNavBarFocusChanged = { focused -> isNavBarFocused = focused },
             modifier = Modifier.align(Alignment.BottomCenter)
         )
     }
@@ -332,7 +413,7 @@ fun AccountingApp(
 
     var previewLegalType by remember { mutableStateOf<String?>(null) }
 
-    if (showTermsConsentDialog) {
+    if (showTermsConsentDialog && !isAppLocked) {
         AlertDialog(
             onDismissRequest = { /* 需明確閱讀並點擊同意 */ },
             containerColor = MaterialTheme.colorScheme.surface,
@@ -449,7 +530,7 @@ fun AccountingApp(
         )
     }
 
-    if (previewLegalType != null) {
+    if (previewLegalType != null && !isAppLocked) {
         val isPrivacy = previewLegalType == "privacy"
         val sections = if (isPrivacy) {
             LegalClauses.privacyAndSecuritySections

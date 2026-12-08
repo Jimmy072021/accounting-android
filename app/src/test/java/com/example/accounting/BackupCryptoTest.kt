@@ -151,7 +151,73 @@ class BackupCryptoTest {
             assertEquals(option, NavBarAutoHideOption.fromDelayMillis(option.delayMillis))
         }
         assertEquals(NavBarAutoHideOption.NEVER, NavBarAutoHideOption.fromDelayMillis(0L))
+        assertEquals(NavBarAutoHideOption.NEVER, NavBarAutoHideOption.DEFAULT)
         val fallback = NavBarAutoHideOption.fromDelayMillis(999_999L)
         assertEquals(NavBarAutoHideOption.DEFAULT, fallback)
+    }
+
+    @Test
+    fun b2_encryptUsesGzipCompressionAndProtectsCompressionHeaderWithAad() {
+        val sampleJson = """{"backupVersion":1,"note":"${"重複備註內容 ".repeat(200)}"}"""
+        val encrypted = BackupCrypto.encrypt(sampleJson, "CompressPass#2026".toCharArray()).getOrThrow()
+
+        assertTrue(encrypted.contains(""""compression": "gzip""""))
+        assertEquals(sampleJson, BackupCrypto.decrypt(encrypted, "CompressPass#2026".toCharArray()).getOrThrow())
+
+        // 竄改或移除 compression 標頭都必須因 AAD 不符而解密失敗
+        val strippedCompression = encrypted.replace("""  "compression": "gzip",${System.lineSeparator()}""", "")
+            .replace("""  "compression": "gzip",""" + "\n", "")
+        assertTrue(BackupCrypto.decrypt(strippedCompression, "CompressPass#2026".toCharArray()).isFailure)
+    }
+
+    @Test
+    fun b2_decryptRemainsBackwardCompatibleWithUncompressedV2() {
+        val sampleJson = """{"backupVersion":1,"note":"舊版無壓縮 v2 加密備份"}"""
+        val password = "LegacyV2Pass#2026".toCharArray()
+        val salt = ByteArray(16) { (it + 3).toByte() }
+        val iv = ByteArray(12) { (it + 7).toByte() }
+        val iterations = 120_000
+        val encoder = java.util.Base64.getEncoder()
+        val saltB64 = encoder.encodeToString(salt)
+        val ivB64 = encoder.encodeToString(iv)
+
+        val aad = listOf(
+            BackupCrypto.ENCRYPTED_FORMAT_V2,
+            "AES-256-GCM",
+            "PBKDF2WithHmacSHA256",
+            iterations.toString(),
+            saltB64,
+            ivB64
+        ).joinToString("\n").toByteArray(Charsets.UTF_8)
+
+        val factory = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+        val keyBytes = factory.generateSecret(
+            javax.crypto.spec.PBEKeySpec(password, salt, iterations, 256)
+        ).encoded
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(
+            javax.crypto.Cipher.ENCRYPT_MODE,
+            javax.crypto.spec.SecretKeySpec(keyBytes, "AES"),
+            javax.crypto.spec.GCMParameterSpec(128, iv)
+        )
+        cipher.updateAAD(aad)
+        val ciphertext = cipher.doFinal(sampleJson.toByteArray(Charsets.UTF_8))
+
+        val legacyV2Envelope = """
+            {
+              "encrypted": true,
+              "format": "${BackupCrypto.ENCRYPTED_FORMAT_V2}",
+              "cipher": "AES-256-GCM",
+              "kdf": "PBKDF2WithHmacSHA256",
+              "iterations": $iterations,
+              "aad": "header-v2",
+              "salt": "$saltB64",
+              "iv": "$ivB64",
+              "ciphertext": "${encoder.encodeToString(ciphertext)}"
+            }
+        """.trimIndent()
+
+        assertTrue(BackupCrypto.isEncryptedBackup(legacyV2Envelope))
+        assertEquals(sampleJson, BackupCrypto.decrypt(legacyV2Envelope, password).getOrThrow())
     }
 }

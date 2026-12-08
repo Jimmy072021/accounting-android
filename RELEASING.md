@@ -42,12 +42,13 @@
 ## 3. 正式簽章與金鑰安全檢核
 
 - [ ] 本機 `keystore.properties` 與 `.jks` / `.keystore` **絕對不可** 納入 Git（已被 `.gitignore` 排除）。
-- [ ] GitHub Repository Secrets 已完整設定：
-  - `ANDROID_KEYSTORE_BASE64`
-  - `ANDROID_KEYSTORE_PASSWORD`
-  - `ANDROID_KEY_ALIAS`
-  - `ANDROID_KEY_PASSWORD`
+- [ ] GitHub Repository Secrets 已完整設定（須與 `.github/workflows/release.yml` 變數名稱完全一致）：
+  - `KEYSTORE_BASE64`
+  - `KEYSTORE_PASSWORD`
+  - `KEY_ALIAS`
+  - `KEY_PASSWORD`
 - [ ] 確認在未帶 `-PallowDebugReleaseSigning=true` 且缺少 keystore 時，`./gradlew verifyReleaseSigningConfig` 會立即失敗中止，防止誤發 Debug 簽章的 Release APK。
+- [ ] 確認 `.github/workflows/release.yml` 之 `RELEASE_NOTES.md` 前兩行已包含移轉／備份提醒（舊版 App 更新通知僅擷取 Release 說明前兩行）。
 
 ---
 

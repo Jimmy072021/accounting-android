@@ -1,17 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
     Android 12+ 資料擷取規則：
-    - cloud-backup：排除本機帳務資料庫與安全設定，防止未經同意上傳雲端。
+    - cloud-backup：排除本機帳務資料庫、安全設定與還原前快照，防止未經同意上傳雲端。
     - device-transfer：由於資料庫以本機硬體 Keystore 金鑰透過 SQLCipher 加密，
-      直接複製資料庫至新機將無法解密；換機請使用 App 內「匯出加密備份檔 (JSON)」。
+      直接複製資料庫或本機加密快照至新機皆無法解密；換機請使用 App 內「匯出加密備份檔 (JSON)」。
 -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="database" path="." />
         <exclude domain="sharedpref" path="accounting_security_prefs.xml" />
+        <exclude domain="file" path="pre_restore_backups/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="database" path="." />
         <exclude domain="sharedpref" path="accounting_security_prefs.xml" />
+        <exclude domain="file" path="pre_restore_backups/" />
     </device-transfer>
 </data-extraction-rules>

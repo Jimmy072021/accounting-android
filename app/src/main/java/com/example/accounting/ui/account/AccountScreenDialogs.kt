@@ -35,6 +35,7 @@ import com.example.accounting.data.local.entity.StockHoldingEntity
 import com.example.accounting.data.local.model.AccountWithBalance
 import com.example.accounting.data.local.model.PaymentCardWithStats
 import com.example.accounting.data.local.model.TransactionWithDetails
+import com.example.accounting.domain.calculator.StockValuationConfig
 import com.example.accounting.domain.ocr.StockPortfolioOcrResult
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.ui.components.TransactionListItem
@@ -52,6 +53,9 @@ internal fun AccountScreenDialogsHost(
     isSyncingCardPresets: Boolean,
     cardPresetsLastSyncedAt: Long,
     stockOcrBetaEnabled: Boolean,
+    stockValuationConfig: StockValuationConfig,
+    showStockValuationConfigDialog: Boolean,
+    onDismissStockValuationConfig: () -> Unit,
     showAddAccountDialog: Boolean,
     onDismissAddAccount: () -> Unit,
     editingAccount: AccountEntity?,
@@ -543,9 +547,21 @@ internal fun AccountScreenDialogsHost(
         )
     }
 
+    if (showStockValuationConfigDialog) {
+        StockValuationConfigDialog(
+            currentConfig = stockValuationConfig,
+            onDismiss = onDismissStockValuationConfig,
+            onConfirm = { newConfig ->
+                viewModel.updateStockValuationConfig(newConfig)
+                onDismissStockValuationConfig()
+            }
+        )
+    }
+
     if (showAddStockDialog) {
         StockHoldingEditorDialog(
             initialHolding = null,
+            valuationConfig = stockValuationConfig,
             showScreenshotOcr = stockOcrBetaEnabled,
             onLookupQuote = viewModel::lookupStockQuote,
             onDismiss = onDismissAddStock,
@@ -571,6 +587,7 @@ internal fun AccountScreenDialogsHost(
     editingStock?.let { stock ->
         StockHoldingEditorDialog(
             initialHolding = stock,
+            valuationConfig = stockValuationConfig,
             showScreenshotOcr = stockOcrBetaEnabled,
             onLookupQuote = viewModel::lookupStockQuote,
             onDismiss = onDismissEditStock,

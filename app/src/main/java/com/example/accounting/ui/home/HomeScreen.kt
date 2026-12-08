@@ -23,7 +23,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EventRepeat
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,6 +35,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -42,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -52,6 +57,7 @@ import com.example.accounting.R
 import com.example.accounting.data.local.model.TransactionWithDetails
 import com.example.accounting.domain.calculator.MonthlyBalanceSummary
 import com.example.accounting.domain.util.DateAndCurrencyUtils
+import com.example.accounting.security.AppSecurityPreferences
 import com.example.accounting.ui.components.MonthPickerDialog
 import com.example.accounting.ui.components.TransactionListItem
 import com.example.accounting.ui.theme.AccountingTheme
@@ -61,10 +67,20 @@ fun HomeScreen(
     viewModel: HomeViewModel,
     onTransactionClick: (TransactionWithDetails) -> Unit,
     onOpenRecurring: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showMonthPicker by remember { mutableStateOf(false) }
+    var migrationHintDismissed by remember {
+        mutableStateOf(AppSecurityPreferences.isMigrationHintDismissed(context))
+    }
+    val shouldShowMigrationHint = !migrationHintDismissed &&
+        uiState.dailyGroups.isEmpty() &&
+        uiState.searchQuery.isBlank() &&
+        uiState.balanceSummary.totalIncome == 0L &&
+        uiState.balanceSummary.totalExpense == 0L
 
     Column(
         modifier = modifier
@@ -89,6 +105,18 @@ fun HomeScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            if (shouldShowMigrationHint) {
+                item(key = "v110_migration_hint") {
+                    MigrationImportHintCard(
+                        onOpenSettings = onOpenSettings,
+                        onDismiss = {
+                            AppSecurityPreferences.markMigrationHintDismissed(context)
+                            migrationHintDismissed = true
+                        }
+                    )
+                }
+            }
+
             item(key = "rollover_progress_card") {
                 RolloverProgressCard(summary = uiState.balanceSummary)
             }
@@ -554,6 +582,71 @@ private fun EmptyTransactionsCard(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+    }
+}
+
+@Composable
+private fun MigrationImportHintCard(
+    onOpenSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val ext = AccountingTheme.extendedColors
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = ext.sageLight.copy(alpha = 0.55f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Restore,
+                    contentDescription = null,
+                    tint = ext.sageDark,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = "從舊版（v1.0.9 以下）升級嗎？",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Text(
+                text = "新版採用全新獨立套件名稱，不會自動承接舊版資料庫。若舊版尚有帳目，請先從舊版「設定 → 完整備份」匯出，再至新版設定頁還原。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text(
+                        text = "不再顯示",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Button(
+                    onClick = onOpenSettings,
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ext.headerBackground,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Text("前往設定還原")
+                }
+            }
         }
     }
 }

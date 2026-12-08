@@ -49,7 +49,9 @@ data class FullBackupSnapshot(
  */
 object FullBackupSerializer {
 
-    const val MAX_BACKUP_BYTES = 10 * 1024 * 1024 // 10 MB 匯入大小上限，防止 OOM
+    const val MAX_BACKUP_BYTES = 50 * 1024 * 1024          // B2：明文 JSON 大小上限 50 MB
+    const val MAX_ENCRYPTED_FILE_BYTES = 70 * 1024 * 1024  // B2：加密封裝檔上限 70 MB（保留 Base64 膨脹餘裕）
+    const val BACKUP_SIZE_WARNING_BYTES = 35 * 1024 * 1024 // B2：接近上限提醒門檻 35 MB
     const val MAX_MONETARY_AMOUNT = 99_999_999_999L // 11 位數金額上限（999 億），防止 SQLite SUM() 64 位元溢位
     const val MAX_STOCK_HOLDINGS = 500
     private const val MAX_STOCK_NUMERIC = 100_000_000_000.0
@@ -59,7 +61,7 @@ object FullBackupSerializer {
     private const val MAX_NOTE_LENGTH = 500
     private const val MAX_SYMBOL_LENGTH = 20
 
-    fun encode(snapshot: FullBackupSnapshot): String {
+    fun encode(snapshot: FullBackupSnapshot, prettyPrint: Boolean = false): String {
         val root = linkedMapOf<String, Any?>(
             "app" to FullBackupSnapshot.APP_SIGNATURE,
             "backupVersion" to snapshot.backupVersion,
@@ -191,7 +193,7 @@ object FullBackupSerializer {
             }
         )
         return StringBuilder().apply {
-            writeJsonValue(root, indent = 0)
+            writeJsonValue(root, indent = 0, prettyPrint = prettyPrint)
         }.toString()
     }
 
@@ -206,7 +208,7 @@ object FullBackupSerializer {
 
     fun decode(rawJson: String): Result<FullBackupSnapshot> = runCatching {
         require(rawJson.toByteArray(Charsets.UTF_8).size <= MAX_BACKUP_BYTES) {
-            "備份檔過大（超過 10 MB），請確認選擇正確的記帳備份檔"
+            "備份檔過大（超過 50 MB），請確認選擇正確的記帳備份檔"
         }
         val cleaned = rawJson.removePrefix("\uFEFF").trim()
         require(cleaned.isNotEmpty()) { "備份檔內容為空" }
@@ -474,7 +476,7 @@ object FullBackupSerializer {
 
     // ===== JSON Writer =====
 
-    private fun StringBuilder.writeJsonValue(value: Any?, indent: Int) {
+    private fun StringBuilder.writeJsonValue(value: Any?, indent: Int, prettyPrint: Boolean) {
         when (value) {
             null -> append("null")
             is Boolean -> append(if (value) "true" else "false")
@@ -486,33 +488,50 @@ object FullBackupSerializer {
             is List<*> -> {
                 if (value.isEmpty()) {
                     append("[]")
-                } else {
+                } else if (prettyPrint) {
                     append("[\n")
                     value.forEachIndexed { idx, item ->
                         appendIndent(indent + 2)
-                        writeJsonValue(item, indent + 2)
+                        writeJsonValue(item, indent + 2, prettyPrint = true)
                         if (idx < value.lastIndex) append(',')
                         append('\n')
                     }
                     appendIndent(indent)
+                    append(']')
+                } else {
+                    append('[')
+                    value.forEachIndexed { idx, item ->
+                        writeJsonValue(item, indent = 0, prettyPrint = false)
+                        if (idx < value.lastIndex) append(',')
+                    }
                     append(']')
                 }
             }
             is Map<*, *> -> {
                 if (value.isEmpty()) {
                     append("{}")
-                } else {
+                } else if (prettyPrint) {
                     append("{\n")
                     val entries = value.entries.toList()
                     entries.forEachIndexed { idx, (k, v) ->
                         appendIndent(indent + 2)
                         writeEscapedString(k.toString())
                         append(": ")
-                        writeJsonValue(v, indent + 2)
+                        writeJsonValue(v, indent + 2, prettyPrint = true)
                         if (idx < entries.lastIndex) append(',')
                         append('\n')
                     }
                     appendIndent(indent)
+                    append('}')
+                } else {
+                    append('{')
+                    val entries = value.entries.toList()
+                    entries.forEachIndexed { idx, (k, v) ->
+                        writeEscapedString(k.toString())
+                        append(':')
+                        writeJsonValue(v, indent = 0, prettyPrint = false)
+                        if (idx < entries.lastIndex) append(',')
+                    }
                     append('}')
                 }
             }

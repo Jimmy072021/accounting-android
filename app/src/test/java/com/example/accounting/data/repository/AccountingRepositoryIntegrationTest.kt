@@ -4,8 +4,10 @@ import android.app.Application
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.accounting.data.backup.BackupCrypto
 import com.example.accounting.data.local.AccountType
 import com.example.accounting.data.local.AccountingDatabase
+import com.example.accounting.data.local.CardRewardType
 import com.example.accounting.data.local.CardType
 import com.example.accounting.data.local.CategoryType
 import com.example.accounting.data.local.TransactionType
@@ -16,6 +18,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -476,5 +479,280 @@ class AccountingRepositoryIntegrationTest {
         assertTrue(csv.contains("'=HYPERLINK"))
         assertTrue(csv.contains("'+808"))
         assertTrue(csv.contains("'@惡意股票"))
+    }
+
+    @Test
+    fun d1_recurringExpense_pauseAndResume_doesNotBackfillPausedMonths() = runTest {
+        repository.ensureSeeded()
+        val cashAccount = database.accountDao().getAllOnce().first { it.type == AccountType.CASH }
+        val expenseCategory = database.categoryDao().getAllOnce().first { it.type == CategoryType.EXPENSE }
+
+        // 建立 5 號扣款、已入帳至 2026-03 且目前已暫停的固定開支
+        val recurringId = database.recurringExpenseDao().insert(
+            RecurringExpenseEntity(
+                name = "串流影音",
+                amount = 390L,
+                billingDay = 5,
+                accountId = cashAccount.id,
+                categoryId = expenseCategory.id,
+                isActive = false,
+                autoRecord = true,
+                lastPostedYearMonth = 202603
+            )
+        )
+        val paused = database.recurringExpenseDao().getAllOnce().single { it.id == recurringId }
+
+        // 於 2026-09-15（已過本月扣款日 5 號）重新啟用：水位應推進至 202609，絕不可補扣 4~9 月共 6 筆
+        repository.toggleRecurringExpenseActive(paused, today = LocalDate.of(2026, 9, 15)).getOrThrow()
+        val resumedAfterDue = database.recurringExpenseDao().getAllOnce().single { it.id == recurringId }
+        assertTrue(resumedAfterDue.isActive)
+        assertEquals(202609, resumedAfterDue.lastPostedYearMonth)
+
+        val postedAfterDue = repository.processDueRecurringExpenses(today = LocalDate.of(2026, 9, 15)).getOrThrow()
+        assertEquals(0, postedAfterDue)
+        assertEquals(0, database.transactionDao().getAllOnce().size)
+
+        // 再測試：於扣款日前（2026-10-03）從暫停恢復啟用 → 水位推進至 202609，10/05 僅入帳 10 月這 1 筆
+        val pausedAgain = resumedAfterDue.copy(isActive = false, lastPostedYearMonth = 202603)
+        database.recurringExpenseDao().update(pausedAgain)
+        repository.toggleRecurringExpenseActive(pausedAgain, today = LocalDate.of(2026, 10, 3)).getOrThrow()
+        val resumedBeforeDue = database.recurringExpenseDao().getAllOnce().single { it.id == recurringId }
+        assertEquals(202609, resumedBeforeDue.lastPostedYearMonth)
+
+        val postedOnDue = repository.processDueRecurringExpenses(today = LocalDate.of(2026, 10, 5)).getOrThrow()
+        assertEquals(1, postedOnDue)
+        val txs = database.transactionDao().getAllOnce()
+        assertEquals(1, txs.size)
+        assertEquals(202610, txs.single().yearMonth)
+
+        // 同理：透過編輯器開啟 autoRecord（false -> true）亦不可回補過去未自動入帳月份
+        val manualId = database.recurringExpenseDao().insert(
+            RecurringExpenseEntity(
+                name = "健身房",
+                amount = 1_288L,
+                billingDay = 10,
+                accountId = cashAccount.id,
+                categoryId = expenseCategory.id,
+                isActive = true,
+                autoRecord = false,
+                lastPostedYearMonth = 202602
+            )
+        )
+        repository.saveRecurringExpense(
+            id = manualId,
+            name = "健身房",
+            amount = 1_288L,
+            billingDay = 10,
+            accountId = cashAccount.id,
+            cardId = null,
+            categoryId = expenseCategory.id,
+            note = "",
+            isActive = true,
+            autoRecord = true,
+            postImmediatelyForCurrentMonth = false,
+            today = LocalDate.of(2026, 9, 15)
+        ).getOrThrow()
+        val updatedManual = database.recurringExpenseDao().getAllOnce().single { it.id == manualId }
+        assertEquals(202609, updatedManual.lastPostedYearMonth)
+        assertEquals(0, repository.processDueRecurringExpenses(today = LocalDate.of(2026, 9, 15)).getOrThrow())
+    }
+
+    @Test
+    fun t2_fullDatabaseBackupEncryptResetRestore_preservesAllTablesAndBalances() = runTest {
+        var clearedSnapshotsCount = 0
+        val repo = AccountingRepository(
+            database = database,
+            clearPreRestoreSnapshots = { clearedSnapshotsCount++ }
+        )
+        repo.ensureSeeded()
+
+        val accounts = database.accountDao().getAllOnce()
+        val cash = accounts.first { it.type == AccountType.CASH }
+        val bank = accounts.first { it.type == AccountType.BANK }
+        database.accountDao().update(cash.copy(initialBalance = 5_000L))
+        database.accountDao().update(bank.copy(initialBalance = 80_000L))
+
+        val lockedBankId = repo.addAccount(
+            name = "緊急預備金",
+            type = AccountType.BANK,
+            initialBalance = 120_000L,
+            iconKey = "savings",
+            colorHex = 0xFF7B92A4,
+            bankCode = "808"
+        ).getOrThrow()
+        repo.toggleAccountLocked(database.accountDao().getById(lockedBankId)!!).getOrThrow()
+
+        val expenseCat = database.categoryDao().getAllOnce().first { it.type == CategoryType.EXPENSE }
+        val subId = repo.addSubcategory(expenseCat.id, "手搖飲").getOrThrow()
+
+        val cardId = repo.addPaymentCard(
+            name = "玉山 Unicard",
+            cardType = CardType.CREDIT,
+            bankCode = "808",
+            lastFourDigits = "8888",
+            linkedAccountId = null,
+            creditLimit = 100_000L,
+            colorHex = 0xFF5D7A63,
+            rewardType = CardRewardType.POINTS,
+            rewardRatePercent = 3.5,
+            rewardName = "e point"
+        ).getOrThrow()
+        val card = database.paymentCardDao().getById(cardId)!!
+
+        val ts = DateAndCurrencyUtils.localDateToTimestamp(LocalDate.of(2026, 11, 18))
+        repo.saveTransaction(
+            type = TransactionType.EXPENSE,
+            amount = 65L,
+            accountId = cash.id,
+            toAccountId = null,
+            categoryId = expenseCat.id,
+            subcategoryId = subId,
+            timestamp = ts,
+            note = "珍珠奶茶",
+            discountAmount = 15L,
+            discountLabel = "LINE POINTS"
+        ).getOrThrow()
+
+        repo.saveTransaction(
+            type = TransactionType.EXPENSE,
+            amount = 2_400L,
+            accountId = card.linkedAccountId,
+            toAccountId = null,
+            categoryId = expenseCat.id,
+            cardId = card.id,
+            timestamp = ts + 1_000L,
+            note = "高鐵票"
+        ).getOrThrow()
+
+        repo.saveTransaction(
+            type = TransactionType.TRANSFER,
+            amount = 1_500L,
+            accountId = bank.id,
+            toAccountId = cash.id,
+            categoryId = null,
+            timestamp = ts + 2_000L,
+            note = "提款"
+        ).getOrThrow()
+
+        repo.saveRecurringExpense(
+            name = "房租",
+            amount = 15_000L,
+            billingDay = 1,
+            accountId = bank.id,
+            cardId = null,
+            categoryId = expenseCat.id,
+            note = "每月 1 號",
+            isActive = true,
+            autoRecord = true,
+            postImmediatelyForCurrentMonth = false
+        ).getOrThrow()
+
+        database.stockHoldingDao().insert(
+            StockHoldingEntity(
+                symbol = "0056",
+                resolvedSymbol = "0056.TW",
+                name = "元大高股息",
+                shares = BigDecimal("26.5"),
+                averageCost = BigDecimal("35.125"),
+                lastPrice = 37.5,
+                previousClose = 37.0,
+                currency = "TWD",
+                exchangeRateToTwd = 1.0,
+                marketValueAdjustmentTwd = 12L,
+                pnlAdjustmentTwd = -5L,
+                lotSharesSpec = "10,16.5"
+            )
+        )
+
+        repo.saveManualReward(
+            rewardType = CardRewardType.POINTS,
+            rewardName = "e point",
+            amount = 250L,
+            timestamp = ts,
+            note = "首刷禮"
+        ).getOrThrow()
+
+        val balancesBefore = repo.observeAccountsWithBalance().first().associate { it.account.name to it.currentBalance }
+        val plainBackupJson = repo.buildFullBackupJson()
+
+        // 完整走過 GZIP + AES-256-GCM 加密 → 解密 → 反序列化 → 清空 → 還原
+        val password = "RoundTrip#2026!".toCharArray()
+        val encrypted = BackupCrypto.encrypt(plainBackupJson, password).getOrThrow()
+        val decrypted = BackupCrypto.decrypt(encrypted, password).getOrThrow()
+        val parsedSnapshot = repo.parseFullBackupJson(decrypted).getOrThrow()
+
+        repo.resetAllData()
+        assertEquals("P2：重置所有資料時必須清除還原前快照", 1, clearedSnapshotsCount)
+        assertEquals(0, database.transactionDao().getAllOnce().size)
+
+        val restoreReport = repo.restoreFromFullBackup(parsedSnapshot).getOrThrow()
+        assertEquals(0, restoreReport.droppedTransactions)
+
+        val balancesAfter = repo.observeAccountsWithBalance().first().associate { it.account.name to it.currentBalance }
+        assertEquals(balancesBefore, balancesAfter)
+        assertEquals(1, database.paymentCardDao().getAllOnce().size)
+        assertEquals(1, database.recurringExpenseDao().getAllOnce().size)
+        assertEquals(1, database.manualRewardDao().getAllOnce().size)
+        val restoredStock = database.stockHoldingDao().getAllOnce().single()
+        assertEquals(BigDecimal("26.5"), restoredStock.shares)
+        assertEquals(BigDecimal("35.125"), restoredStock.averageCost)
+        assertEquals(12L, restoredStock.marketValueAdjustmentTwd)
+        assertEquals(-5L, restoredStock.pnlAdjustmentTwd)
+        assertEquals("10,16.5", restoredStock.lotSharesSpec)
+        assertTrue(database.accountDao().getAllOnce().first { it.name == "緊急預備金" }.isLocked)
+    }
+
+    @Test
+    fun t2_restoreFromFullBackup_rollsBackAtomicallyWhenInsertFailsMidway() = runTest {
+        repository.ensureSeeded()
+        val cash = database.accountDao().getAllOnce().first { it.type == AccountType.CASH }
+        val expenseCat = database.categoryDao().getAllOnce().first { it.type == CategoryType.EXPENSE }
+        database.accountDao().update(cash.copy(initialBalance = 9_999L))
+        repository.saveTransaction(
+            type = TransactionType.EXPENSE,
+            amount = 111L,
+            accountId = cash.id,
+            toAccountId = null,
+            categoryId = expenseCat.id,
+            timestamp = DateAndCurrencyUtils.localDateToTimestamp(LocalDate.of(2026, 11, 1)),
+            note = "原帳本保留紀錄"
+        ).getOrThrow()
+
+        val accountsBefore = database.accountDao().getAllOnce()
+        val txsBefore = database.transactionDao().getAllOnce()
+
+        val incomingJson = """
+            {
+              "backupVersion": 1,
+              "accounts": [{"id": 1, "name": "新還原帳戶", "type": "CASH", "initialBalance": 500}],
+              "categories": [{"id": 1, "name": "餐飲", "type": "EXPENSE"}],
+              "transactions": [
+                {"id": 100, "type": "EXPENSE", "amount": 50, "accountId": 1, "categoryId": 1, "timestamp": 1700000000000, "yearMonth": 202311, "note": "觸發失敗"}
+              ]
+            }
+        """.trimIndent()
+        val snapshot = repository.parseFullBackupJson(incomingJson).getOrThrow()
+
+        // 注入中途 SQLite 寫入異常觸發器（在舊表已清空、準備寫入 transactions 時中斷）
+        val sqliteDb = database.openHelper.writableDatabase
+        sqliteDb.execSQL(
+            """
+            CREATE TRIGGER fail_tx_insert_during_restore
+            BEFORE INSERT ON transactions
+            BEGIN
+                SELECT RAISE(ABORT, 'simulated mid-restore disk failure');
+            END;
+            """.trimIndent()
+        )
+
+        val result = try {
+            repository.restoreFromFullBackup(snapshot)
+        } finally {
+            sqliteDb.execSQL("DROP TRIGGER IF EXISTS fail_tx_insert_during_restore;")
+        }
+
+        assertFalse("中途失敗時還原必須回傳 failure", result.isSuccess)
+        assertEquals("原帳戶資料必須完整回滾不遺失", accountsBefore, database.accountDao().getAllOnce())
+        assertEquals("原交易資料必須完整回滾不遺失", txsBefore, database.transactionDao().getAllOnce())
     }
 }

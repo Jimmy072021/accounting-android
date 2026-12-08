@@ -184,7 +184,15 @@ cd accounting-android
 
 完整變更紀錄維護於 [`CHANGELOG.md`](CHANGELOG.md)。
 
-### `v1.1.0`（2026-12-08，最新）
+### `v1.1.1`（2026-12-08，最新）
+- **台股估值設定（對齊各家券商）**：股票頁新增「估值設定」功能，支援切換台股市值取整方式（無條件捨去／四捨五入，解決如口袋證券等券商與預設相差 1 元的狀況）及自訂賣出手續費折數（`0.1`～`10.0` 折），即時連動持股清單、校正預覽、CSV 匯出與每日損益通知。
+- **資料庫加密 Fail-Closed 與中斷遷移修復**：強化 SQLCipher 金鑰管理（主備雙槽同步寫入，Keystore 解包失敗時絕不覆寫原金鑰，改顯示「重新嘗試解鎖」恢復頁）；新增啟動自動修復中斷遷移之 `.plain_bak`、`fsync` 落盤與非破壞性 `onCorruption` 保護。
+- **還原前快照加密隔離與重置清除**：還原前自動快照改以 GZIP + Android Keystore AES-256-GCM 加密存於 `noBackupFilesDir` 並排除雲端備份與換機；啟動時主動清理舊版明文快照，重置所有資料時一併永久清除。
+- **App 鎖最上層獨立視窗與 TalkBack 隱私防護**：鎖定與隱私遮罩改以全螢幕 `FLAG_SECURE` 獨立 Dialog 覆蓋所有開啟中的底部面板／對話框，同時清除底層語意樹防止螢幕閱讀器外洩金額。
+- **大型帳本壓縮加密備份與上限提升**：完整備份預設輸出精簡 JSON（明文上限提升至 50 MB）；加密備份（v2）導入 GZIP 壓縮並以 GCM AAD 綁定壓縮標頭與 zip-bomb 防護（加密檔上限 70 MB），實測 3 萬筆交易輕鬆往返且 100% 向下相容舊版備份。
+- **固定開支暫停重啟不補扣、無障礙導覽列與移轉防呆**：修正固定開支暫停後重啟或開啟自動入帳不補扣過去月份；底部導覽列預設改為「不縮起（常駐顯示）」並於 TalkBack／焦點狀態停用自動收合（符合 WCAG 2.2.1）；強化 Release 移轉警告、更新通知導向說明頁與首頁空帳本還原引導，並擴充至 **132 項自動化測試**（含 SQLCipher 真機 WAL 遷移測試、全 8 表端對端加密備份／原子回滾與 Entity 欄位反射守護）。
+
+### `v1.1.0`（2026-12-08）
 - **正式 `applicationId` 遷移（`io.github.jimmy072021.accounting`）**：脫離範例套件 ID（請舊版使用者先匯出備份再安裝新版還原）。
 - **資料庫與生物辨識深度安全加固**：導入 SQLCipher 本機資料庫靜態加密（自動無縫將既有明文 DB 遷移加密）、`AppLockHelper` 強化為 `BIOMETRIC_STRONG` + Keystore `CryptoObject`、備份加密升級 v2 + GCM AAD + 10 碼最低密碼、BiometricBackupVault 改用 A/B 雙槽安全輪換、新增「隱藏小工具金額」隱私開關、遠端規則檔保留 commit SHA 並支援 `#sha256=` 驗證、GitHub Actions 全面釘選 commit SHA。
 - **資料庫 v16 `BigDecimal` 持股精度與遷移驗證**：`StockHoldingEntity` 的 `shares` 與 `averageCost` 改以 `TEXT` (`BigDecimal`) 儲存並以 `MigrationTestHelper` 驗證升級；補齊還原前自動本機快照、CSV 公式注入防護、`CardRewardCalculator` 整月 ROUND 模式修正與 `CategoryDao` 預設分類防呆。

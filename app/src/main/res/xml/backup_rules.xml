@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    個人財務資料僅限本機儲存，禁止 Android 系統自動雲端備份資料庫，
+    個人財務資料僅限本機儲存，禁止 Android 系統自動雲端備份資料庫、安全偏好與還原前快照，
     請透過 App 內「匯出完整備份檔 (JSON)」主動掌控備份存放位置。
 -->
 <full-backup-content>
     <exclude domain="database" path="." />
     <exclude domain="sharedpref" path="accounting_security_prefs.xml" />
+    <exclude domain="file" path="pre_restore_backups/" />
 </full-backup-content>

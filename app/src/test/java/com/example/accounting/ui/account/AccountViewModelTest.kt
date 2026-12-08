@@ -6,6 +6,9 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.accounting.AppContainer
 import com.example.accounting.data.local.AccountType
 import com.example.accounting.data.local.AccountingDatabase
+import com.example.accounting.data.local.entity.StockHoldingEntity
+import com.example.accounting.domain.calculator.StockValuationConfig
+import com.example.accounting.domain.calculator.TaiwanStockMarketValueRounding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -84,5 +87,43 @@ class AccountViewModelTest {
             viewModel.uiState.first { it.accountsLastSyncedAt > 0L && !it.isSyncingAccounts }
         }
         assertTrue(syncedState.feedbackMessage.orEmpty().contains("同步"))
+    }
+
+    @Test
+    fun updateStockValuationConfig_reactivelyUpdatesMarketValueAndFeeDiscount() = runBlocking {
+        // 51 * 91.58 = 4670.58 -> FLOOR: 4670 (fee=6), HALF_UP + 2.8折: 4671 (fee=1)
+        database.stockHoldingDao().insert(
+            StockHoldingEntity(
+                symbol = "0050",
+                resolvedSymbol = "0050.TW",
+                name = "元大台灣50",
+                shares = 51.0,
+                averageCost = 90.0,
+                lastPrice = 91.58,
+                currency = "TWD",
+                exchangeRateToTwd = 1.0
+            )
+        )
+
+        val initial = withTimeout(5_000L) {
+            viewModel.uiState.first { it.stockPortfolio.items.isNotEmpty() }
+        }
+        assertEquals(4_670L, initial.stockPortfolio.totalMarketValueTwd)
+        assertEquals(6L, initial.stockPortfolio.items.first().estimatedSellFeeTwd)
+
+        viewModel.updateStockValuationConfig(
+            StockValuationConfig(
+                taiwanMarketValueRounding = TaiwanStockMarketValueRounding.HALF_UP,
+                taiwanBrokerFeeDiscountZhe = 2.8
+            )
+        )
+
+        val updated = withTimeout(5_000L) {
+            viewModel.uiState.first { it.stockPortfolio.totalMarketValueTwd == 4_671L }
+        }
+        assertEquals(4_671L, updated.stockPortfolio.totalMarketValueTwd)
+        assertEquals(1L, updated.stockPortfolio.items.first().estimatedSellFeeTwd)
+        assertTrue(updated.feedbackMessage.orEmpty().contains("四捨五入"))
+        assertTrue(updated.feedbackMessage.orEmpty().contains("2.8 折"))
     }
 }

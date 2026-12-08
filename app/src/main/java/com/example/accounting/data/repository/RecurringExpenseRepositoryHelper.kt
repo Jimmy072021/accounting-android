@@ -45,7 +45,8 @@ internal class RecurringExpenseRepositoryHelper(
         note: String = "",
         isActive: Boolean = true,
         autoRecord: Boolean = true,
-        postImmediatelyForCurrentMonth: Boolean = false
+        postImmediatelyForCurrentMonth: Boolean = false,
+        today: LocalDate = DateAndCurrencyUtils.currentDate()
     ): Result<Long> = runCatchingCancellable {
         val trimmedName = name.trim()
         require(trimmedName.isNotEmpty()) { "請輸入固定開支名稱" }
@@ -67,13 +68,19 @@ internal class RecurringExpenseRepositoryHelper(
             ?: throw IllegalStateException("找不到支出分類")
 
         val savedId = recurringMutex.withLock {
-            val today = DateAndCurrencyUtils.currentDate()
             val currentYm = YearMonth.from(today)
             val currentYmInt = currentYm.toYearMonthInt()
 
             database.withTransaction {
                 val existing = if (id != 0L) recurringExpenseDao.getById(id) else null
+                val resumedAutoTracking = existing != null && (
+                    (!existing.isActive && isActive) ||
+                        (!existing.autoRecord && autoRecord)
+                    )
                 val initialLastPostedYm = when {
+                    existing != null && resumedAutoTracking && !postImmediatelyForCurrentMonth ->
+                        // D1：從暫停恢復或由手動切回自動入帳時，推進水位線以跳過暫停／手動期間，避免一次補扣整段歷史月份
+                        maxOf(existing.lastPostedYearMonth, resumeWatermarkYearMonth(today, billingDay))
                     existing != null -> existing.lastPostedYearMonth
                     postImmediatelyForCurrentMonth -> currentYmInt
                     else -> {
@@ -120,11 +127,26 @@ internal class RecurringExpenseRepositoryHelper(
         savedId
     }
 
-    suspend fun toggleRecurringExpenseActive(item: RecurringExpenseEntity): Result<Unit> =
+    suspend fun toggleRecurringExpenseActive(
+        item: RecurringExpenseEntity,
+        today: LocalDate = DateAndCurrencyUtils.currentDate()
+    ): Result<Unit> =
         recurringMutex.withLock {
             runCatchingCancellable {
                 val latest = recurringExpenseDao.getById(item.id) ?: return@runCatchingCancellable
-                recurringExpenseDao.update(latest.copy(isActive = !latest.isActive))
+                val nextActive = !latest.isActive
+                // D1：由暫停切回啟用時推進 lastPostedYearMonth，避免自動補記整個暫停期間的扣款
+                val nextLastPosted = if (nextActive) {
+                    maxOf(latest.lastPostedYearMonth, resumeWatermarkYearMonth(today, latest.billingDay))
+                } else {
+                    latest.lastPostedYearMonth
+                }
+                recurringExpenseDao.update(
+                    latest.copy(
+                        isActive = nextActive,
+                        lastPostedYearMonth = nextLastPosted
+                    )
+                )
             }
         }
 
@@ -227,5 +249,20 @@ internal class RecurringExpenseRepositoryHelper(
                 updatedAt = now
             )
         )
+    }
+
+    /**
+     * D1：恢復啟用或切回自動入帳時的水位線計算。
+     * - 若本月扣款日已過（today > dueThisMonth）：推進至本月，下期從下個月開始扣款。
+     * - 若本月扣款日尚未到或正好為今日（today <= dueThisMonth）：推進至上個月，本月仍可正常於扣款日入帳。
+     */
+    private fun resumeWatermarkYearMonth(today: LocalDate, billingDay: Int): Int {
+        val currentYm = YearMonth.from(today)
+        val dueThisMonth = RecurringExpenseSchedule.effectiveBillingDate(currentYm, billingDay)
+        return if (today.isAfter(dueThisMonth)) {
+            currentYm.toYearMonthInt()
+        } else {
+            currentYm.minusMonths(1).toYearMonthInt()
+        }
     }
 }

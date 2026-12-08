@@ -40,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -74,7 +75,8 @@ fun FloatingCapsuleBottomBar(
     onRevealNavBar: () -> Unit,
     onNavigate: (AppDestination) -> Unit,
     onAddClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onNavBarFocusChanged: (Boolean) -> Unit = {}
 ) {
     val ext = AccountingTheme.extendedColors
 
@@ -137,6 +139,7 @@ fun FloatingCapsuleBottomBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onFocusChanged { onNavBarFocusChanged(it.hasFocus) }
                     .shadow(elevation = 10.dp, shape = RoundedCornerShape(32.dp), clip = false)
                     .clip(RoundedCornerShape(32.dp))
                     .background(ext.capsuleNavBackground)

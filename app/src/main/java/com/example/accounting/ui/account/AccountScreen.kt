@@ -84,6 +84,7 @@ fun AccountScreen(
     val isSyncingCardPresets by viewModel.isSyncingCardPresets.collectAsStateWithLifecycle()
     val cardPresetsLastSyncedAt by viewModel.cardPresetsLastSyncedAt.collectAsStateWithLifecycle()
     val stockOcrBetaEnabled by viewModel.stockOcrBetaEnabled.collectAsStateWithLifecycle()
+    val stockValuationConfig by viewModel.stockValuationConfig.collectAsStateWithLifecycle()
     val ext = AccountingTheme.extendedColors
 
     var showAddAccountDialog by remember { mutableStateOf(false) }
@@ -117,6 +118,7 @@ fun AccountScreen(
     var showAddStockDialog by remember { mutableStateOf(false) }
     var editingStock by remember { mutableStateOf<StockHoldingEntity?>(null) }
     var deletingStock by remember { mutableStateOf<StockHoldingEntity?>(null) }
+    var showStockValuationConfigDialog by remember { mutableStateOf(false) }
     var isScanningPortfolioOcr by remember { mutableStateOf(false) }
     var portfolioOcrResult by remember { mutableStateOf<StockPortfolioOcrResult?>(null) }
 
@@ -518,9 +520,11 @@ fun AccountScreen(
                     item(key = "stock_portfolio_header") {
                         StockPortfolioSummaryCard(
                             portfolio = uiState.stockPortfolio,
+                            valuationConfig = stockValuationConfig,
                             isRefreshing = uiState.isRefreshingStocks,
                             showScreenshotOcr = stockOcrBetaEnabled,
                             isScanningOcr = isScanningPortfolioOcr,
+                            onOpenValuationConfig = { showStockValuationConfigDialog = true },
                             onScanScreenshot = launchPortfolioScreenshotPicker,
                             onRefreshAll = viewModel::refreshAllStockPrices,
                             onAddStock = { showAddStockDialog = true }
@@ -744,6 +748,9 @@ fun AccountScreen(
         isSyncingCardPresets = isSyncingCardPresets,
         cardPresetsLastSyncedAt = cardPresetsLastSyncedAt,
         stockOcrBetaEnabled = stockOcrBetaEnabled,
+        stockValuationConfig = stockValuationConfig,
+        showStockValuationConfigDialog = showStockValuationConfigDialog,
+        onDismissStockValuationConfig = { showStockValuationConfigDialog = false },
         showAddAccountDialog = showAddAccountDialog,
         onDismissAddAccount = { showAddAccountDialog = false },
         editingAccount = editingAccount,

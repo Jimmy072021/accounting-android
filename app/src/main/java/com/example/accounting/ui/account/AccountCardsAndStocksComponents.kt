@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -46,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.example.accounting.data.local.model.AccountWithBalance
 import com.example.accounting.domain.calculator.StockHoldingValuation
 import com.example.accounting.domain.calculator.StockPortfolioSummary
+import com.example.accounting.domain.calculator.StockValuationConfig
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.ui.theme.AccountingTheme
 import com.example.accounting.ui.theme.IconRegistry
@@ -373,9 +375,11 @@ internal fun AccountCard(
 @Composable
 internal fun StockPortfolioSummaryCard(
     portfolio: StockPortfolioSummary,
+    valuationConfig: StockValuationConfig = StockValuationConfig.DEFAULT,
     isRefreshing: Boolean,
     showScreenshotOcr: Boolean,
     isScanningOcr: Boolean,
+    onOpenValuationConfig: () -> Unit = {},
     onScanScreenshot: () -> Unit,
     onRefreshAll: () -> Unit,
     onAddStock: () -> Unit
@@ -522,12 +526,40 @@ internal fun StockPortfolioSummaryCard(
                     color = pnlColor
                 )
                 if (portfolio.totalEstimatedSellCostTwd > 0L) {
+                    val discountSuffix = if (valuationConfig.hasFeeDiscount) {
+                        "（${valuationConfig.formattedDiscountLabel}）"
+                    } else {
+                        ""
+                    }
                     Text(
-                        text = "對齊券商算法 · 已扣預估賣出稅費 ${DateAndCurrencyUtils.formatAmount(portfolio.totalEstimatedSellCostTwd)}",
+                        text = "對齊券商算法$discountSuffix · 已扣預估賣出稅費 ${DateAndCurrencyUtils.formatAmount(portfolio.totalEstimatedSellCostTwd)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(ext.sageLight)
+                    .clickable(onClick = onOpenValuationConfig)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Tune,
+                    contentDescription = "設定台股券商算法",
+                    tint = ext.sageDark,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = "台股算法：${valuationConfig.formattedSummaryTag}（點擊調整）",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                    color = ext.sageDark
+                )
             }
 
             if (portfolio.latestUpdatedAt > 0L) {

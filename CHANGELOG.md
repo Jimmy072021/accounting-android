@@ -4,6 +4,27 @@
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-08
+
+### Added
+- **台股估值設定（對齊各家券商 App）**：於股票分頁新增 [`StockValuationConfigDialog`](app/src/main/java/com/example/accounting/ui/account/StockValuationConfigDialog.kt)，支援切換台股市值取整方式（無條件捨去／四捨五入）與自訂券商手續費折數（`0.1`～`10.0` 折），即時套用於持股總覽、校正預覽、CSV 匯出與每日損益通知。
+- **SQLCipher 資料庫金鑰異常恢復畫面（S1）**：[`MainActivity.kt`](app/src/main/java/com/example/accounting/MainActivity.kt) 與 [`AccountingApplication.kt`](app/src/main/java/com/example/accounting/AccountingApplication.kt) 新增啟動金鑰異常容錯與「重新嘗試解鎖」畫面，完整保留既有金鑰與加密帳本。
+- **首頁舊版移轉還原引導卡片（R1）**：[`HomeScreen.kt`](app/src/main/java/com/example/accounting/ui/home/HomeScreen.kt) 於全新安裝空帳本狀態顯示可關閉之「從舊版升級還原備份」提示卡片，一鍵前往設定頁；[`.github/workflows/release.yml`](.github/workflows/release.yml) 自動於 Release Notes 前兩行加入移轉與備份警告。
+- **完整加密備份壓縮、SQLCipher 實測與端對端測試（T1 / T2）**：新增 [`DatabaseEncryptionHelperTest.kt`](app/src/test/java/com/example/accounting/data/local/DatabaseEncryptionHelperTest.kt) 與真機 [`DatabaseEncryptionMigrationTest.kt`](app/src/androidTest/java/com/example/accounting/data/local/DatabaseEncryptionMigrationTest.kt)，並擴充全 8 表加密備份→重置→還原、SQLite trigger 模擬中途失敗之原子回滾、Entity 欄位反射守護與 3 萬筆交易壓縮往返測試（單元＋整合測試達 132 項）。
+
+### Security
+- **Fail-Closed 金鑰持久化與中斷遷移修復（S1 / S2 / B3）**：[`DatabasePassphraseManager.kt`](app/src/main/java/com/example/accounting/security/DatabasePassphraseManager.kt) 改以同步 `commit()` 寫入主備雙槽且解包失敗絕不覆寫既有金鑰；[`DatabaseEncryptionHelper.kt`](app/src/main/java/com/example/accounting/data/local/DatabaseEncryptionHelper.kt) 新增 `.plain_bak` 中斷恢復、`fsync` 落盤與非破壞性 `onCorruption` 防護。
+- **還原前快照加密隔離與重置清除（P1 / P2）**：新增 [`PreRestoreSnapshotStore.kt`](app/src/main/java/com/example/accounting/security/PreRestoreSnapshotStore.kt)，改以 GZIP + Keystore AES-256-GCM 加密儲存於 `noBackupFilesDir/pre_restore_backups/`（並排除於 `backup_rules.xml`／`data_extraction_rules.xml`），自動清理舊版明文快照並於 `resetAllData()` 時永久刪除。
+- **App 鎖最上層獨立視窗與底層語意樹清除（A2 / S4）**：鎖定與隱私遮罩期間以設定 `FLAG_SECURE` 的全螢幕最上層 `Dialog` 覆蓋所有開啟中的 `ModalBottomSheet`／`AlertDialog`，同時對底層內容套用 `clearAndSetSemantics {}` 防止 TalkBack 讀取金額。
+
+### Changed
+- **精簡 JSON 備份與 GZIP 壓縮加密（B2）**：[`FullBackupSerializer.kt`](app/src/main/java/com/example/accounting/data/backup/FullBackupSerializer.kt) 預設輸出精簡 JSON 並將明文上限提升至 50 MB；[`BackupCrypto.kt`](app/src/main/java/com/example/accounting/data/backup/BackupCrypto.kt) 加密備份導入 GZIP 壓縮（綁定 GCM AAD 並具備解壓上限防護，向下相容舊版 v1／無壓縮 v2），加密檔上限放寬至 70 MB。
+- **底部導覽列無障礙合規（U1）**：[`NavBarAutoHideOption`](app/src/main/java/com/example/accounting/security/AppSecurityPreferences.kt) 預設改為 `NEVER`（常駐顯示），並於啟用 TalkBack／切換存取或導覽列具焦點時自動停用縮起，遵循 `LocalAccessibilityManager.calculateRecommendedTimeoutMillis`。
+- **更新通知移轉版本導向與發行檢核修正（R1 / R2）**：[`AppUpdateChecker.kt`](app/src/main/java/com/example/accounting/data/remote/AppUpdateChecker.kt) 偵測移轉提醒時優先開啟 Release 說明頁而非直接下載 APK；修正 [`RELEASING.md`](RELEASING.md) GitHub Secrets 變數名稱。
+
+### Fixed
+- **固定開支暫停後重啟不補扣歷史月份（D1）**：修正 [`RecurringExpenseRepositoryHelper.kt`](app/src/main/java/com/example/accounting/data/repository/RecurringExpenseRepositoryHelper.kt) 重新啟用暫停項目或切換自動入帳時未推進水位導致一次回補多期扣款的問題。
+
 ## [1.1.0] - 2026-12-08
 
 > ⚠️ **重大升級提醒（`applicationId` 變更）**：本版本將 `applicationId` 由 `com.example.accounting` 正式變更為 `io.github.jimmy072021.accounting`。既有使用者請先於舊版 **設定 → 匯出完整備份 (JSON)**，安裝 `v1.1.0` 後透過 **從備份檔還原 (JSON)** 移轉資料，再解除安裝舊版。
