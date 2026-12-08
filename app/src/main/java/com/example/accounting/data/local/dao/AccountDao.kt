@@ -17,13 +17,34 @@ interface AccountDao {
         """
         SELECT a.*,
             a.initialBalance
-            + COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.accountId = a.id AND t.type = 'INCOME'), 0)
-            - COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.accountId = a.id AND t.type = 'EXPENSE'), 0)
-            - COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.accountId = a.id AND t.type = 'TRANSFER'), 0)
-            + COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.toAccountId = a.id AND t.type = 'TRANSFER'), 0)
+            + COALESCE(src.netFlow, 0)
+            + COALESCE(dst.inTransfer, 0)
             AS currentBalance,
-            (SELECT COUNT(*) FROM transactions t WHERE t.accountId = a.id OR t.toAccountId = a.id) AS transactionCount
+            COALESCE(src.txCount, 0) + COALESCE(dst.inCount, 0) AS transactionCount
         FROM accounts a
+        LEFT JOIN (
+            SELECT
+                accountId,
+                SUM(
+                    CASE
+                        WHEN type = 'INCOME' THEN amount
+                        WHEN type = 'EXPENSE' OR type = 'TRANSFER' THEN -amount
+                        ELSE 0
+                    END
+                ) AS netFlow,
+                COUNT(*) AS txCount
+            FROM transactions
+            GROUP BY accountId
+        ) src ON src.accountId = a.id
+        LEFT JOIN (
+            SELECT
+                toAccountId,
+                SUM(CASE WHEN type = 'TRANSFER' THEN amount ELSE 0 END) AS inTransfer,
+                SUM(CASE WHEN accountId != toAccountId THEN 1 ELSE 0 END) AS inCount
+            FROM transactions
+            WHERE toAccountId IS NOT NULL
+            GROUP BY toAccountId
+        ) dst ON dst.toAccountId = a.id
         ORDER BY a.sortOrder ASC, a.id ASC
         """
     )
@@ -33,13 +54,34 @@ interface AccountDao {
         """
         SELECT a.*,
             a.initialBalance
-            + COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.accountId = a.id AND t.type = 'INCOME'), 0)
-            - COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.accountId = a.id AND t.type = 'EXPENSE'), 0)
-            - COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.accountId = a.id AND t.type = 'TRANSFER'), 0)
-            + COALESCE((SELECT SUM(t.amount) FROM transactions t WHERE t.toAccountId = a.id AND t.type = 'TRANSFER'), 0)
+            + COALESCE(src.netFlow, 0)
+            + COALESCE(dst.inTransfer, 0)
             AS currentBalance,
-            (SELECT COUNT(*) FROM transactions t WHERE t.accountId = a.id OR t.toAccountId = a.id) AS transactionCount
+            COALESCE(src.txCount, 0) + COALESCE(dst.inCount, 0) AS transactionCount
         FROM accounts a
+        LEFT JOIN (
+            SELECT
+                accountId,
+                SUM(
+                    CASE
+                        WHEN type = 'INCOME' THEN amount
+                        WHEN type = 'EXPENSE' OR type = 'TRANSFER' THEN -amount
+                        ELSE 0
+                    END
+                ) AS netFlow,
+                COUNT(*) AS txCount
+            FROM transactions
+            GROUP BY accountId
+        ) src ON src.accountId = a.id
+        LEFT JOIN (
+            SELECT
+                toAccountId,
+                SUM(CASE WHEN type = 'TRANSFER' THEN amount ELSE 0 END) AS inTransfer,
+                SUM(CASE WHEN accountId != toAccountId THEN 1 ELSE 0 END) AS inCount
+            FROM transactions
+            WHERE toAccountId IS NOT NULL
+            GROUP BY toAccountId
+        ) dst ON dst.toAccountId = a.id
         ORDER BY a.sortOrder ASC, a.id ASC
         """
     )

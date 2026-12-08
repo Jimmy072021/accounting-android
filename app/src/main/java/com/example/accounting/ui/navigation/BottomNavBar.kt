@@ -8,7 +8,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -98,6 +100,11 @@ fun FloatingCapsuleBottomBar(
                     onClick = onAddClick,
                     shape = RoundedCornerShape(50),
                     color = ext.headerBackground,
+                    border = if (ext.isDark) {
+                        BorderStroke(1.dp, ext.sageDark.copy(alpha = 0.32f))
+                    } else {
+                        null
+                    },
                     shadowElevation = 8.dp,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
@@ -143,6 +150,17 @@ fun FloatingCapsuleBottomBar(
                     .shadow(elevation = 10.dp, shape = RoundedCornerShape(32.dp), clip = false)
                     .clip(RoundedCornerShape(32.dp))
                     .background(ext.capsuleNavBackground)
+                    .then(
+                        if (ext.isDark) {
+                            Modifier.border(
+                                width = 1.dp,
+                                color = ext.subtleDivider.copy(alpha = 0.85f),
+                                shape = RoundedCornerShape(32.dp)
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
                     .padding(horizontal = 8.dp, vertical = 7.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
@@ -156,7 +174,11 @@ fun FloatingCapsuleBottomBar(
                             .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(24.dp))
                             .background(
-                                if (isSelected) ext.headerBackground.copy(alpha = 0.36f) else Color.Transparent
+                                when {
+                                    !isSelected -> Color.Transparent
+                                    ext.isDark -> ext.sageDark.copy(alpha = 0.22f)
+                                    else -> ext.headerBackground.copy(alpha = 0.36f)
+                                }
                             )
                             .semantics {
                                 selected = isSelected

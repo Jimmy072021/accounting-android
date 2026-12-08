@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    個人財務資料僅限本機儲存，禁止 Android 系統自動雲端備份資料庫、安全偏好與還原前快照，
-    請透過 App 內「匯出完整備份檔 (JSON)」主動掌控備份存放位置。
+    S-02：改採嚴格白名單策略（Allowlist）：
+    僅允許備份無敏感財務資料的純介面與提醒偏好設定；
+    本機帳務資料庫（database）、安全金鑰與鎖定偏好（accounting_security_prefs.xml）、
+    內部一次性資料遷移旗標（accounting_internal_migrations.xml）、
+    遠端規則與更新快取及還原前安全快照（pre_restore_backups/）一律不參與系統自動雲端備份。
 -->
 <full-backup-content>
-    <exclude domain="database" path="." />
-    <exclude domain="sharedpref" path="accounting_security_prefs.xml" />
-    <exclude domain="file" path="pre_restore_backups/" />
+    <include domain="sharedpref" path="accounting_ui_prefs.xml" />
+    <include domain="sharedpref" path="accounting_widget_prefs.xml" />
+    <include domain="sharedpref" path="accounting_reminder_prefs.xml" />
 </full-backup-content>

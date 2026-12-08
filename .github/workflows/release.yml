@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-release:
-    name: Test, Lint & Build Signed Release APK
+    name: Test, Lint & Build Signed Release APKs (GMS + FOSS)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -54,23 +54,26 @@ jobs:
           chmod 600 "$KEYSTORE_FILE"
           echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
 
-      - name: Run unit tests & lint
-        run: ./gradlew testDebugUnitTest lintDebug --stacktrace
+      - name: Run unit tests & lint (GMS + FOSS)
+        run: ./gradlew testGmsDebugUnitTest testFossDebugUnitTest lintGmsDebug lintFossDebug --stacktrace
 
-      - name: Build Release APK
+      - name: Build Release APKs (GMS + FOSS)
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew assembleRelease --stacktrace
+        run: ./gradlew assembleGmsRelease assembleFossRelease --stacktrace
 
       - name: Cleanup keystore immediately after build
         if: always()
         run: rm -f "$RUNNER_TEMP/release-keystore.jks"
 
-      - name: Generate SHA-256 checksum
+      - name: Collect APKs & Generate SHA-256 checksum
         run: |
-          cd app/build/outputs/release-apk
+          mkdir -p app/build/outputs/release-bundle
+          cp app/build/outputs/release-apk/gms/*.apk app/build/outputs/release-bundle/
+          cp app/build/outputs/release-apk/foss/*.apk app/build/outputs/release-bundle/
+          cd app/build/outputs/release-bundle
           sha256sum *.apk > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
@@ -79,8 +82,8 @@ jobs:
         with:
           name: signed-release-assets
           path: |
-            app/build/outputs/release-apk/*.apk
-            app/build/outputs/release-apk/SHA256SUMS.txt
+            app/build/outputs/release-bundle/*.apk
+            app/build/outputs/release-bundle/SHA256SUMS.txt
           retention-days: 1
 
   publish-release:
@@ -104,6 +107,10 @@ jobs:
           cat <<'EOF' > release-assets/RELEASE_NOTES.md
           ⚠️ 重要移轉提醒：v1.1.0 起更換全新套件名稱，舊版（v1.0.9 以下）更新前請務必先至「設定 → 完整備份」匯出資料！
           切勿直接移除舊版 App，請安裝新版並於設定還原備份確認資料完整後，再移除舊版 App。
+
+          📦 發行版本說明：
+          - `Accounting-x.y.z.apk`：標準版（含選配 Google ML Kit 股票截圖辨識 Beta，預設關閉）。
+          - `Accounting-x.y.z-foss.apk`：100% 純開源 FOSS 版（不含任何 Google Play Services 專有二進位）。
 
           ---
           EOF

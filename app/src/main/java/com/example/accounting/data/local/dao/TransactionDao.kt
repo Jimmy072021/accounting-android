@@ -18,6 +18,20 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface TransactionDao {
 
+    /**
+     * 啟動與切換月份快速路徑：無搜尋關鍵字時直接以 yearMonth 索引查詢，
+     * 省去 5 張關聯表的無效 LEFT JOIN（詳情由 Room @Transaction 批次 IN 查詢補齊）。
+     */
+    @Transaction
+    @Query(
+        """
+        SELECT * FROM transactions
+        WHERE yearMonth = :yearMonth
+        ORDER BY timestamp DESC, id DESC
+        """
+    )
+    fun observeMonthlyTransactionsAll(yearMonth: Int): Flow<List<TransactionWithDetails>>
+
     @Transaction
     @Query(
         """

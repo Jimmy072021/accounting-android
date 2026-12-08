@@ -15,6 +15,7 @@ import com.example.accounting.domain.calculator.StockPortfolioSummary
 import com.example.accounting.domain.util.runCatchingCancellable
 import com.example.accounting.security.AppSecurityPreferences
 import com.example.accounting.security.NavBarAutoHideOption
+import com.example.accounting.security.PreRestoreSnapshotInfo
 import com.example.accounting.widget.WidgetTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,8 +61,25 @@ class SettingsViewModel(
     private val _backupTransferState = MutableStateFlow(BackupTransferState())
     val backupTransferState: StateFlow<BackupTransferState> = _backupTransferState.asStateFlow()
 
+    /** D-01：本機留存的還原前安全快照清單 */
+    private val _preRestoreSnapshots = MutableStateFlow<List<PreRestoreSnapshotInfo>>(emptyList())
+    val preRestoreSnapshots: StateFlow<List<PreRestoreSnapshotInfo>> = _preRestoreSnapshots.asStateFlow()
+
     @Volatile
-    private var pendingExportPassword: String? = null
+    private var pendingExportPasswordChars: CharArray? = null
+
+    init {
+        refreshPreRestoreSnapshots()
+    }
+
+    override fun onCleared() {
+        clearPendingExportPassword()
+    }
+
+    private fun clearPendingExportPassword() {
+        pendingExportPasswordChars?.fill('\u0000')
+        pendingExportPasswordChars = null
+    }
 
     private val categoriesFlow = combine(
         repository.observeCategories(CategoryType.EXPENSE),
@@ -202,20 +220,24 @@ class SettingsViewModel(
     }
 
     fun prepareBackupExport(password: String?) {
-        pendingExportPassword = password
+        clearPendingExportPassword()
+        pendingExportPasswordChars = password?.toCharArray()
         appContainer.markExternalPickerLaunched()
     }
 
     fun exportFullBackupToUri(contentResolver: ContentResolver, uri: Uri?) {
-        val passwordToUse = pendingExportPassword
-        pendingExportPassword = null
-        if (uri == null) return
+        val pwdChars = pendingExportPasswordChars
+        pendingExportPasswordChars = null
+        if (uri == null) {
+            pwdChars?.fill('\u0000')
+            return
+        }
+        val isEncryptedExport = pwdChars != null
 
         viewModelScope.launch {
             runCatchingCancellable {
                 val plainJson = repository.buildFullBackupJson()
-                val outputContent = if (passwordToUse != null) {
-                    val pwdChars = passwordToUse.toCharArray()
+                val outputContent = if (pwdChars != null) {
                     try {
                         withContext(Dispatchers.Default) {
                             BackupCrypto.encrypt(plainJson, pwdChars).getOrThrow()
@@ -227,7 +249,7 @@ class SettingsViewModel(
                     plainJson
                 }
                 val outputBytes = outputContent.toByteArray(Charsets.UTF_8)
-                val maxAllowedBytes = if (passwordToUse != null) {
+                val maxAllowedBytes = if (isEncryptedExport) {
                     FullBackupSerializer.MAX_ENCRYPTED_FILE_BYTES
                 } else {
                     FullBackupSerializer.MAX_BACKUP_BYTES
@@ -246,7 +268,7 @@ class SettingsViewModel(
             }.onSuccess { writtenBytes ->
                 val warningSuffix = if (writtenBytes >= FullBackupSerializer.BACKUP_SIZE_WARNING_BYTES) {
                     val sizeMb = writtenBytes / (1024 * 1024)
-                    if (passwordToUse == null) {
+                    if (!isEncryptedExport) {
                         "（檔案約 $sizeMb MB，建議改用密碼加密以啟用壓縮縮小體積）"
                     } else {
                         "（檔案約 $sizeMb MB，已接近單檔上限）"
@@ -254,12 +276,13 @@ class SettingsViewModel(
                 } else {
                     ""
                 }
-                feedbackMessageFlow.value = if (passwordToUse != null) {
+                feedbackMessageFlow.value = if (isEncryptedExport) {
                     "已成功建立加密完整備份（AES-256-GCM 壓縮加密）$warningSuffix"
                 } else {
                     "已成功建立完整備份（含帳戶、卡片、股票、分類與明細）$warningSuffix"
                 }
             }.onFailure {
+                pwdChars?.fill('\u0000')
                 feedbackMessageFlow.value = "完整備份失敗：${it.message}"
             }
         }
@@ -454,11 +477,43 @@ class SettingsViewModel(
     suspend fun getStockPortfolioSummary(): StockPortfolioSummary =
         repository.getStockPortfolioSummaryOnce()
 
+    fun refreshPreRestoreSnapshots() {
+        viewModelScope.launch {
+            _preRestoreSnapshots.value = appContainer.listPreRestoreSnapshots()
+        }
+    }
+
+    fun previewPreRestoreSnapshot(fileName: String) {
+        viewModelScope.launch {
+            runCatchingCancellable {
+                val json = appContainer.readPreRestoreSnapshotJson(fileName).getOrThrow()
+                repository.parseFullBackupJson(json).getOrThrow()
+            }.onSuccess { snapshot ->
+                _backupTransferState.update { it.copy(pendingRestoreBackup = snapshot) }
+            }.onFailure { err ->
+                feedbackMessageFlow.value = "無法讀取本機安全快照：${err.message}"
+            }
+        }
+    }
+
+    fun deletePreRestoreSnapshot(fileName: String) {
+        viewModelScope.launch {
+            val deleted = appContainer.deletePreRestoreSnapshot(fileName)
+            _preRestoreSnapshots.value = appContainer.listPreRestoreSnapshots()
+            feedbackMessageFlow.value = if (deleted) {
+                "已刪除該份覆蓋前安全快照"
+            } else {
+                "刪除安全快照失敗"
+            }
+        }
+    }
+
     fun restoreFullBackup(snapshot: FullBackupSnapshot) {
         _backupTransferState.update { it.copy(pendingRestoreBackup = null) }
         viewModelScope.launch {
             repository.restoreFromFullBackup(snapshot)
                 .onSuccess { report ->
+                    _preRestoreSnapshots.value = appContainer.listPreRestoreSnapshots()
                     val summary = "已完整還原：${report.regularAccountCount} 個帳戶、${report.paymentCardCount} 張卡片、${report.stockHoldingCount} 檔股票、${report.transactionCount} 筆交易"
                     val warnings = buildList {
                         if (report.totalDroppedCount > 0) {
@@ -490,7 +545,10 @@ class SettingsViewModel(
     fun resetAllData() {
         viewModelScope.launch {
             runCatchingCancellable { repository.resetAllData() }
-                .onSuccess { feedbackMessageFlow.value = "已重置所有帳務與預設分類" }
+                .onSuccess {
+                    _preRestoreSnapshots.value = appContainer.listPreRestoreSnapshots()
+                    feedbackMessageFlow.value = "已重置所有帳務與預設分類"
+                }
                 .onFailure { feedbackMessageFlow.value = it.message ?: "重置失敗" }
         }
     }

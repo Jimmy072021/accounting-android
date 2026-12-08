@@ -135,7 +135,7 @@ fun ChartScreen(
                             .weight(1f)
                             .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (isSelected) MaterialTheme.colorScheme.surface else Color.Transparent)
+                            .background(if (isSelected) ext.headerTabSelectedBackground else Color.Transparent)
                             .semantics { selected = isSelected }
                             .clickable(role = Role.Tab) { viewModel.selectMode(mode) }
                             .padding(vertical = 10.dp, horizontal = 6.dp),
@@ -146,7 +146,7 @@ fun ChartScreen(
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
                             ),
-                            color = if (isSelected) ext.sageDark else Color.White.copy(alpha = 0.92f),
+                            color = if (isSelected) ext.headerTabSelectedContent else Color.White.copy(alpha = 0.88f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -215,7 +215,7 @@ fun ChartScreen(
             item(key = "donut_chart") {
                 Surface(
                     shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surface,
+                    color = if (ext.isDark) ext.contentCard else MaterialTheme.colorScheme.surface,
                     tonalElevation = 0.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {

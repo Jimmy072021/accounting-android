@@ -122,6 +122,14 @@ class AccountingRepository(
     )
 
     suspend fun ensureSeeded() {
+        // 啟動效能最佳化：先以輕量唯讀查詢確認是否已完成初始資料建立，避免每次冷啟動搶佔 SQLite 獨占寫入鎖
+        val alreadySeeded = accountDao.count() > 0 &&
+            categoryDao.count() > 0 &&
+            subcategoryDao.count() > 0 &&
+            categoryDao.findByTypeAndName(CategoryType.EXPENSE, DefaultSeedData.RECONCILE_CATEGORY_NAME) != null &&
+            categoryDao.findByTypeAndName(CategoryType.INCOME, DefaultSeedData.RECONCILE_CATEGORY_NAME) != null
+        if (alreadySeeded) return
+
         database.withTransaction {
             if (accountDao.count() == 0) {
                 accountDao.insertAll(DefaultSeedData.defaultAccounts())
@@ -672,9 +680,15 @@ class AccountingRepository(
     fun observeMonthlyTransactions(
         yearMonth: Int,
         query: String = ""
-    ): Flow<List<TransactionWithDetails>> =
-        transactionDao.observeMonthlyTransactions(yearMonth, escapeSqlLikeQuery(query.trim()))
-            .catch { emit(emptyList()) }
+    ): Flow<List<TransactionWithDetails>> {
+        val trimmed = query.trim()
+        val source = if (trimmed.isEmpty()) {
+            transactionDao.observeMonthlyTransactionsAll(yearMonth)
+        } else {
+            transactionDao.observeMonthlyTransactions(yearMonth, escapeSqlLikeQuery(trimmed))
+        }
+        return source.catch { emit(emptyList()) }
+    }
 
     fun observeTransactionsByAccount(accountId: Long): Flow<List<TransactionWithDetails>> =
         transactionDao.observeTransactionsByAccount(accountId)

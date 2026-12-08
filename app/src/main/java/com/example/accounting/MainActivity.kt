@@ -7,31 +7,8 @@ import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Fingerprint
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -40,16 +17,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
@@ -59,6 +29,9 @@ import com.example.accounting.security.AppLockHelper
 import com.example.accounting.security.AppSecurityPreferences
 import com.example.accounting.ui.navigation.AccountingApp
 import com.example.accounting.ui.navigation.LocalAppLocked
+import com.example.accounting.ui.security.AppLockOverlay
+import com.example.accounting.ui.security.DatabaseRecoveryScreen
+import com.example.accounting.ui.security.StartupLoadingScreen
 import com.example.accounting.ui.theme.AccountingTheme
 import com.example.accounting.widget.WidgetThemePreferences
 
@@ -103,35 +76,85 @@ class MainActivity : FragmentActivity() {
 
         val app = application as AccountingApplication
         val isRestoredInstance = savedInstanceState != null
-        if (app.isContainerReady) {
-            initLockStateFromContainer(app.container, isRestoredInstance)
+        val readyAtCreate = app.getContainerOrNull()
+        if (readyAtCreate != null) {
+            initLockStateFromContainer(readyAtCreate, isRestoredInstance)
+        } else {
+            // 啟動效能最佳化：背景初始化完成前即先套用隱私防截圖與初始上鎖狀態，零隱私空窗
+            val initialLockEnabled = AppSecurityPreferences.isAppLockEnabled(this)
+            val initialPrivacyEnabled = AppSecurityPreferences.isScreenPrivacyEnabled(this)
+            applyScreenPrivacyFlag(initialPrivacyEnabled || initialLockEnabled)
+            isAppUnlocked = !initialLockEnabled
+            hasUnlockedOnce = !initialLockEnabled
         }
 
         setContent {
-            var containerReady by remember { mutableStateOf(app.isContainerReady) }
-            var dbErrorMessage by remember { mutableStateOf(app.databaseInitError?.message) }
+            val initState by app.initState.collectAsStateWithLifecycle()
 
-            if (!containerReady) {
-                val fallbackTheme = remember { WidgetThemePreferences.getSelectedTheme(this@MainActivity) }
-                val fallbackDarkMode = remember { AppSecurityPreferences.getDarkThemeMode(this@MainActivity) }
-                AccountingTheme(theme = fallbackTheme, darkThemeMode = fallbackDarkMode) {
-                    DatabaseRecoveryScreen(
-                        errorMessage = dbErrorMessage,
-                        onRetryUnlock = {
-                            if (app.tryInitializeContainer()) {
-                                dbErrorMessage = null
-                                initLockStateFromContainer(app.container, isRestoredInstance = false)
-                                containerReady = true
-                            } else {
-                                dbErrorMessage = app.databaseInitError?.message
-                            }
-                        }
-                    )
+            when (val state = initState) {
+                is AppInitState.Loading -> {
+                    val fallbackTheme = remember { WidgetThemePreferences.getSelectedTheme(this@MainActivity) }
+                    val fallbackDarkMode = remember { AppSecurityPreferences.getDarkThemeMode(this@MainActivity) }
+                    AccountingTheme(
+                        theme = fallbackTheme,
+                        darkThemeMode = fallbackDarkMode,
+                        lightStatusBarsWhenLightTheme = false
+                    ) {
+                        StartupLoadingScreen()
+                    }
+                    return@setContent
                 }
-                return@setContent
+
+                is AppInitState.Failed -> {
+                    val fallbackTheme = remember { WidgetThemePreferences.getSelectedTheme(this@MainActivity) }
+                    val fallbackDarkMode = remember { AppSecurityPreferences.getDarkThemeMode(this@MainActivity) }
+                    // U-01：恢復畫面在淺色模式為白底，啟用深色狀態列文字避免白底白字
+                    AccountingTheme(
+                        theme = fallbackTheme,
+                        darkThemeMode = fallbackDarkMode,
+                        lightStatusBarsWhenLightTheme = true
+                    ) {
+                        DatabaseRecoveryScreen(
+                            errorMessage = state.error.message,
+                            onRetryUnlock = {
+                                if (app.retryInitializeContainerAsync()) {
+                                    initLockStateFromContainer(app.container, isRestoredInstance = false)
+                                }
+                            },
+                            onRestoreFromBackup = { snapshot ->
+                                app.reinitializeAndRestoreFromBackup(snapshot).map { report ->
+                                    initLockStateFromContainer(app.container, isRestoredInstance = false)
+                                    app.container.postGlobalNotice(
+                                        "已重建加密帳本並還原 ${report.regularAccountCount} 個帳戶、${report.transactionCount} 筆交易"
+                                    )
+                                    "已還原完成"
+                                }
+                            },
+                            onResetCorruptedDatabase = {
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    app.archiveCorruptedDatabaseAndReinitialize()
+                                }.onSuccess {
+                                    initLockStateFromContainer(app.container, isRestoredInstance = false)
+                                    app.container.postGlobalNotice("已隔離舊檔並建立全新空白加密帳本")
+                                }
+                            }
+                        )
+                    }
+                    return@setContent
+                }
+
+                is AppInitState.Ready -> Unit
             }
 
-            val appContainer = app.container
+            val appContainer = (initState as AppInitState.Ready).container
+            LaunchedEffect(appContainer) {
+                if (appContainer.appLockEnabled.value &&
+                    !isAppUnlocked &&
+                    !AppLockHelper.canAuthenticate(this@MainActivity)
+                ) {
+                    recoverFromMissingDeviceCredential(appContainer)
+                }
+            }
             val selectedTheme by appContainer.selectedTheme.collectAsStateWithLifecycle()
             val darkThemeMode by appContainer.darkThemeMode.collectAsStateWithLifecycle()
             val screenPrivacyEnabled by appContainer.screenPrivacyEnabled.collectAsStateWithLifecycle()
@@ -152,12 +175,19 @@ class MainActivity : FragmentActivity() {
             }
 
             val showLockOverlay = appLockEnabled && (!isAppUnlocked || isPrivacyCurtainVisible)
+            // U-01：僅在真正處於上鎖狀態（!isAppUnlocked）才掛載最上層獨立 Dialog Window 蓋過 ModalBottomSheet；
+            // 暫時性 onPause 隱私遮簾（如下拉通知欄）改由 Activity 層覆蓋 + FLAG_SECURE 保護，避免無謂的 Window 震盪
+            val showTopModalLockDialog = appLockEnabled && !isAppUnlocked
 
-            AccountingTheme(theme = selectedTheme, darkThemeMode = darkThemeMode) {
+            AccountingTheme(
+                theme = selectedTheme,
+                darkThemeMode = darkThemeMode,
+                lightStatusBarsWhenLightTheme = showLockOverlay
+            ) {
                 CompositionLocalProvider(LocalAppLocked provides showLockOverlay) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         // A2 + S4：首次解鎖後保持 AccountingApp 存活以保留表單與導覽狀態；
-                        // 鎖定期間清除底層語意樹防止 TalkBack 讀取餘額，並以獨立全螢幕 Dialog 視窗蓋過所有 ModalBottomSheet／AlertDialog
+                        // 鎖定期間清除底層語意樹防止 TalkBack 讀取餘額
                         if (!appLockEnabled || hasUnlockedOnce) {
                             Box(
                                 modifier = Modifier
@@ -191,6 +221,9 @@ class MainActivity : FragmentActivity() {
                                     recoverFromMissingDeviceCredential(appContainer)
                                 }
                             )
+                        }
+
+                        if (showTopModalLockDialog) {
                             // A2：建立最上層獨立 Dialog Window，確保覆蓋任何開啟中的 ModalBottomSheet / AlertDialog
                             Dialog(
                                 onDismissRequest = {},
@@ -217,7 +250,7 @@ class MainActivity : FragmentActivity() {
                                 }
                                 AppLockOverlay(
                                     errorMessage = lockErrorMessage,
-                                    showUnlockAction = !isAppUnlocked,
+                                    showUnlockAction = true,
                                     showMissingCredentialFallback = isDeviceCredentialMissing,
                                     onUnlockClick = {
                                         lockErrorMessage = null
@@ -237,10 +270,9 @@ class MainActivity : FragmentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        val app = application as AccountingApplication
-        if (!app.isContainerReady) return
+        val appContainer = (application as AccountingApplication).getContainerOrNull() ?: return
         // 不將解鎖狀態寫入 Bundle，僅暫存於行程記憶體
-        app.container.sessionLockSnapshot = SessionLockSnapshot(
+        appContainer.sessionLockSnapshot = SessionLockSnapshot(
             isUnlocked = isAppUnlocked,
             hasUnlockedOnce = hasUnlockedOnce,
             backgroundedAtElapsedMs = backgroundedAtElapsedMs
@@ -249,9 +281,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
-        val app = application as AccountingApplication
-        if (!app.isContainerReady) return
-        val appContainer = app.container
+        val appContainer = (application as AccountingApplication).getContainerOrNull() ?: return
         val returningFromExternalPicker = appContainer.consumeExternalPickerGrace()
         if (appContainer.appLockEnabled.value &&
             !returningFromExternalPicker &&
@@ -277,9 +307,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onPause() {
         super.onPause()
-        val app = application as AccountingApplication
-        if (!app.isContainerReady) return
-        val appContainer = app.container
+        val appContainer = (application as AccountingApplication).getContainerOrNull() ?: return
         // S1：離開前景時立刻以遮罩蓋住畫面，避免多工預覽縮圖外洩餘額
         if (appContainer.appLockEnabled.value && !isChangingConfigurations && !isFinishing && !isDestroyed) {
             isPrivacyCurtainVisible = true
@@ -288,9 +316,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
-        val app = application as AccountingApplication
-        if (!app.isContainerReady) return
-        val appContainer = app.container
+        val appContainer = (application as AccountingApplication).getContainerOrNull() ?: return
         if (appContainer.appLockEnabled.value && isAppUnlocked && !isChangingConfigurations) {
             backgroundedAtElapsedMs = SystemClock.elapsedRealtime()
         }
@@ -303,9 +329,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun triggerBiometricUnlock() {
-        val app = application as AccountingApplication
-        if (!app.isContainerReady) return
-        val appContainer = app.container
+        val appContainer = (application as AccountingApplication).getContainerOrNull() ?: return
         if (!AppLockHelper.canAuthenticate(this)) {
             isDeviceCredentialMissing = true
             recoverFromMissingDeviceCredential(appContainer)
@@ -365,172 +389,5 @@ class MainActivity : FragmentActivity() {
         const val EXTRA_OPEN_ADD_TRANSACTION = "com.example.accounting.extra.OPEN_ADD_TRANSACTION"
         const val EXTRA_OPEN_STOCKS = "com.example.accounting.extra.OPEN_STOCKS"
         private const val RELOCK_GRACE_MS = 5_000L
-    }
-}
-
-@Composable
-private fun DatabaseRecoveryScreen(
-    errorMessage: String?,
-    onRetryUnlock: () -> Unit
-) {
-    val ext = AccountingTheme.extendedColors
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .padding(28.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(76.dp)
-                    .clip(CircleShape)
-                    .background(ext.expense.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.WarningAmber,
-                    contentDescription = "資料庫金鑰鎖定",
-                    tint = ext.expense,
-                    modifier = Modifier.size(38.dp)
-                )
-            }
-            Spacer(modifier = Modifier.height(18.dp))
-            Text(
-                text = "帳本加密金鑰暫時無法解鎖",
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = errorMessage ?: "系統安全元件（Android Keystore）暫時無法存取既有加密金鑰。為保護您的資料，本 App 未覆寫既有金鑰或清空資料庫。",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = "請確認裝置螢幕已解鎖並點選下方「重新嘗試解鎖」，或重新啟動裝置後再試。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(24.dp))
-            Button(
-                onClick = onRetryUnlock,
-                shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = ext.headerBackground,
-                    contentColor = Color.White
-                )
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.size(8.dp))
-                Text(text = "重新嘗試解鎖")
-            }
-        }
-    }
-}
-
-@Composable
-private fun AppLockOverlay(
-    errorMessage: String?,
-    showUnlockAction: Boolean,
-    showMissingCredentialFallback: Boolean,
-    onUnlockClick: () -> Unit,
-    onDisableLockFallback: () -> Unit
-) {
-    val ext = AccountingTheme.extendedColors
-    val interactionSource = remember { MutableInteractionSource() }
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = {}
-            )
-            .padding(32.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(76.dp)
-                    .clip(CircleShape)
-                    .background(ext.sageLight),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Lock,
-                    contentDescription = stringResource(R.string.cd_locked),
-                    tint = ext.sageDark,
-                    modifier = Modifier.size(36.dp)
-                )
-            }
-            Spacer(modifier = Modifier.height(18.dp))
-            Text(
-                text = stringResource(R.string.lock_title),
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = stringResource(R.string.lock_subtitle),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-            if (!errorMessage.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = errorMessage,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = ext.expense,
-                    textAlign = TextAlign.Center
-                )
-            }
-            if (showUnlockAction) {
-                Spacer(modifier = Modifier.height(24.dp))
-                Button(
-                    onClick = onUnlockClick,
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ext.headerBackground,
-                        contentColor = Color.White
-                    )
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Fingerprint,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.size(8.dp))
-                    Text(text = stringResource(R.string.lock_unlock_button))
-                }
-            }
-            if (showMissingCredentialFallback) {
-                Spacer(modifier = Modifier.height(12.dp))
-                TextButton(onClick = onDisableLockFallback) {
-                    Text(
-                        text = stringResource(R.string.lock_disable_fallback),
-                        color = ext.sageDark
-                    )
-                }
-            }
-        }
     }
 }

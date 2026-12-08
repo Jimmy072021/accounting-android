@@ -1,19 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Android 12+ 資料擷取規則：
-    - cloud-backup：排除本機帳務資料庫、安全設定與還原前快照，防止未經同意上傳雲端。
-    - device-transfer：由於資料庫以本機硬體 Keystore 金鑰透過 SQLCipher 加密，
-      直接複製資料庫或本機加密快照至新機皆無法解密；換機請使用 App 內「匯出加密備份檔 (JSON)」。
+    S-02：Android 12+ 資料擷取嚴格白名單規則（Allowlist）：
+    - cloud-backup 與 device-transfer 僅納入非敏感之純介面與提醒時間偏好。
+    - 帳務資料庫（以本機硬體 Keystore 金鑰加密）、安全偏好（accounting_security_prefs.xml）、
+      內部一次性遷移旗標（accounting_internal_migrations.xml）、快取與還原前快照一律排除。
+    - 換機或備份帳本請一律透過 App 內「匯出完整備份檔 (JSON)」主動移轉。
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <exclude domain="database" path="." />
-        <exclude domain="sharedpref" path="accounting_security_prefs.xml" />
-        <exclude domain="file" path="pre_restore_backups/" />
+        <include domain="sharedpref" path="accounting_ui_prefs.xml" />
+        <include domain="sharedpref" path="accounting_widget_prefs.xml" />
+        <include domain="sharedpref" path="accounting_reminder_prefs.xml" />
     </cloud-backup>
     <device-transfer>
-        <exclude domain="database" path="." />
-        <exclude domain="sharedpref" path="accounting_security_prefs.xml" />
-        <exclude domain="file" path="pre_restore_backups/" />
+        <include domain="sharedpref" path="accounting_ui_prefs.xml" />
+        <include domain="sharedpref" path="accounting_widget_prefs.xml" />
+        <include domain="sharedpref" path="accounting_reminder_prefs.xml" />
     </device-transfer>
 </data-extraction-rules>

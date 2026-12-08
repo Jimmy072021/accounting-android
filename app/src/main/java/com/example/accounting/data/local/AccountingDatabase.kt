@@ -394,7 +394,7 @@ abstract class AccountingDatabase : RoomDatabase() {
             MIGRATION_15_16
         )
 
-        private const val DATABASE_NAME = "morandi_accounting.db"
+        internal const val DATABASE_NAME = "morandi_accounting.db"
 
         fun getInstance(context: Context): AccountingDatabase {
             return INSTANCE ?: synchronized(this) {
@@ -417,6 +417,15 @@ abstract class AccountingDatabase : RoomDatabase() {
                     builder.build()
                 }.also { INSTANCE = it }
             }
+        }
+
+        /**
+         * R-02：關閉並清除單例快取，僅於資料庫恢復畫面明確重建帳本時呼叫。
+         */
+        @Synchronized
+        internal fun closeAndResetInstance() {
+            runCatching { INSTANCE?.close() }
+            INSTANCE = null
         }
     }
 }

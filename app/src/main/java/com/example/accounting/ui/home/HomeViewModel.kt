@@ -54,6 +54,7 @@ data class DailyTransactionGroup(
 )
 
 data class HomeUiState(
+    val isLoading: Boolean = true,
     val selectedYearMonth: YearMonth = DateAndCurrencyUtils.currentYearMonth(),
     val searchQuery: String = "",
     val isSearchActive: Boolean = false,
@@ -135,6 +136,7 @@ class HomeViewModel(
             }
 
         HomeUiState(
+            isLoading = false,
             selectedYearMonth = ym,
             searchQuery = query,
             isSearchActive = searchOpen,
@@ -145,7 +147,7 @@ class HomeViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = HomeUiState()
+        initialValue = HomeUiState(isLoading = true)
     )
 
     fun selectMonth(yearMonth: YearMonth) {

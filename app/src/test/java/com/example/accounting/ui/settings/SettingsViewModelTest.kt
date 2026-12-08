@@ -80,11 +80,15 @@ class SettingsViewModelTest {
         }
         assertTrue(hideState.widgetHideAmountsEnabled)
 
-        // Beta 開關啟用後訊息應提示不保證成功
+        // Beta 開關行為依建置變體區分（gms 啟用後提示不保證成功；foss 維持關閉）
         viewModel.setStockOcrBetaEnabled(true)
-        val betaState = withTimeout(5_000L) {
-            viewModel.uiState.first { it.stockOcrBetaEnabled }
+        if (com.example.accounting.data.ocr.StockScreenshotOcrEngine.isOcrAvailableInBuild) {
+            val betaState = withTimeout(5_000L) {
+                viewModel.uiState.first { it.stockOcrBetaEnabled }
+            }
+            assertTrue(betaState.feedbackMessage.orEmpty().contains("不一定會成功"))
+        } else {
+            assertFalse(viewModel.uiState.value.stockOcrBetaEnabled)
         }
-        assertTrue(betaState.feedbackMessage.orEmpty().contains("不一定會成功"))
     }
 }

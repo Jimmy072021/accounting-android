@@ -21,7 +21,16 @@ data class StockQuote(
     val fetchedAt: Long = System.currentTimeMillis()
 )
 
-class StockPriceService {
+internal data class HttpFetchResult(
+    val statusCode: Int,
+    val body: String? = null
+)
+
+class StockPriceService internal constructor(
+    private val httpFetcher: (String) -> HttpFetchResult
+) {
+
+    constructor() : this(::defaultHttpGet)
 
     private data class CachedRate(val rate: Double, val timestamp: Long)
 
@@ -64,7 +73,8 @@ class StockPriceService {
         inputSymbol: String,
         preferredSuffix: String?
     ): StockQuote {
-        val twseInfo = fetchFromTwseMis(inputSymbol, preferredSuffix)
+        val twseOutcome = fetchFromTwseMis(inputSymbol, preferredSuffix)
+        val twseInfo = twseOutcome.info
 
         // 優先採用證交所 / 櫃買中心官方即時成交價與昨收價（與台灣券商 App 同步，避免 Yahoo 延遲報價）
         if (twseInfo != null &&
@@ -94,8 +104,17 @@ class StockPriceService {
             }
         }
 
-        val yahooQuote = candidates.firstNotNullOfOrNull { candidate ->
-            fetchFromYahooChart(candidate)
+        var yahooRateLimited = false
+        var yahooServerError = false
+        var yahooQuote: YahooRawQuote? = null
+        for (candidate in candidates) {
+            val outcome = fetchFromYahooChart(candidate)
+            if (outcome.rateLimited) yahooRateLimited = true
+            if (outcome.serverError) yahooServerError = true
+            if (outcome.quote != null) {
+                yahooQuote = outcome.quote
+                break
+            }
         }
 
         // 若證交所有即時成交價但缺名稱或昨收，仍以證交所成交價為主、Yahoo 補齊缺漏欄位
@@ -145,6 +164,12 @@ class StockPriceService {
             )
         }
 
+        if (yahooRateLimited || twseOutcome.rateLimited) {
+            throw IllegalStateException("報價來源暫時限流（HTTP 429），請稍候數分鐘後再試")
+        }
+        if (yahooServerError || twseOutcome.serverError) {
+            throw IllegalStateException("報價伺服器暫時無回應，請稍後再試或檢查網路連線")
+        }
         throw IllegalStateException("查無股票代碼「$inputSymbol」，請確認代碼是否正確或檢查網路連線")
     }
 
@@ -153,8 +178,12 @@ class StockPriceService {
         fallbackCurrency: String?,
         fallbackExchangeRateToTwd: Double?
     ): StockQuote {
-        val yahooQuote = fetchFromYahooChart(symbol)
-            ?: throw IllegalStateException("查無股票代碼「$symbol」，請確認代碼（例：2330、0050、AAPL）")
+        val outcome = fetchFromYahooChart(symbol)
+        val yahooQuote = outcome.quote ?: when {
+            outcome.rateLimited -> throw IllegalStateException("Yahoo Finance 報價暫時限流（HTTP 429），請稍後再試")
+            outcome.serverError -> throw IllegalStateException("無法連線至報價伺服器，請檢查網路連線後再試")
+            else -> throw IllegalStateException("查無股票代碼「$symbol」，請確認代碼（例：2330、0050、AAPL）")
+        }
 
         val (normalizedPrice, normalizedPrevClose, normalizedCurrency) = normalizeSubUnitQuote(
             price = yahooQuote.price,
@@ -205,7 +234,7 @@ class StockPriceService {
 
         val ticker = if (currency == "USD") "TWD=X" else "${currency}TWD=X"
         val minReasonable = if (currency == "USD") 10.0 else 0.0
-        val fetched = fetchFromYahooChart(ticker)?.price?.takeIf { it.isFinite() && it > minReasonable }
+        val fetched = fetchFromYahooChart(ticker).quote?.price?.takeIf { it.isFinite() && it > minReasonable }
         if (fetched != null) {
             cachedRates[currency] = CachedRate(fetched, now)
             return fetched
@@ -215,7 +244,7 @@ class StockPriceService {
         return cached?.rate ?: fallbackRate
     }
 
-    private data class TwseInfo(
+    internal data class TwseInfo(
         val exchange: String,
         val name: String,
         val latestTradePrice: Double?,
@@ -223,58 +252,26 @@ class StockPriceService {
         val previousClose: Double
     )
 
-    private fun fetchFromTwseMis(code: String, preferredSuffix: String?): TwseInfo? {
+    private data class TwseFetchOutcome(
+        val info: TwseInfo? = null,
+        val rateLimited: Boolean = false,
+        val serverError: Boolean = false
+    )
+
+    private fun fetchFromTwseMis(code: String, preferredSuffix: String?): TwseFetchOutcome {
         return runCatching {
             val encoded = URLEncoder.encode("tse_$code.tw|otc_$code.tw", "UTF-8")
             val url = "https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=$encoded&json=1&delay=0"
-            val body = httpGet(url) ?: return null
-            val root = JSONObject(body)
-            val arr = root.optJSONArray("msgArray") ?: return null
-
-            val parsedEntries = mutableListOf<TwseInfo>()
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val name = obj.optString("n", "").trim()
-                val exchange = obj.optString("ex", "tse").trim().lowercase()
-                val latest = obj.optString("z", "").toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
-                val prevClose = obj.optString("y", "").toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
-                val bestBid = obj.optString("b", "").substringBefore("_").toDoubleOrNull()
-                    ?.takeIf { it.isFinite() && it > 0.0 }
-                val fallback = latest ?: bestBid ?: prevClose
-
-                if (name.isNotEmpty() || fallback > 0.0) {
-                    parsedEntries.add(
-                        TwseInfo(
-                            exchange = exchange,
-                            name = name,
-                            latestTradePrice = latest,
-                            fallbackPrice = fallback,
-                            previousClose = prevClose
-                        )
-                    )
-                }
+            val result = httpFetcher(url)
+            if (result.statusCode == 429) return TwseFetchOutcome(rateLimited = true)
+            if (result.statusCode !in 200..299 || result.body.isNullOrBlank()) {
+                return TwseFetchOutcome(serverError = result.statusCode == 0 || result.statusCode >= 500)
             }
-
-            if (parsedEntries.isEmpty()) return null
-
-            val preferredExchange = when (preferredSuffix) {
-                "TW" -> "tse"
-                "TWO" -> "otc"
-                else -> null
-            }
-
-            parsedEntries
-                .sortedWith(
-                    compareByDescending<TwseInfo> { preferredExchange != null && it.exchange == preferredExchange }
-                        .thenByDescending { it.latestTradePrice != null }
-                        .thenByDescending { it.previousClose > 0.0 }
-                        .thenByDescending { it.name.isNotBlank() }
-                )
-                .first()
-        }.getOrNull()
+            TwseFetchOutcome(info = parseTwseMisResponse(result.body, preferredSuffix))
+        }.getOrDefault(TwseFetchOutcome(serverError = true))
     }
 
-    private data class YahooRawQuote(
+    internal data class YahooRawQuote(
         val resolvedSymbol: String,
         val name: String,
         val price: Double,
@@ -282,89 +279,48 @@ class StockPriceService {
         val currency: String
     )
 
-    private fun fetchFromYahooChart(symbol: String): YahooRawQuote? {
+    private data class YahooFetchOutcome(
+        val quote: YahooRawQuote? = null,
+        val rateLimited: Boolean = false,
+        val serverError: Boolean = false
+    )
+
+    private fun fetchFromYahooChart(symbol: String): YahooFetchOutcome {
         val hosts = listOf("query1.finance.yahoo.com", "query2.finance.yahoo.com")
         val encodedSymbol = URLEncoder.encode(symbol, "UTF-8")
+        var sawRateLimit = false
+        var sawServerError = false
 
         for (host in hosts) {
-            val parsed = runCatching {
+            val result = runCatching {
                 val url = "https://$host/v8/finance/chart/$encodedSymbol?interval=1d&range=1d"
-                val body = httpGet(url) ?: return@runCatching null
-                val root = JSONObject(body)
-                val chart = root.optJSONObject("chart") ?: return@runCatching null
-                val results = chart.optJSONArray("result") ?: return@runCatching null
-                if (results.length() == 0) return@runCatching null
-
-                val first = results.optJSONObject(0) ?: return@runCatching null
-                val meta = first.optJSONObject("meta") ?: return@runCatching null
-
-                val price = meta.optDouble("regularMarketPrice", Double.NaN)
-                val prevClose = meta.optDouble("previousClose", Double.NaN)
-                    .takeIf { it.isFinite() && it > 0.0 }
-                    ?: meta.optDouble("chartPreviousClose", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
-                    ?: 0.0
-
-                val effectivePrice = if (price.isFinite() && price > 0.0) price else prevClose
-                if (!effectivePrice.isFinite() || effectivePrice <= 0.0) return@runCatching null
-
-                val name = meta.optString("shortName", "")
-                    .ifBlank { meta.optString("longName", "") }
-                    .ifBlank { symbol }
-                val currency = meta.optString("currency", "TWD").ifBlank { "TWD" }
-
-                YahooRawQuote(
-                    resolvedSymbol = meta.optString("symbol", symbol),
-                    name = name,
-                    price = effectivePrice,
-                    previousClose = prevClose,
-                    currency = currency
-                )
-            }.getOrNull()
-
-            if (parsed != null) return parsed
-        }
-        return null
-    }
-
-    private fun httpGet(urlString: String): String? {
-        val parsedUrl = URL(urlString)
-        // 強制僅允許 HTTPS 且目標主機必須位於白名單內，防範 SSRF 與明文傳輸
-        if (!parsedUrl.protocol.equals("https", ignoreCase = true)) return null
-        if (parsedUrl.host.lowercase() !in ALLOWED_HOSTS) return null
-
-        val connection = (parsedUrl.openConnection() as? HttpsURLConnection ?: return null).apply {
-            requestMethod = "GET"
-            connectTimeout = 8_000
-            readTimeout = 8_000
-            instanceFollowRedirects = false // 防止重定向至非白名單或非 HTTPS 目標
-            setRequestProperty(
-                "User-Agent",
-                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
-            )
-            setRequestProperty("Accept", "application/json")
-        }
-        return try {
-            if (connection.responseCode in 200..299) {
-                connection.inputStream.use { input ->
-                    val buffer = ByteArray(8 * 1024)
-                    val out = ByteArrayOutputStream()
-                    var totalRead = 0
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        totalRead += read
-                        if (totalRead > MAX_RESPONSE_BYTES) return null
-                        out.write(buffer, 0, read)
-                    }
-                    out.toString(Charsets.UTF_8.name())
-                }
-            } else {
-                connection.errorStream?.close()
-                null
+                httpFetcher(url)
+            }.getOrElse {
+                sawServerError = true
+                continue
             }
-        } finally {
-            connection.disconnect()
+
+            if (result.statusCode == 429) {
+                sawRateLimit = true
+                continue
+            }
+            if (result.statusCode !in 200..299 || result.body.isNullOrBlank()) {
+                if (result.statusCode == 0 || result.statusCode >= 500) {
+                    sawServerError = true
+                }
+                continue
+            }
+
+            val parsed = parseYahooChartResponse(result.body, symbol)
+            if (parsed != null) {
+                return YahooFetchOutcome(quote = parsed)
+            }
         }
+        return YahooFetchOutcome(
+            quote = null,
+            rateLimited = sawRateLimit,
+            serverError = sawServerError
+        )
     }
 
     companion object {
@@ -375,6 +331,134 @@ class StockPriceService {
             "query1.finance.yahoo.com",
             "query2.finance.yahoo.com"
         )
+
+        internal fun parseTwseMisResponse(body: String, preferredSuffix: String?): TwseInfo? {
+            return runCatching {
+                val root = JSONObject(body)
+                val arr = root.optJSONArray("msgArray") ?: return null
+
+                val parsedEntries = mutableListOf<TwseInfo>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val name = obj.optString("n", "").trim()
+                    val exchange = obj.optString("ex", "tse").trim().lowercase()
+                    val latest = obj.optString("z", "").toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+                    val prevClose = obj.optString("y", "").toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+                    val bestBid = obj.optString("b", "").substringBefore("_").toDoubleOrNull()
+                        ?.takeIf { it.isFinite() && it > 0.0 }
+                    val fallback = latest ?: bestBid ?: prevClose
+
+                    if (name.isNotEmpty() || fallback > 0.0) {
+                        parsedEntries.add(
+                            TwseInfo(
+                                exchange = exchange,
+                                name = name,
+                                latestTradePrice = latest,
+                                fallbackPrice = fallback,
+                                previousClose = prevClose
+                            )
+                        )
+                    }
+                }
+
+                if (parsedEntries.isEmpty()) return null
+
+                val preferredExchange = when (preferredSuffix) {
+                    "TW" -> "tse"
+                    "TWO" -> "otc"
+                    else -> null
+                }
+
+                parsedEntries
+                    .sortedWith(
+                        compareByDescending<TwseInfo> { preferredExchange != null && it.exchange == preferredExchange }
+                            .thenByDescending { it.latestTradePrice != null }
+                            .thenByDescending { it.previousClose > 0.0 }
+                            .thenByDescending { it.name.isNotBlank() }
+                    )
+                    .first()
+            }.getOrNull()
+        }
+
+        internal fun parseYahooChartResponse(body: String, fallbackSymbol: String): YahooRawQuote? {
+            return runCatching {
+                val root = JSONObject(body)
+                val chart = root.optJSONObject("chart") ?: return null
+                val results = chart.optJSONArray("result") ?: return null
+                if (results.length() == 0) return null
+
+                val first = results.optJSONObject(0) ?: return null
+                val meta = first.optJSONObject("meta") ?: return null
+
+                val price = meta.optDouble("regularMarketPrice", Double.NaN)
+                val prevClose = meta.optDouble("previousClose", Double.NaN)
+                    .takeIf { it.isFinite() && it > 0.0 }
+                    ?: meta.optDouble("chartPreviousClose", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
+                    ?: 0.0
+
+                val effectivePrice = if (price.isFinite() && price > 0.0) price else prevClose
+                if (!effectivePrice.isFinite() || effectivePrice <= 0.0) return null
+
+                val name = meta.optString("shortName", "")
+                    .ifBlank { meta.optString("longName", "") }
+                    .ifBlank { fallbackSymbol }
+                val currency = meta.optString("currency", "TWD").ifBlank { "TWD" }
+
+                YahooRawQuote(
+                    resolvedSymbol = meta.optString("symbol", fallbackSymbol),
+                    name = name,
+                    price = effectivePrice,
+                    previousClose = prevClose,
+                    currency = currency
+                )
+            }.getOrNull()
+        }
+
+        private fun defaultHttpGet(urlString: String): HttpFetchResult {
+            val parsedUrl = URL(urlString)
+            // 強制僅允許 HTTPS 且目標主機必須位於白名單內，防範 SSRF 與明文傳輸
+            if (!parsedUrl.protocol.equals("https", ignoreCase = true)) return HttpFetchResult(0, null)
+            val host = parsedUrl.host.lowercase()
+            if (host !in ALLOWED_HOSTS) return HttpFetchResult(0, null)
+
+            val connection = (parsedUrl.openConnection() as? HttpsURLConnection ?: return HttpFetchResult(0, null)).apply {
+                requestMethod = "GET"
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                instanceFollowRedirects = false // 防止重定向至非白名單或非 HTTPS 目標
+                val userAgent = if (host == "mis.twse.com.tw") {
+                    "AccountingAndroidApp/1.1"
+                } else {
+                    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
+                }
+                setRequestProperty("User-Agent", userAgent)
+                setRequestProperty("Accept", "application/json")
+            }
+            return try {
+                val code = connection.responseCode
+                if (code in 200..299) {
+                    val body = connection.inputStream.use { input ->
+                        val buffer = ByteArray(8 * 1024)
+                        val out = ByteArrayOutputStream()
+                        var totalRead = 0
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            totalRead += read
+                            if (totalRead > MAX_RESPONSE_BYTES) return HttpFetchResult(code, null)
+                            out.write(buffer, 0, read)
+                        }
+                        out.toString(Charsets.UTF_8.name())
+                    }
+                    HttpFetchResult(code, body)
+                } else {
+                    connection.errorStream?.close()
+                    HttpFetchResult(code, null)
+                }
+            } finally {
+                connection.disconnect()
+            }
+        }
 
         /**
          * Yahoo Finance 會以次級幣別單位回傳部分市場報價（英股便士 GBp、南非分 ZAc、以色列阿高洛 ILA），

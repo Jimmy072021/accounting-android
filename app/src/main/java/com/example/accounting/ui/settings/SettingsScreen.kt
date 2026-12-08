@@ -83,6 +83,7 @@ fun SettingsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val backupState by viewModel.backupTransferState.collectAsStateWithLifecycle()
+    val preRestoreSnapshots by viewModel.preRestoreSnapshots.collectAsStateWithLifecycle()
     val ext = AccountingTheme.extendedColors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -94,6 +95,7 @@ fun SettingsScreen(
     var resetConfirmStep by remember { mutableIntStateOf(0) }
     var resetConfirmInput by remember { mutableStateOf("") }
     var showBackupExportOptionDialog by remember { mutableStateOf(false) }
+    var showPreRestoreSnapshotsDialog by remember { mutableStateOf(false) }
     var biometricVaultAvailable by remember { mutableStateOf(BiometricBackupVault.canUseBiometricVault(context)) }
     var hasSavedBiometricPassword by remember { mutableStateOf(BiometricBackupVault.hasSavedPassword(context)) }
     var activeLegalDialog by remember { mutableStateOf<String?>(null) }
@@ -583,6 +585,7 @@ fun SettingsScreen(
             // 區塊 2：資料備份、匯出與重置
             item(key = "data_management") {
                 SettingsDataManagementCard(
+                    preRestoreSnapshotCount = preRestoreSnapshots.size,
                     onExportFullBackup = {
                         biometricVaultAvailable = BiometricBackupVault.canUseBiometricVault(context)
                         hasSavedBiometricPassword = BiometricBackupVault.hasSavedPassword(context)
@@ -591,6 +594,10 @@ fun SettingsScreen(
                     onImportFullBackup = {
                         viewModel.markExternalPickerLaunched()
                         importFullBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    },
+                    onOpenPreRestoreSnapshots = {
+                        viewModel.refreshPreRestoreSnapshots()
+                        showPreRestoreSnapshotsDialog = true
                     },
                     onExportCsv = {
                         viewModel.markExternalPickerLaunched()
@@ -838,6 +845,20 @@ fun SettingsScreen(
                     viewModel.notifyMessage("已設定股票損益通知時間為 ${updated.formattedTime()}")
                 }
             }
+        )
+    }
+
+    if (showPreRestoreSnapshotsDialog) {
+        PreRestoreSnapshotsDialog(
+            snapshots = preRestoreSnapshots,
+            onSelectRestore = { info ->
+                showPreRestoreSnapshotsDialog = false
+                viewModel.previewPreRestoreSnapshot(info.fileName)
+            },
+            onDeleteSnapshot = { info ->
+                viewModel.deletePreRestoreSnapshot(info.fileName)
+            },
+            onDismiss = { showPreRestoreSnapshotsDialog = false }
         )
     }
 

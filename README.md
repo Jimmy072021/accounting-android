@@ -126,20 +126,20 @@ app/src/main/java/com/example/accounting/
 git clone https://github.com/Jimmy072021/accounting-android.git
 cd accounting-android
 
-# 2. 執行所有 JVM / Robolectric 單元與整合測試（含 MigrationTestHelper、DAO SQL、ViewModel、加密與計算引擎）
-./gradlew testDebugUnitTest
+# 2. 執行所有 JVM / Robolectric 單元與整合測試（涵蓋 gms 與 foss 雙變體）
+./gradlew testGmsDebugUnitTest testFossDebugUnitTest
 
-# 3. 執行 Android Lint 靜態檢查
-./gradlew lintDebug
+# 3. 執行 Android Lint 靜態檢查（涵蓋 gms 與 foss 雙變體）
+./gradlew lintGmsDebug lintFossDebug
 
-# 4. 編譯 Debug APK
-./gradlew assembleDebug
+# 4. 編譯 Debug APK（gms 標準版 / foss 純開源版）
+./gradlew assembleGmsDebug assembleFossDebug
 
 # 5. 編譯正式簽章 Release APK（須先複製 keystore.properties.example 為 keystore.properties）
-./gradlew assembleRelease
+./gradlew assembleGmsRelease assembleFossRelease
 
 # 6. 本機測試 R8 Release 建置（無正式 keystore 時明確允許以 Debug 憑證簽章）
-./gradlew assembleRelease -PallowDebugReleaseSigning=true
+./gradlew assembleGmsRelease assembleFossRelease -PallowDebugReleaseSigning=true
 ```
 
 > **測試覆蓋範圍透明說明**：
@@ -188,7 +188,13 @@ cd accounting-android
 
 完整變更紀錄維護於 [`CHANGELOG.md`](CHANGELOG.md)。
 
-### `v1.1.1`（2026-12-08，最新）
+### `v1.1.2`（2026-12-09，最新）
+- **深色模式重新配色與圖層階層優化**：改採乾淨的中性石墨炭黑基底（`#0F1113`），讓 8 款莫蘭迪主題在深色模式下各自融入極低比例色相而不偏綠濁；校正背景、卡片、彈窗與內嵌區塊的明暗層級，補齊 Material 3 `surfaceContainer*` 消除預設紫灰底色，並拋光底部懸浮導覽列高光描邊、帳戶／圖表頁分頁標籤與圓餅圖卡片一致度。
+- **冷啟動與載入速度大幅提速**：將 SQLCipher 資料庫預熱、`ensureSeeded` 檢查與背景排程移至非同步 IO 執行，首頁改採平滑載入佔位避免開啟卡頓；次要分頁 ViewModel 改為按需建立，並最佳化交易查詢（去多餘 JOIN）與帳戶餘額群組聚合 SQL，縮短首頁與切換分頁等待時間。
+- **`gms` / `foss` 雙發行版本（純開源 GPL-3.0 合規）**：拆分 `gms`（標準版，含選配 ML Kit 截圖辨識 Beta）與 `foss`（100% 純開源、零 Google Play Services 二進位依賴），移除安裝期 ML Kit 預載標籤，並於 Release 同步發布雙版本 APK 與 `SHA256SUMS.txt`。
+- **獨立安全審查中高風險全數修復**：強化股價與遠端規則檔下載大小上限與驗證、新增設定頁「從還原前安全快照一鍵回復」與資料庫金鑰異常重建逃生閥、強化所有背景 Worker／桌面小工具於金鑰異常時防崩潰容錯，自動化單元與整合測試擴充至 **143 項**（`gms` 與 `foss` 雙變體全數通過）。
+
+### `v1.1.1`（2026-12-08）
 - **台股估值設定（對齊各家券商）**：股票頁新增「估值設定」功能，支援切換台股市值取整方式（無條件捨去／四捨五入，解決如口袋證券等券商與預設相差 1 元的狀況）及自訂賣出手續費折數（`0.1`～`10.0` 折），即時連動持股清單、校正預覽、CSV 匯出與每日損益通知。
 - **資料庫加密 Fail-Closed 與中斷遷移修復**：強化 SQLCipher 金鑰管理（主備雙槽同步寫入，Keystore 解包失敗時絕不覆寫原金鑰，改顯示「重新嘗試解鎖」恢復頁）；新增啟動自動修復中斷遷移之 `.plain_bak`、`fsync` 落盤與非破壞性 `onCorruption` 保護。
 - **還原前快照加密隔離與重置清除**：還原前自動快照改以 GZIP + Android Keystore AES-256-GCM 加密存於 `noBackupFilesDir` 並排除雲端備份與換機；啟動時主動清理舊版明文快照，重置所有資料時一併永久清除。

@@ -24,8 +24,18 @@ class StockPnlReportWorker(
         val config = StockPnlReminderPreferences.getConfig(appContext)
         if (!config.enabled) return Result.success()
 
-        val repo = (appContext as? AccountingApplication)?.container?.repository
-        val stockDao = AccountingDatabase.getInstance(appContext).stockHoldingDao()
+        // R-01：等待非同步啟動完成；若主容器無法就緒（資料庫金鑰解鎖失敗），安全回傳 retry
+        val app = appContext as? AccountingApplication
+        val container = if (app != null) {
+            app.awaitContainerOrNull() ?: return Result.retry()
+        } else {
+            null
+        }
+        val repo = container?.repository
+        val stockDao = runCatchingCancellable {
+            AccountingDatabase.getInstance(appContext).stockHoldingDao()
+        }.getOrElse { return Result.retry() }
+
         val existing = runCatchingCancellable { stockDao.getAllOnce() }.getOrDefault(emptyList())
 
         // 若有持股，嘗試更新最新收盤價（離線或逾時則沿用本機最新報價）

@@ -99,7 +99,7 @@
                 android:maxLines="1"
                 android:text="@string/widget_today_label"
                 android:textColor="#CCF2F5F0"
-                android:textSize="10sp" />
+                android:textSize="11sp" />
 
             <TextView
                 android:id="@+id/widget_today_amount"
@@ -134,7 +134,7 @@
                 android:maxLines="1"
                 android:text="@string/widget_balance_label"
                 android:textColor="#CCF2F5F0"
-                android:textSize="10sp" />
+                android:textSize="11sp" />
 
             <TextView
                 android:id="@+id/widget_balance_amount"

@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   pull_request:
     branches: [ main ]
+  schedule:
+    # T-01：每週定期執行實機模擬器 SQLCipher 遷移與加密測試
+    - cron: '0 3 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -16,7 +19,7 @@ concurrency:
 
 jobs:
   build-and-test:
-    name: Unit Tests, Lint & Build (Debug + R8 Release)
+    name: Unit Tests, Lint & Build (GMS + FOSS, Debug + R8 Release)
     runs-on: ubuntu-latest
 
     steps:
@@ -41,14 +44,14 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
 
-      - name: Run unit tests
-        run: ./gradlew testDebugUnitTest --stacktrace
+      - name: Run unit tests (GMS + FOSS)
+        run: ./gradlew testGmsDebugUnitTest testFossDebugUnitTest --stacktrace
 
-      - name: Run Android Lint
-        run: ./gradlew lintDebug --stacktrace
+      - name: Run Android Lint (GMS + FOSS)
+        run: ./gradlew lintGmsDebug lintFossDebug --stacktrace
 
-      - name: Build Debug & R8 Release APK
-        run: ./gradlew assembleDebug assembleRelease -PallowDebugReleaseSigning=true --stacktrace
+      - name: Build Debug & R8 Release APKs (GMS + FOSS)
+        run: ./gradlew assembleGmsDebug assembleFossDebug assembleGmsRelease assembleFossRelease -PallowDebugReleaseSigning=true --stacktrace
 
       - name: Upload unit test & lint reports on failure
         if: failure()
@@ -57,12 +60,50 @@ jobs:
           name: ci-diagnostic-reports
           path: |
             app/build/reports/tests/
-            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-*.html
           retention-days: 7
 
-      - name: Upload Debug APK artifact
+      - name: Upload Debug APK artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: app-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: app-debug-apks
+          path: app/build/outputs/apk/*/debug/*.apk
           retention-days: 7
+
+  instrumented-sqlcipher-tests:
+    name: Instrumented SQLCipher & Keystore Tests (Android Emulator)
+    runs-on: ubuntu-latest
+    # T-01：每週排程、手動觸發，或 PR 變更資料庫／安全模組時於真實 Android 模擬器驗證 SQLCipher JNI 與 Keystore
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+
+      - name: Enable KVM group perms
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run instrumented tests on Android Emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: Nexus 6
+          disable-animations: true
+          script: ./gradlew connectedGmsDebugAndroidTest --stacktrace

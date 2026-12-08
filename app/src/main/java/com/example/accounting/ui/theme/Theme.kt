@@ -27,6 +27,10 @@ import com.example.accounting.widget.WidgetTheme
 data class AccountingExtendedColors(
     val headerBackground: Color = MorandiSagePrimary,
     val translucentCard: Color = MorandiSageCard,
+    val headerTabSelectedBackground: Color = MorandiPureWhite,
+    val headerTabSelectedContent: Color = MorandiSageDark,
+    val background: Color = MorandiPureWhite,
+    val surface: Color = MorandiPureWhite,
     val contentCard: Color = MorandiCreamSurface,
     val sageDark: Color = MorandiSageDark,
     val sageLight: Color = MorandiSageLight,
@@ -48,11 +52,16 @@ private fun buildExtendedColors(
     val baseHeader = Color(theme.appHeaderHex)
     val baseTranslucent = Color(theme.appTranslucentCardHex)
     if (!isDark) {
+        val lightAccent = Color(theme.appDarkHex)
         return AccountingExtendedColors(
             headerBackground = baseHeader,
             translucentCard = baseTranslucent,
+            headerTabSelectedBackground = MorandiPureWhite,
+            headerTabSelectedContent = lightAccent,
+            background = MorandiPureWhite,
+            surface = MorandiPureWhite,
             contentCard = Color(theme.appContentCardHex),
-            sageDark = Color(theme.appDarkHex),
+            sageDark = lightAccent,
             sageLight = Color(theme.appLightHex),
             income = MorandiIncomeGreen,
             expense = MorandiExpenseTerracotta,
@@ -63,22 +72,34 @@ private fun buildExtendedColors(
             isDark = false
         )
     }
-    // A9：深色模式保留所選莫蘭迪色相，並拉高深底上的強調色明度以符合 WCAG AA 對比
-    val darkHeader = lerp(baseHeader, MorandiDarkBackground, 0.32f)
-    val darkTranslucent = lerp(baseTranslucent, MorandiDarkBackground, 0.42f)
-    val darkAccent = lerp(baseHeader, Color.White, 0.48f)
+    // 深色模式以中性石墨炭黑為底，僅依所選莫蘭迪主題融入極低比例色相以維持和諧不偏濁綠；
+    // 表面明度依階層遞增（background < contentCard < surface < sageLight），避免內嵌區塊與彈窗下陷。
+    val darkBackground = lerp(MorandiDarkBackground, baseHeader, 0.04f)
+    val darkContentCard = lerp(MorandiDarkContentCard, baseHeader, 0.06f)
+    val darkSurface = lerp(MorandiDarkSurface, baseHeader, 0.08f)
+    val darkSageLight = lerp(MorandiDarkSageLight, baseHeader, 0.16f)
+    val darkOutline = lerp(MorandiDarkOutline, baseHeader, 0.12f)
+    val darkHeader = lerp(MorandiDarkHeaderBase, baseHeader, 0.48f)
+    val darkTranslucent = lerp(darkHeader, MorandiDarkHeaderScrim, 0.38f)
+    val darkHeaderTabSelected = lerp(darkHeader, Color.White, 0.14f)
+    val darkAccent = lerp(baseHeader, Color.White, 0.56f)
+    val darkCapsuleNav = lerp(MorandiDarkCapsuleNavBase, baseHeader, 0.10f)
     return AccountingExtendedColors(
         headerBackground = darkHeader,
         translucentCard = darkTranslucent,
-        contentCard = MorandiDarkContentCard,
+        headerTabSelectedBackground = darkHeaderTabSelected,
+        headerTabSelectedContent = Color.White,
+        background = darkBackground,
+        surface = darkSurface,
+        contentCard = darkContentCard,
         sageDark = darkAccent,
-        sageLight = MorandiDarkSageLight,
+        sageLight = darkSageLight,
         income = MorandiDarkIncomeGreen,
         expense = MorandiDarkExpenseTerracotta,
         transfer = MorandiDarkTransferBlue,
         balance = MorandiDarkBalanceGold,
-        capsuleNavBackground = Color(0xFF1F2420),
-        subtleDivider = MorandiDarkOutline,
+        capsuleNavBackground = darkCapsuleNav,
+        subtleDivider = darkOutline,
         isDark = true
     )
 }
@@ -109,24 +130,30 @@ private fun buildColorScheme(ext: AccountingExtendedColors): ColorScheme =
     } else {
         darkColorScheme(
             primary = ext.sageDark,
-            onPrimary = MorandiDarkBackground,
+            onPrimary = ext.background,
             primaryContainer = ext.headerBackground,
             onPrimaryContainer = MorandiDarkTextPrimary,
             secondary = ext.sageDark,
-            onSecondary = MorandiDarkBackground,
+            onSecondary = ext.background,
             secondaryContainer = ext.translucentCard,
             onSecondaryContainer = MorandiDarkTextPrimary,
             tertiary = MorandiDarkBalanceGold,
-            onTertiary = MorandiDarkBackground,
-            background = MorandiDarkBackground,
+            onTertiary = ext.background,
+            background = ext.background,
             onBackground = MorandiDarkTextPrimary,
-            surface = MorandiDarkSurface,
+            surface = ext.surface,
             onSurface = MorandiDarkTextPrimary,
             surfaceVariant = ext.contentCard,
             onSurfaceVariant = MorandiDarkTextSecondary,
+            surfaceContainerLowest = ext.background,
+            surfaceContainerLow = ext.contentCard,
+            surfaceContainer = ext.contentCard,
+            surfaceContainerHigh = ext.surface,
+            surfaceContainerHighest = ext.sageLight,
             outline = ext.subtleDivider,
+            outlineVariant = ext.subtleDivider.copy(alpha = 0.65f),
             error = MorandiDarkExpenseTerracotta,
-            onError = MorandiDarkBackground
+            onError = ext.background
         )
     }
 
@@ -178,6 +205,7 @@ object AccountingTheme {
 fun AccountingTheme(
     theme: WidgetTheme = WidgetTheme.SAGE,
     darkThemeMode: String = AppSecurityPreferences.DARK_MODE_SYSTEM,
+    lightStatusBarsWhenLightTheme: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -196,7 +224,9 @@ fun AccountingTheme(
         SideEffect {
             val window = (view.context as? Activity)?.window ?: return@SideEffect
             WindowCompat.getInsetsController(window, view).apply {
-                isAppearanceLightStatusBars = false
+                // U-01：一般頁面頂部為深色莫蘭迪橫幅故維持淺色狀態列文字；
+                // 鎖定遮罩／資料庫恢復畫面在淺色模式下背景為白底，需切換深色狀態列文字避免白底白字
+                isAppearanceLightStatusBars = lightStatusBarsWhenLightTheme && !useDarkTheme
                 isAppearanceLightNavigationBars = !useDarkTheme
             }
         }

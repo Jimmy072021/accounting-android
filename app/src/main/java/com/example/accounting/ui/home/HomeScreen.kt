@@ -76,7 +76,8 @@ fun HomeScreen(
     var migrationHintDismissed by remember {
         mutableStateOf(AppSecurityPreferences.isMigrationHintDismissed(context))
     }
-    val shouldShowMigrationHint = !migrationHintDismissed &&
+    val shouldShowMigrationHint = !uiState.isLoading &&
+        !migrationHintDismissed &&
         uiState.dailyGroups.isEmpty() &&
         uiState.searchQuery.isBlank() &&
         uiState.balanceSummary.totalIncome == 0L &&
@@ -118,10 +119,17 @@ fun HomeScreen(
             }
 
             item(key = "rollover_progress_card") {
-                RolloverProgressCard(summary = uiState.balanceSummary)
+                RolloverProgressCard(
+                    summary = uiState.balanceSummary,
+                    isLoading = uiState.isLoading
+                )
             }
 
-            if (uiState.dailyGroups.isEmpty()) {
+            if (uiState.isLoading) {
+                item(key = "loading_placeholder") {
+                    HomeLoadingPlaceholderCard()
+                }
+            } else if (uiState.dailyGroups.isEmpty()) {
                 item(key = "empty_transactions") {
                     EmptyTransactionsCard(
                         hasSearchQuery = uiState.searchQuery.isNotBlank(),
@@ -279,6 +287,7 @@ private fun HomeMorandiHeader(
 
         // 頂部精簡雙摘要卡片：本月支出 / 目前手上現金
         val cashSubtext = when {
+            uiState.isLoading -> "載入中…"
             cashSummary.cashAccountCount > 1 -> "共 ${cashSummary.cashAccountCount} 個現金帳戶合計"
             cashSummary.cashAccountCount == 1 && cashSummary.lockedCashAccountCount > 0 -> "未鎖定現金帳戶餘額"
             cashSummary.cashAccountCount == 1 -> "現金帳戶即時餘額"
@@ -293,13 +302,13 @@ private fun HomeMorandiHeader(
         ) {
             TranslucentSummaryCard(
                 title = "本月支出",
-                amount = DateAndCurrencyUtils.formatAmount(summary.totalExpense),
-                subtext = "僅計入本月實際花費",
+                amount = if (uiState.isLoading) "—" else DateAndCurrencyUtils.formatAmount(summary.totalExpense),
+                subtext = if (uiState.isLoading) "載入中…" else "僅計入本月實際花費",
                 modifier = Modifier.weight(1f)
             )
             TranslucentSummaryCard(
                 title = "目前手上現金",
-                amount = DateAndCurrencyUtils.formatAmount(cashSummary.availableCashBalance),
+                amount = if (uiState.isLoading) "—" else DateAndCurrencyUtils.formatAmount(cashSummary.availableCashBalance),
                 subtext = cashSubtext,
                 modifier = Modifier.weight(1f)
             )
@@ -349,7 +358,8 @@ private fun TranslucentSummaryCard(
 
 @Composable
 private fun RolloverProgressCard(
-    summary: MonthlyBalanceSummary
+    summary: MonthlyBalanceSummary,
+    isLoading: Boolean = false
 ) {
     val ext = AccountingTheme.extendedColors
 
@@ -369,7 +379,13 @@ private fun RolloverProgressCard(
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                if (summary.isOverdraft) {
+                if (isLoading) {
+                    Text(
+                        text = "載入中…",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else if (summary.isOverdraft) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
@@ -402,13 +418,15 @@ private fun RolloverProgressCard(
                     .clip(RoundedCornerShape(50))
                     .background(ext.sageLight)
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(summary.spentProgress)
-                        .height(10.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(if (summary.isOverdraft) ext.expense else ext.headerBackground)
-                )
+                if (!isLoading) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(summary.spentProgress)
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (summary.isOverdraft) ext.expense else ext.headerBackground)
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -416,16 +434,16 @@ private fun RolloverProgressCard(
             // 滾存明細公式呈現
             RolloverBreakdownRow(
                 label = "上月滾存結餘",
-                value = DateAndCurrencyUtils.formatAmount(summary.carryOverBalance),
-                valueColor = if (summary.carryOverBalance < 0) ext.expense else MaterialTheme.colorScheme.onSurface
+                value = if (isLoading) "—" else DateAndCurrencyUtils.formatAmount(summary.carryOverBalance),
+                valueColor = if (!isLoading && summary.carryOverBalance < 0) ext.expense else MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.height(6.dp))
             RolloverBreakdownRow(
                 label = "+ 本月生活費收入",
-                value = DateAndCurrencyUtils.formatAmount(summary.livingAllowanceIncome),
+                value = if (isLoading) "—" else DateAndCurrencyUtils.formatAmount(summary.livingAllowanceIncome),
                 valueColor = ext.income
             )
-            if (summary.otherIncome > 0L) {
+            if (!isLoading && summary.otherIncome > 0L) {
                 Spacer(modifier = Modifier.height(6.dp))
                 RolloverBreakdownRow(
                     label = "+ 本月其他收入",
@@ -436,7 +454,7 @@ private fun RolloverProgressCard(
             Spacer(modifier = Modifier.height(6.dp))
             RolloverBreakdownRow(
                 label = "- 本月總支出",
-                value = DateAndCurrencyUtils.formatAmount(summary.totalExpense),
+                value = if (isLoading) "—" else DateAndCurrencyUtils.formatAmount(summary.totalExpense),
                 valueColor = ext.expense
             )
 
@@ -455,9 +473,9 @@ private fun RolloverProgressCard(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = DateAndCurrencyUtils.formatAmount(summary.cumulativeBalance),
+                    text = if (isLoading) "—" else DateAndCurrencyUtils.formatAmount(summary.cumulativeBalance),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = if (summary.isOverdraft) ext.expense else ext.sageDark
+                    color = if (!isLoading && summary.isOverdraft) ext.expense else ext.sageDark
                 )
             }
         }
@@ -544,6 +562,66 @@ private fun DailyTransactionGroupCard(
                             modifier = Modifier.padding(horizontal = 16.dp)
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeLoadingPlaceholderCard() {
+    val ext = AccountingTheme.extendedColors
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = ext.contentCard,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            repeat(3) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(ext.sageLight.copy(alpha = 0.7f))
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .width(96.dp)
+                                    .height(14.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(ext.sageLight.copy(alpha = 0.8f))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(64.dp)
+                                    .height(11.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(ext.sageLight.copy(alpha = 0.5f))
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(58.dp)
+                            .height(16.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(ext.sageLight.copy(alpha = 0.7f))
+                    )
                 }
             }
         }

@@ -22,9 +22,11 @@ class RecurringExpenseWorker(
 
     override suspend fun doWork(): Result {
         val app = applicationContext as? AccountingApplication ?: return Result.success()
+        // R-01：等待非同步啟動完成；若資料庫金鑰尚未解鎖，回傳 retry 避免崩潰
+        val container = app.awaitContainerOrNull() ?: return Result.retry()
         withTimeoutOrNull(15.seconds) {
-            app.container.repository.ensureSeeded()
-            val posted = app.container.repository.processDueRecurringExpenses().getOrDefault(0)
+            container.repository.ensureSeeded()
+            val posted = container.repository.processDueRecurringExpenses().getOrDefault(0)
             if (posted > 0) {
                 ExpenseWidgetProvider.requestUpdate(applicationContext)
             }

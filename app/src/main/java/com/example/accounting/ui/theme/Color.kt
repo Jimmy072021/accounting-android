@@ -22,18 +22,21 @@ val MorandiExpenseTerracotta = Color(0xFFA64B41) // 支出 / 透支（深莫蘭�
 val MorandiTransferBlue = Color(0xFF4A657A)      // 轉帳（深莫蘭迪霧霾藍，CR 5.77:1）
 val MorandiBalanceGold = Color(0xFF7E643A)       // 結餘（深莫蘭迪燕麥金，CR 5.26:1）
 
-// ===== A9：深色模式莫蘭迪色盤（夜間低刺眼且對比均 >= 5.5:1） =====
-val MorandiDarkBackground = Color(0xFF141715)    // 主畫面深灰綠底
-val MorandiDarkSurface = Color(0xFF1C201D)       // 一般表面 / 對話框底色
-val MorandiDarkContentCard = Color(0xFF232924)   // 內容卡片底色
-val MorandiDarkSageLight = Color(0xFF2E362F)     // 深色 Chip / 進度條軌道
-val MorandiDarkOutline = Color(0xFF39433B)       // 深色細分隔線
-val MorandiDarkTextPrimary = Color(0xFFEAEFE9)   // 深色主文字（CR > 13:1）
-val MorandiDarkTextSecondary = Color(0xFFAAB4A8) // 深色次要文字（CR > 7.5:1）
-val MorandiDarkIncomeGreen = Color(0xFF8AC292)   // 深色模式收入
-val MorandiDarkExpenseTerracotta = Color(0xFFE5988E) // 深色模式支出
-val MorandiDarkTransferBlue = Color(0xFF96B8D1)  // 深色模式轉帳
-val MorandiDarkBalanceGold = Color(0xFFD8BE92)   // 深色模式結餘
+// ===== 深色模式中性炭黑基底色盤（依高度遞增明度，搭配各主題極低比例調和，對比均 >= 5.5:1） =====
+val MorandiDarkBackground = Color(0xFF0F1113)    // Level 0：主畫面中性深炭黑底
+val MorandiDarkContentCard = Color(0xFF1A1C20)   // Level 1：內容卡片底色
+val MorandiDarkSurface = Color(0xFF24272D)       // Level 2：對話框 / 彈窗 / 卡片內嵌區塊底色
+val MorandiDarkSageLight = Color(0xFF2C3038)     // Level 3：深色 Chip / 進度條軌道 / 徽章底色
+val MorandiDarkOutline = Color(0xFF343841)       // 深色細分隔線與描邊
+val MorandiDarkHeaderBase = Color(0xFF171A1F)    // 頂部橫幅深色調和基底
+val MorandiDarkHeaderScrim = Color(0xFF0A0C0F)   // 頂部橫幅內嵌半透明卡片壓深基準
+val MorandiDarkCapsuleNavBase = Color(0xFF1E2127) // 底部懸浮膠囊導覽列基底
+val MorandiDarkTextPrimary = Color(0xFFF1F3F5)   // 深色主文字（中性暖白，CR > 13:1）
+val MorandiDarkTextSecondary = Color(0xFFA1A8B3) // 深色次要文字（中性冷灰，CR >= 6.0:1）
+val MorandiDarkIncomeGreen = Color(0xFF81C78D)   // 深色模式收入
+val MorandiDarkExpenseTerracotta = Color(0xFFEB948A) // 深色模式支出
+val MorandiDarkTransferBlue = Color(0xFF8FB8DA)  // 深色模式轉帳
+val MorandiDarkBalanceGold = Color(0xFFE0C28D)   // 深色模式結餘
 
 // ===== 分類與帳戶可選莫蘭迪色盤 =====
 val MorandiColorHexOptions: List<Long> = listOf(

@@ -27,10 +27,12 @@ class BackgroundSyncWorker(
 
     override suspend fun doWork(): Result {
         val app = applicationContext as? AccountingApplication ?: return Result.success()
+        // R-01：等待非同步啟動完成；若資料庫金鑰尚未解鎖，回傳 retry 避免背景未捕捉例外
+        val container = app.awaitContainerOrNull() ?: return Result.retry()
         withTimeoutOrNull(30.seconds) {
-            app.container.repository.refreshAllStockPricesIfStale()
-            app.container.rewardExclusionRuleManager.syncIfStale()
-            app.container.cardPresetSyncManager.syncIfStale()
+            container.repository.refreshAllStockPricesIfStale()
+            container.rewardExclusionRuleManager.syncIfStale()
+            container.cardPresetSyncManager.syncIfStale()
         }
         return Result.success()
     }

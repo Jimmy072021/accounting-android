@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.core.content.edit
 import java.security.KeyStore
 import java.security.SecureRandom
 import javax.crypto.Cipher
@@ -154,6 +155,27 @@ internal object DatabasePassphraseManager {
             hexBytes.fill(0)
         }
         return hex
+    }
+
+    /**
+     * R-02：僅供使用者於資料庫恢復畫面明確二次確認「隔離舊檔並重建／還原帳本」後呼叫。
+     * 嚴禁於正常開啟或解包失敗路徑自動呼叫，避免意外遺失既有加密帳本的金鑰。
+     */
+    @Synchronized
+    internal fun clearWrappedKeySlotsForExplicitReset(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit(commit = true) {
+            remove(KEY_WRAPPED_PASSPHRASE)
+            remove(KEY_WRAPPED_IV)
+            remove(KEY_WRAPPED_PASSPHRASE_PREV)
+            remove(KEY_WRAPPED_IV_PREV)
+        }
+        runCatching {
+            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            if (ks.containsAlias(MASTER_KEY_ALIAS)) {
+                ks.deleteEntry(MASTER_KEY_ALIAS)
+            }
+        }
     }
 
     private fun unwrapSlot(

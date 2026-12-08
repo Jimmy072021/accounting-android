@@ -648,6 +648,8 @@ internal fun StockOcrBetaFeatureCard(
     onToggle: (Boolean) -> Unit
 ) {
     val ext = AccountingTheme.extendedColors
+    val isSupportedInBuild = com.example.accounting.data.ocr.StockScreenshotOcrEngine.isOcrAvailableInBuild
+    val effectiveEnabled = enabled && isSupportedInBuild
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = ext.contentCard,
@@ -662,13 +664,13 @@ internal fun StockOcrBetaFeatureCard(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(if (enabled) ext.sageLight else MaterialTheme.colorScheme.surface),
+                        .background(if (effectiveEnabled) ext.sageLight else MaterialTheme.colorScheme.surface),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DocumentScanner,
                         contentDescription = "股票截圖自動辨識（測試版）",
-                        tint = if (enabled) ext.sageDark else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (effectiveEnabled) ext.sageDark else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(21.dp)
                     )
                 }
@@ -690,17 +692,17 @@ internal fun StockOcrBetaFeatureCard(
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         ) {
                             Text(
-                                text = "測試版",
+                                text = if (isSupportedInBuild) "測試版" else "FOSS 未包含",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = ext.expense
                             )
                         }
                     }
                     Text(
-                        text = if (enabled) {
-                            "已開啟：於「帳戶 → 股票」與「編輯持股」顯示截圖辨識按鈕"
-                        } else {
-                            "實驗性功能（預設關閉），開啟後可上傳券商截圖自動辨識股數與分批明細"
+                        text = when {
+                            !isSupportedInBuild -> "目前為純開源 FOSS 版本（不含 Google Play Services ML Kit），已停用截圖辨識功能"
+                            effectiveEnabled -> "已開啟：於「帳戶 → 股票」與「編輯持股」顯示截圖辨識按鈕"
+                            else -> "實驗性功能（預設關閉），開啟後可上傳券商截圖自動辨識股數與分批明細"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -708,7 +710,8 @@ internal fun StockOcrBetaFeatureCard(
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Switch(
-                    checked = enabled,
+                    checked = effectiveEnabled,
+                    enabled = isSupportedInBuild,
                     onCheckedChange = onToggle,
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = Color.White,
@@ -717,35 +720,37 @@ internal fun StockOcrBetaFeatureCard(
                 )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(ext.expense.copy(alpha = 0.08f))
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.WarningAmber,
-                    contentDescription = null,
-                    tint = ext.expense,
-                    modifier = Modifier.size(16.dp)
-                )
+            if (isSupportedInBuild) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ext.expense.copy(alpha = 0.08f))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WarningAmber,
+                        contentDescription = null,
+                        tint = ext.expense,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "測試版提醒：各家券商 App 排版與字體差異較大，截圖辨識不一定會成功，也可能出現漏抓或數字誤判；套用前請務必核對預覽內容。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "測試版提醒：各家券商 App 排版與字體差異較大，截圖辨識不一定會成功，也可能出現漏抓或數字誤判；套用前請務必核對預覽內容。",
+                    text = "僅於手動開啟並執行辨識時按需透過 Google Play 服務載入離線中文模型，不需相簿權限，也不會上傳截圖至任何伺服器。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "全程於手機本機離線辨識（Google ML Kit），不需相簿權限，也不會上傳截圖至任何伺服器。",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }

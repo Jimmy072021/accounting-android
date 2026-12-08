@@ -20,9 +20,9 @@
         android:theme="@style/Theme.Accounting"
         android:usesCleartextTraffic="false">
 
-        <meta-data
-            android:name="com.google.mlkit.vision.DEPENDENCIES"
-            android:value="ocr_chinese" />
+        <!-- P-01：移除 com.google.mlkit.vision.DEPENDENCIES 預載標籤，
+             確保僅在使用者於設定頁手動開啟「股票截圖自動辨識（Beta）」並執行辨識時，
+             才按需透過 Google Play Services 下載離線中文模型，與隱私政策完全一致。 -->
 
         <activity
             android:name=".MainActivity"

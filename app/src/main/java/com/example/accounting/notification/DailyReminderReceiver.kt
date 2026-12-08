@@ -32,16 +32,31 @@ class DailyReminderReceiver : BroadcastReceiver() {
         receiverScope.launch {
             try {
                 withTimeoutOrNull(6.seconds) {
-                    // N4：與帳本其他統計一致使用固定會計時區，避免出國時「今日支出」與小工具不一致
-                    val zone = DateAndCurrencyUtils.ACCOUNTING_ZONE_ID
-                    val today = LocalDate.now(zone)
-                    val startMillis = today.atStartOfDay(zone).toInstant().toEpochMilli()
-                    val endMillis = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-                    val txDao = AccountingDatabase.getInstance(appContext).transactionDao()
-                    val count = runCatchingCancellable { txDao.getExpenseCountInRangeOnce(startMillis, endMillis) }
-                        .getOrDefault(0)
-                    val amount = runCatchingCancellable { txDao.getExpenseInRangeOnce(startMillis, endMillis) }
-                        .getOrDefault(0L)
+                    // R-01：等待非同步啟動完成；若資料庫金鑰無法解鎖，略過查詢改發送通用提醒，避免背景未捕捉崩潰
+                    val app = appContext as? com.example.accounting.AccountingApplication
+                    val txDao = if (app != null && app.awaitContainerOrNull(4_000L) == null) {
+                        null
+                    } else {
+                        runCatchingCancellable {
+                            AccountingDatabase.getInstance(appContext).transactionDao()
+                        }.getOrNull()
+                    }
+                    val count: Int
+                    val amount: Long
+                    if (txDao != null) {
+                        // N4：與帳本其他統計一致使用固定會計時區，避免出國時「今日支出」與小工具不一致
+                        val zone = DateAndCurrencyUtils.ACCOUNTING_ZONE_ID
+                        val today = LocalDate.now(zone)
+                        val startMillis = today.atStartOfDay(zone).toInstant().toEpochMilli()
+                        val endMillis = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+                        count = runCatchingCancellable { txDao.getExpenseCountInRangeOnce(startMillis, endMillis) }
+                            .getOrDefault(0)
+                        amount = runCatchingCancellable { txDao.getExpenseInRangeOnce(startMillis, endMillis) }
+                            .getOrDefault(0L)
+                    } else {
+                        count = 0
+                        amount = 0L
+                    }
 
                     DailyReminderNotifier.showReminderNotification(
                         context = appContext,

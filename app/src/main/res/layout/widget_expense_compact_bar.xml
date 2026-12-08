@@ -28,7 +28,7 @@
             android:maxLines="1"
             android:text="@string/widget_month_expense_placeholder"
             android:textColor="#CCF2F5F0"
-            android:textSize="10.5sp"
+            android:textSize="11sp"
             android:textStyle="bold" />
 
         <TextView
@@ -55,7 +55,7 @@
             android:maxLines="1"
             android:text="@string/widget_today_placeholder"
             android:textColor="#E6F2F5F0"
-            android:textSize="10.5sp" />
+            android:textSize="11sp" />
     </LinearLayout>
 
     <!-- 右側：柔和快速記帳鍵 -->

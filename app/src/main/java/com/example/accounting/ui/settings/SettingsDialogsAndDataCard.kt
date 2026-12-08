@@ -16,7 +16,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -25,6 +27,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -44,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.example.accounting.data.backup.FullBackupSnapshot
 import com.example.accounting.data.remote.AppReleaseInfo
 import com.example.accounting.domain.util.DateAndCurrencyUtils
+import com.example.accounting.security.PreRestoreSnapshotInfo
 import com.example.accounting.ui.theme.AccountingTheme
 
 /**
@@ -51,8 +55,10 @@ import com.example.accounting.ui.theme.AccountingTheme
  */
 @Composable
 internal fun SettingsDataManagementCard(
+    preRestoreSnapshotCount: Int,
     onExportFullBackup: () -> Unit,
     onImportFullBackup: () -> Unit,
+    onOpenPreRestoreSnapshots: () -> Unit,
     onExportCsv: () -> Unit,
     onRequestResetAll: () -> Unit
 ) {
@@ -147,6 +153,49 @@ internal fun SettingsDataManagementCard(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+
+            if (preRestoreSnapshotCount > 0) {
+                HorizontalDivider(color = ext.subtleDivider, modifier = Modifier.padding(vertical = 4.dp))
+
+                // D-01：回復覆蓋前本機安全快照入口
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(role = Role.Button, onClick = onOpenPreRestoreSnapshots)
+                        .padding(vertical = 12.dp, horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(ext.balance.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.History,
+                            contentDescription = "回復覆蓋前安全快照",
+                            tint = ext.balance,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "回復覆蓋前安全快照（$preRestoreSnapshotCount 份）",
+                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "檢視或回復前次還原覆蓋前自動加密保存的本機帳本快照（保留 7 天）",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
@@ -525,6 +574,102 @@ internal fun AvailableReleaseUpdateDialog(
                 TextButton(onClick = onDismiss) {
                     Text("稍後")
                 }
+            }
+        }
+    )
+}
+
+/**
+ * D-01：列出並管理本機加密保存的「覆蓋前安全快照」，支援一鍵預覽並回復或手動刪除。
+ */
+@Composable
+internal fun PreRestoreSnapshotsDialog(
+    snapshots: List<PreRestoreSnapshotInfo>,
+    onSelectRestore: (PreRestoreSnapshotInfo) -> Unit,
+    onDeleteSnapshot: (PreRestoreSnapshotInfo) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val ext = AccountingTheme.extendedColors
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(24.dp),
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.History,
+                contentDescription = null,
+                tint = ext.sageDark,
+                modifier = Modifier.size(28.dp)
+            )
+        },
+        title = {
+            Text(
+                text = "本機覆蓋前安全快照",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "每次還原備份覆蓋前，系統會自動以硬體 Keystore 加密留存一份覆蓋前帳本（最多 3 份、保存 7 天）。點選即可預覽並回復至該時間點。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (snapshots.isEmpty()) {
+                    Text(
+                        text = "目前沒有留存任何安全快照。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    snapshots.forEach { info ->
+                        val timeLabel = remember(info.createdAtMs) {
+                            DateAndCurrencyUtils.formatCsvDateTime(info.createdAtMs)
+                        }
+                        val sizeKb = ((info.sizeBytes + 1023L) / 1024L).coerceAtLeast(1L)
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = ext.contentCard,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = timeLabel,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "加密快照 · 約 $sizeKb KB",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                TextButton(onClick = { onSelectRestore(info) }) {
+                                    Text("回復", color = ext.sageDark, fontWeight = FontWeight.SemiBold)
+                                }
+                                IconButton(onClick = { onDeleteSnapshot(info) }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "刪除此快照",
+                                        tint = ext.expense,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("關閉")
             }
         }
     )

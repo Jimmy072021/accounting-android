@@ -4,6 +4,23 @@
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-09
+
+### Added
+- **`gms` / `foss` 雙發行版本（Product Flavors）**：於 [`app/build.gradle.kts`](app/build.gradle.kts) 拆分 `gms`（標準版，含選配 Google ML Kit 截圖辨識 Beta）與 `foss`（100% 純開源、零專有二進位依賴），於 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 增訂 GPL-3.0 §7 連結附加許可，並同步於 CI 與 Release workflow 驗證及發布 `Accounting-1.1.2.apk` 與 `Accounting-1.1.2-foss.apk`。
+- **還原前安全快照一鍵回復與資料庫重建逃生閥**：設定頁新增從 Keystore 加密安全快照一鍵回復功能；資料庫金鑰異常恢復頁（[`AppLockAndRecoveryScreens.kt`](app/src/main/java/com/example/accounting/ui/security/AppLockAndRecoveryScreens.kt)）新增二次確認重建帳本逃生閥，避免金鑰永久毀損時無法進入 App。
+- **自動化測試擴充至 143 項**：新增 [`CardPresetSyncManagerTest.kt`](app/src/test/java/com/example/accounting/data/remote/CardPresetSyncManagerTest.kt)、[`StockPriceServiceTest.kt`](app/src/test/java/com/example/accounting/data/remote/StockPriceServiceTest.kt)、[`PreRestoreSnapshotStoreTest.kt`](app/src/test/java/com/example/accounting/security/PreRestoreSnapshotStoreTest.kt) 與 [`BackgroundWorkersSafetyTest.kt`](app/src/test/java/com/example/accounting/notification/BackgroundWorkersSafetyTest.kt)。
+
+### Performance
+- **冷啟動與資料載入速度大幅優化**：將 SQLCipher 資料庫預熱、`ensureSeeded` 檢查與背景排程初始化全面移至背景 IO 執行並於首頁顯示平滑載入佔位（[`AccountingApplication.kt`](app/src/main/java/com/example/accounting/AccountingApplication.kt)、[`HomeViewModel.kt`](app/src/main/java/com/example/accounting/ui/home/HomeViewModel.kt)、[`HomeScreen.kt`](app/src/main/java/com/example/accounting/ui/home/HomeScreen.kt)）；[`AccountingApp.kt`](app/src/main/java/com/example/accounting/ui/navigation/AccountingApp.kt) 改為按需建立次要分頁 ViewModel；[`TransactionDao.kt`](app/src/main/java/com/example/accounting/data/local/dao/TransactionDao.kt) 與 [`AccountDao.kt`](app/src/main/java/com/example/accounting/data/local/dao/AccountDao.kt) 優化為免多餘 JOIN 與群組 SQL 一次聚合餘額。
+
+### Changed
+- **深色模式重新配色與 Material 3 圖層階層修正**：[`Color.kt`](app/src/main/java/com/example/accounting/ui/theme/Color.kt)、[`Theme.kt`](app/src/main/java/com/example/accounting/ui/theme/Theme.kt) 與 [`themes.xml`](app/src/main/res/values-night/themes.xml) 改採中性石墨炭黑基底（`#0F1113`），依所選 8 款莫蘭迪主題融入極低比例色相消除偏綠濁感；校正 `background < contentCard < surface < sageLight` 明暗高度並完整指定 `surfaceContainer*` 消除預設紫灰底色；同步拋光 [`BottomNavBar.kt`](app/src/main/java/com/example/accounting/ui/navigation/BottomNavBar.kt)、[`AccountScreen.kt`](app/src/main/java/com/example/accounting/ui/account/AccountScreen.kt) 與 [`ChartScreen.kt`](app/src/main/java/com/example/accounting/ui/chart/ChartScreen.kt) 深色對比。
+
+### Security & Fixed
+- **移除 ML Kit 安裝期預載與強化遠端服務安全**：移除 [`AndroidManifest.xml`](app/src/main/AndroidManifest.xml) 中 `com.google.mlkit.vision.DEPENDENCIES` 預載標籤，確保未開啟 Beta 前不預載模型；強化 [`StockPriceService.kt`](app/src/main/java/com/example/accounting/data/remote/StockPriceService.kt)、[`CardPresetSyncManager.kt`](app/src/main/java/com/example/accounting/data/remote/CardPresetSyncManager.kt) 與 [`RewardExclusionRuleManager.kt`](app/src/main/java/com/example/accounting/data/remote/RewardExclusionRuleManager.kt) 之回應大小上限、輸入校驗與連線防護。
+- **背景排程與小工具容錯強化**：強化所有背景 Worker、廣播接收器與桌面小工具於資料庫金鑰異常或鎖定期間的安全防呆，避免背景崩潰。
+
 ## [1.1.1] - 2026-12-08
 
 ### Added

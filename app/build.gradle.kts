@@ -47,10 +47,22 @@ android {
         applicationId = "io.github.jimmy072021.accounting"
         minSdk = 24
         targetSdk = 37
-        versionCode = 12
-        versionName = "1.1.1"
+        versionCode = 13
+        versionName = "1.1.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    // L-01：拆分 gms（含選配 ML Kit 截圖辨識，預設）與 foss（100% 純開源零專有二進位，相容 F-Droid / GPL-3.0）
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("gms") {
+            dimension = "distribution"
+            isDefault = true
+        }
+        create("foss") {
+            dimension = "distribution"
+        }
     }
 
     signingConfigs {
@@ -143,7 +155,9 @@ val verifyReleaseSigningTask = tasks.register<VerifyReleaseSigningConfigTask>("v
     allowFallback.set(allowDebugReleaseSigning)
 }
 
-tasks.matching { it.name == "assembleRelease" || it.name == "bundleRelease" }.configureEach {
+tasks.matching {
+    (it.name.startsWith("assemble") || it.name.startsWith("bundle")) && it.name.endsWith("Release")
+}.configureEach {
     dependsOn(verifyReleaseSigningTask)
 }
 
@@ -179,12 +193,17 @@ abstract class PackageNamedReleaseApkTask : DefaultTask() {
 
 androidComponents {
     onVariants(selector().withBuildType("release")) { variant ->
-        val apkName = "Accounting-${android.defaultConfig.versionName}.apk"
+        val flavor = variant.flavorName.orEmpty()
+        val apkName = if (flavor == "foss") {
+            "Accounting-${android.defaultConfig.versionName}-foss.apk"
+        } else {
+            "Accounting-${android.defaultConfig.versionName}.apk"
+        }
         val taskName = "packageNamed${variant.name.replaceFirstChar { it.uppercase() }}Apk"
         val copyTask = tasks.register<PackageNamedReleaseApkTask>(taskName) {
             builtArtifactsLoader.set(variant.artifacts.getBuiltArtifactsLoader())
             outputFileName.set(apkName)
-            outputDir.set(layout.buildDirectory.dir("outputs/release-apk"))
+            outputDir.set(layout.buildDirectory.dir("outputs/release-apk/$flavor"))
         }
         variant.artifacts.use(copyTask)
             .wiredWith(PackageNamedReleaseApkTask::apkFolder)
@@ -221,7 +240,8 @@ dependencies {
     implementation(libs.androidx.biometric)
     implementation(libs.sqlcipher.android)
     implementation(libs.androidx.sqlite.ktx)
-    implementation(libs.mlkit.text.recognition.chinese)
+    // L-01：專有 Google Play Services ML Kit 僅納入 gms 變體，foss 變體維持 100% 純開源相依
+    "gmsImplementation"(libs.mlkit.text.recognition.chinese)
 
     coreLibraryDesugaring(libs.desugar.jdk.libs)
 
@@ -229,6 +249,7 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.room.testing)
+    testImplementation(libs.androidx.work.testing)
     testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)

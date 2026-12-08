@@ -1,6 +1,7 @@
 package com.example.accounting.data.remote
 
 import android.content.Context
+import androidx.core.content.edit
 import com.example.accounting.domain.calculator.CardRewardExclusionRules
 import com.example.accounting.domain.calculator.RewardExclusionRuleSet
 import com.example.accounting.domain.util.runCatchingCancellable
@@ -51,7 +52,7 @@ class RewardExclusionRuleManager(context: Context) {
         require(normalized.isEmpty() || SHA256_HEX_REGEX.matches(normalized)) {
             "SHA-256 釘選值必須為 64 碼十六進位字串"
         }
-        prefs.edit().putString(KEY_PINNED_SHA256, normalized).apply()
+        prefs.edit { putString(KEY_PINNED_SHA256, normalized) }
     }
 
     /**
@@ -84,25 +85,25 @@ class RewardExclusionRuleManager(context: Context) {
 
     suspend fun updateUrlAndSync(rawUrl: String): Result<RewardExclusionRuleSet> {
         val normalized = normalizeAndValidateUrl(rawUrl).getOrElse { return Result.failure(it) }
-        prefs.edit().putString(KEY_RULES_URL, normalized).apply()
+        prefs.edit { putString(KEY_RULES_URL, normalized) }
         _configuredUrl.value = normalized
         return syncNow()
     }
 
     suspend fun resetToDefaultUrlAndSync(): Result<RewardExclusionRuleSet> {
-        prefs.edit()
-            .putString(KEY_RULES_URL, DEFAULT_RULES_URL)
-            .remove(KEY_PINNED_SHA256)
-            .apply()
+        prefs.edit {
+            putString(KEY_RULES_URL, DEFAULT_RULES_URL)
+            remove(KEY_PINNED_SHA256)
+        }
         _configuredUrl.value = DEFAULT_RULES_URL
         return syncNow()
     }
 
     suspend fun syncNow(): Result<RewardExclusionRuleSet> = withContext(Dispatchers.IO) {
-        if (_isSyncing.value) {
+        // S-01：改用原子 compareAndSet 防止背景排程與設定頁同時觸發重複同步
+        if (!_isSyncing.compareAndSet(expect = false, update = true)) {
             return@withContext Result.success(CardRewardExclusionRules.activeRuleSet.value)
         }
-        _isSyncing.value = true
         try {
             runCatchingCancellable {
                 val configured = normalizeAndValidateUrl(_configuredUrl.value).getOrThrow()
@@ -117,11 +118,11 @@ class RewardExclusionRuleManager(context: Context) {
                 }
                 val parsed = CardRewardExclusionRules.parseRuleSetJson(rawJson, isFromRemote = true).getOrThrow()
                 val now = System.currentTimeMillis()
-                prefs.edit()
-                    .putString(KEY_CACHED_JSON, rawJson)
-                    .putLong(KEY_LAST_SYNCED_AT, now)
-                    .putString(KEY_LAST_SHA256, actualHash)
-                    .apply()
+                prefs.edit {
+                    putString(KEY_CACHED_JSON, rawJson)
+                    putLong(KEY_LAST_SYNCED_AT, now)
+                    putString(KEY_LAST_SHA256, actualHash)
+                }
                 _lastSyncedAt.value = now
                 _lastSyncedSha256.value = actualHash
                 CardRewardExclusionRules.applyRuleSet(parsed)

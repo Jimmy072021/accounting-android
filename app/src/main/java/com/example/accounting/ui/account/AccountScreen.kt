@@ -317,7 +317,7 @@ fun AccountScreen(
                             .weight(1f)
                             .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (isSelected) MaterialTheme.colorScheme.surface else Color.Transparent)
+                            .background(if (isSelected) ext.headerTabSelectedBackground else Color.Transparent)
                             .semantics { selected = isSelected }
                             .clickable(role = Role.Tab) { viewModel.selectTab(tab) }
                             .padding(vertical = 8.dp),
@@ -328,7 +328,7 @@ fun AccountScreen(
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
                             ),
-                            color = if (isSelected) ext.sageDark else Color.White.copy(alpha = 0.92f)
+                            color = if (isSelected) ext.headerTabSelectedContent else Color.White.copy(alpha = 0.88f)
                         )
                     }
                 }

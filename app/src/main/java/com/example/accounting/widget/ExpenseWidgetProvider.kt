@@ -121,6 +121,7 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
         val todayExpense: Long,
         val cumulativeBalance: Long,
         val isOverdraft: Boolean,
+        val isDatabaseLocked: Boolean = false,
     )
 
     companion object {
@@ -245,7 +246,26 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
             val todayStart = today.atStartOfDay(zone).toInstant().toEpochMilli()
             val tomorrowStart = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
 
-            val txDao = AccountingDatabase.getInstance(context).transactionDao()
+            // R-01：等待非同步啟動完成；若資料庫金鑰無法解鎖，回傳安全鎖定狀態供小工具提示點擊解鎖
+            val app = context.applicationContext as? com.example.accounting.AccountingApplication
+            val txDao = if (app != null && app.awaitContainerOrNull(5_000L) == null) {
+                null
+            } else {
+                runCatchingCancellable {
+                    AccountingDatabase.getInstance(context).transactionDao()
+                }.getOrNull()
+            }
+            if (txDao == null) {
+                return WidgetSnapshot(
+                    monthValue = currentYm.monthValue,
+                    monthlyExpense = 0L,
+                    todayExpense = 0L,
+                    cumulativeBalance = 0L,
+                    isOverdraft = false,
+                    isDatabaseLocked = true,
+                )
+            }
+
             val aggregate = runCatchingCancellable { txDao.getMonthlyAggregateOnce(ymInt) }
                 .getOrDefault(MonthlyAggregate())
             val carryOver = runCatchingCancellable { txDao.getCarryOverBalanceBeforeOnce(ymInt) }
@@ -264,6 +284,7 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
                 todayExpense = todayExpense,
                 cumulativeBalance = rollover.cumulativeBalance,
                 isOverdraft = rollover.isOverdraft,
+                isDatabaseLocked = false,
             )
         }
 
@@ -292,23 +313,27 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
             views.setTextColor(R.id.widget_balance_label, theme.mutedTextColor)
             views.setTextColor(R.id.widget_balance_amount, theme.primaryTextColor)
 
-            // 精簡三項核心資訊（S8：若開啟隱藏金額，僅顯示遮罩符號）
-            views.setTextViewText(R.id.widget_month_label, "${data.monthValue}月支出")
+            // 精簡三項核心資訊（S8：若開啟隱藏金額或資料庫鎖定，僅顯示遮罩符號）
+            val maskAmounts = hideAmounts || data.isDatabaseLocked
+            views.setTextViewText(
+                R.id.widget_month_label,
+                if (data.isDatabaseLocked) "帳本已鎖定 · 點擊解鎖" else "${data.monthValue}月支出",
+            )
             views.setTextViewText(
                 R.id.widget_expense_amount,
-                formatWidgetAmount(data.monthlyExpense, hideAmounts, compact = false),
+                formatWidgetAmount(data.monthlyExpense, maskAmounts, compact = false),
             )
             views.setTextViewText(
                 R.id.widget_today_amount,
-                formatWidgetAmount(data.todayExpense, hideAmounts, compact = true),
+                formatWidgetAmount(data.todayExpense, maskAmounts, compact = true),
             )
             views.setTextViewText(
                 R.id.widget_balance_label,
-                if (!hideAmounts && data.isOverdraft) "本月透支" else "可用結餘",
+                if (!maskAmounts && data.isOverdraft) "本月透支" else "可用結餘",
             )
             views.setTextViewText(
                 R.id.widget_balance_amount,
-                formatWidgetAmount(data.cumulativeBalance, hideAmounts, compact = true),
+                formatWidgetAmount(data.cumulativeBalance, maskAmounts, compact = true),
             )
 
             views.setOnClickPendingIntent(R.id.widget_root, openHomePendingIntent)
@@ -335,21 +360,27 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
             views.setInt(R.id.widget_add_button, "setBackgroundResource", theme.buttonBgDrawableRes)
             views.setTextColor(R.id.widget_add_button, theme.buttonTextColor)
 
-            views.setTextViewText(R.id.widget_month_label, "${data.monthValue}月支出")
+            val maskAmounts = hideAmounts || data.isDatabaseLocked
+            views.setTextViewText(
+                R.id.widget_month_label,
+                if (data.isDatabaseLocked) "帳本已鎖定" else "${data.monthValue}月支出",
+            )
             views.setTextViewText(
                 R.id.widget_expense_amount,
-                formatWidgetAmount(data.monthlyExpense, hideAmounts, compact = false),
+                formatWidgetAmount(data.monthlyExpense, maskAmounts, compact = false),
             )
 
-            val subText = if (hideAmounts) {
-                "金額已隱藏 · 點擊解鎖檢視"
-            } else {
-                val todayPart = "本日 ${formatCompactDollar(data.todayExpense)}"
-                if (showBalanceInline) {
-                    val balanceLabel = if (data.isOverdraft) "透支" else "結餘"
-                    "$todayPart · $balanceLabel ${formatCompactDollar(data.cumulativeBalance)}"
-                } else {
-                    todayPart
+            val subText = when {
+                data.isDatabaseLocked -> "資料庫暫時無法解鎖 · 點擊開啟 App"
+                hideAmounts -> "金額已隱藏 · 點擊解鎖檢視"
+                else -> {
+                    val todayPart = "本日 ${formatCompactDollar(data.todayExpense)}"
+                    if (showBalanceInline) {
+                        val balanceLabel = if (data.isOverdraft) "透支" else "結餘"
+                        "$todayPart · $balanceLabel ${formatCompactDollar(data.cumulativeBalance)}"
+                    } else {
+                        todayPart
+                    }
                 }
             }
             views.setTextViewText(R.id.widget_sub_summary, subText)

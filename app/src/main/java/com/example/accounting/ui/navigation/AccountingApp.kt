@@ -57,6 +57,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -64,6 +65,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.accounting.AppContainer
+import com.example.accounting.data.local.model.TransactionWithDetails
 import com.example.accounting.notification.DailyReminderNotifier
 import com.example.accounting.security.AppSecurityPreferences
 import com.example.accounting.security.LegalClauses
@@ -110,21 +112,22 @@ fun AccountingApp(
     val isAppLocked = LocalAppLocked.current
     val ext = AccountingTheme.extendedColors
     val navController = rememberNavController()
+    val activityStoreOwner = checkNotNull(LocalViewModelStoreOwner.current) {
+        "AccountingApp 必須在 ViewModelStoreOwner 作用域內使用"
+    }
     val factory = remember(appContainer) { AccountingViewModelFactory(appContainer) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    val homeViewModel: HomeViewModel = viewModel(factory = factory)
-    val chartViewModel: ChartViewModel = viewModel(factory = factory)
-    val accountViewModel: AccountViewModel = viewModel(factory = factory)
-    val settingsViewModel: SettingsViewModel = viewModel(factory = factory)
-    val editorViewModel: TransactionEditorViewModel = viewModel(factory = factory)
-    val recurringViewModel: RecurringExpenseViewModel = viewModel(factory = factory)
+    // 啟動效能最佳化：僅在首頁立即建立 HomeViewModel，其餘 5 個分頁與彈窗 ViewModel 改為首次進入時才惰性建立
+    val homeViewModel: HomeViewModel = viewModel(
+        viewModelStoreOwner = activityStoreOwner,
+        factory = factory
+    )
 
     val navBarAutoHideOption by appContainer.navBarAutoHideOption.collectAsStateWithLifecycle()
     val navBarAutoHideDelayMs = navBarAutoHideOption.delayMillis
     val globalNotice by appContainer.globalNotice.collectAsStateWithLifecycle()
-    val editingTransaction by editorViewModel.editingTransaction.collectAsStateWithLifecycle()
 
     // U1：偵測 TalkBack／切換存取等輔助服務與系統建議操作逾時，啟用時停用自動縮起
     val systemAccessibilityManager = remember(context) {
@@ -169,16 +172,14 @@ fun AccountingApp(
 
     var showTransactionSheet by rememberSaveable { mutableStateOf(false) }
     var editingTransactionId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var clickedEditingTransaction by remember { mutableStateOf<TransactionWithDetails?>(null) }
+    var pendingOpenStocksTab by rememberSaveable { mutableStateOf(false) }
     var showRecurringSheet by rememberSaveable { mutableStateOf(false) }
     var isNavBarVisible by rememberSaveable { mutableStateOf(true) }
     var isNavBarFocused by remember { mutableStateOf(false) }
     var navBarRevealNonce by remember { mutableIntStateOf(0) }
     var showTermsConsentDialog by rememberSaveable {
         mutableStateOf(!AppSecurityPreferences.hasAcceptedCurrentTerms(context))
-    }
-
-    LaunchedEffect(editingTransactionId) {
-        editorViewModel.restoreEditingTransactionByIdIfNeeded(editingTransactionId)
     }
 
     LaunchedEffect(globalNotice) {
@@ -212,14 +213,14 @@ fun AccountingApp(
     LaunchedEffect(openAddTransactionTrigger) {
         if (openAddTransactionTrigger > 0) {
             editingTransactionId = null
-            editorViewModel.setEditingTransaction(null)
+            clickedEditingTransaction = null
             showTransactionSheet = true
         }
     }
 
     LaunchedEffect(openStocksTrigger) {
         if (openStocksTrigger > 0) {
-            accountViewModel.selectTab(AssetSectionTab.STOCKS)
+            pendingOpenStocksTab = true
             navController.navigate(AppDestination.ACCOUNT.route) {
                 popUpTo(navController.graph.findStartDestination().id) {
                     saveState = true
@@ -234,12 +235,6 @@ fun AccountingApp(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val isHomeRoute = currentRoute == null || currentRoute == AppDestination.HOME.route
-
-    LaunchedEffect(currentRoute) {
-        if (currentRoute != AppDestination.CHART.route) {
-            chartViewModel.closeCategoryDrillDown()
-        }
-    }
 
     // U1：依有效自動縮起時間收起導覽列；若設為「不縮起」、啟用無障礙輔助或導覽列具焦點時保持常駐顯示
     LaunchedEffect(
@@ -307,7 +302,7 @@ fun AccountingApp(
                     viewModel = homeViewModel,
                     onTransactionClick = { tx ->
                         editingTransactionId = tx.transaction.id
-                        editorViewModel.setEditingTransaction(tx)
+                        clickedEditingTransaction = tx
                         showTransactionSheet = true
                     },
                     onOpenRecurring = { showRecurringSheet = true },
@@ -324,23 +319,44 @@ fun AccountingApp(
                 )
             }
             composable(AppDestination.CHART.route) {
+                val chartViewModel: ChartViewModel = viewModel(
+                    viewModelStoreOwner = activityStoreOwner,
+                    factory = factory
+                )
+                DisposableEffect(chartViewModel) {
+                    onDispose { chartViewModel.closeCategoryDrillDown() }
+                }
                 ChartScreen(
                     viewModel = chartViewModel,
                     onShowMessage = showMessage
                 )
             }
             composable(AppDestination.ACCOUNT.route) {
+                val accountViewModel: AccountViewModel = viewModel(
+                    viewModelStoreOwner = activityStoreOwner,
+                    factory = factory
+                )
+                LaunchedEffect(pendingOpenStocksTab) {
+                    if (pendingOpenStocksTab) {
+                        accountViewModel.selectTab(AssetSectionTab.STOCKS)
+                        pendingOpenStocksTab = false
+                    }
+                }
                 AccountScreen(
                     viewModel = accountViewModel,
                     onTransactionClick = { tx ->
                         editingTransactionId = tx.transaction.id
-                        editorViewModel.setEditingTransaction(tx)
+                        clickedEditingTransaction = tx
                         showTransactionSheet = true
                     },
                     onShowMessage = showMessage
                 )
             }
             composable(AppDestination.SETTINGS.route) {
+                val settingsViewModel: SettingsViewModel = viewModel(
+                    viewModelStoreOwner = activityStoreOwner,
+                    factory = factory
+                )
                 SettingsScreen(
                     viewModel = settingsViewModel,
                     onShowMessage = showMessage,
@@ -363,9 +379,6 @@ fun AccountingApp(
             isNavBarVisible = isNavBarVisible,
             onRevealNavBar = revealNavBar,
             onNavigate = { destination ->
-                if (destination == AppDestination.CHART) {
-                    chartViewModel.closeCategoryDrillDown()
-                }
                 navController.navigate(destination.route) {
                     popUpTo(navController.graph.findStartDestination().id) {
                         saveState = true
@@ -377,7 +390,7 @@ fun AccountingApp(
             },
             onAddClick = {
                 editingTransactionId = null
-                editorViewModel.setEditingTransaction(null)
+                clickedEditingTransaction = null
                 showTransactionSheet = true
             },
             onNavBarFocusChanged = { focused -> isNavBarFocused = focused },
@@ -385,25 +398,47 @@ fun AccountingApp(
         )
     }
 
-    if (showTransactionSheet && (editingTransactionId == null || editingTransaction != null)) {
-        AddEditTransactionSheet(
-            viewModel = editorViewModel,
-            editingTransaction = editingTransaction,
-            onDismiss = {
-                showTransactionSheet = false
-                editingTransactionId = null
-                editorViewModel.setEditingTransaction(null)
-            },
-            onSaved = { message ->
-                showTransactionSheet = false
-                editingTransactionId = null
-                editorViewModel.setEditingTransaction(null)
-                showMessage(message)
-            }
+    if (showTransactionSheet) {
+        val editorViewModel: TransactionEditorViewModel = viewModel(
+            viewModelStoreOwner = activityStoreOwner,
+            factory = factory
         )
+        val restoredEditingTransaction by editorViewModel.editingTransaction.collectAsStateWithLifecycle()
+        LaunchedEffect(editingTransactionId, clickedEditingTransaction) {
+            val clicked = clickedEditingTransaction
+            if (clicked != null) {
+                editorViewModel.setEditingTransaction(clicked)
+            } else {
+                editorViewModel.restoreEditingTransactionByIdIfNeeded(editingTransactionId)
+            }
+        }
+        val activeEditingTx = clickedEditingTransaction ?: restoredEditingTransaction
+        if (editingTransactionId == null || activeEditingTx != null) {
+            AddEditTransactionSheet(
+                viewModel = editorViewModel,
+                editingTransaction = activeEditingTx,
+                onDismiss = {
+                    showTransactionSheet = false
+                    editingTransactionId = null
+                    clickedEditingTransaction = null
+                    editorViewModel.setEditingTransaction(null)
+                },
+                onSaved = { message ->
+                    showTransactionSheet = false
+                    editingTransactionId = null
+                    clickedEditingTransaction = null
+                    editorViewModel.setEditingTransaction(null)
+                    showMessage(message)
+                }
+            )
+        }
     }
 
     if (showRecurringSheet) {
+        val recurringViewModel: RecurringExpenseViewModel = viewModel(
+            viewModelStoreOwner = activityStoreOwner,
+            factory = factory
+        )
         RecurringExpenseSheet(
             viewModel = recurringViewModel,
             onDismiss = { showRecurringSheet = false },
