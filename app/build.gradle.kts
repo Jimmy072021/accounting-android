@@ -43,12 +43,12 @@ android {
     }
 
     defaultConfig {
-        // TODO: 若計畫上架 Google Play，請於首次公開上架前改為專屬反向網域（例：io.github.<username>.accounting）
-        applicationId = "com.example.accounting"
+        // B4/N5：改用專案專屬反向網域 applicationId（namespace 維持 com.example.accounting）
+        applicationId = "io.github.jimmy072021.accounting"
         minSdk = 24
         targetSdk = 37
-        versionCode = 10
-        versionName = "1.0.9"
+        versionCode = 11
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -106,7 +106,14 @@ android {
     }
 
     sourceSets {
+        // 僅於 debug / test / androidTest 納入 Room 匯出 schema，確保 MigrationTestHelper 可驗證各版本遷移且不進入 release APK
+        getByName("debug") {
+            assets.srcDirs("$projectDir/schemas")
+        }
         getByName("test") {
+            assets.srcDirs("$projectDir/schemas")
+        }
+        getByName("androidTest") {
             assets.srcDirs("$projectDir/schemas")
         }
     }
@@ -191,7 +198,6 @@ ksp {
 
 dependencies {
     implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.appcompat)
     implementation(libs.material)
 
     implementation(libs.androidx.activity.compose)
@@ -213,6 +219,8 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.biometric)
+    implementation(libs.sqlcipher.android)
+    implementation(libs.androidx.sqlite.ktx)
     implementation(libs.mlkit.text.recognition.chinese)
 
     coreLibraryDesugaring(libs.desugar.jdk.libs)

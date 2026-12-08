@@ -4,6 +4,34 @@
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-08
+
+> ⚠️ **重大升級提醒（`applicationId` 變更）**：本版本將 `applicationId` 由 `com.example.accounting` 正式變更為 `io.github.jimmy072021.accounting`。既有使用者請先於舊版 **設定 → 匯出完整備份 (JSON)**，安裝 `v1.1.0` 後透過 **從備份檔還原 (JSON)** 移轉資料，再解除安裝舊版。
+
+### Added
+- **SQLCipher 本機資料庫靜態加密（S13）**：導入 `net.zetetic:sqlcipher-android`，透過 Android Keystore 保護的隨機密鑰自動加密 `accounting.db`，既有用戶首次啟動將自動無縫轉換為加密資料庫（搭配自動還原容錯）。
+- **深色／淺色／跟隨系統外觀模式（A9）**：設定頁新增「深色與淺色外觀」卡片，提供柔和莫蘭迪夜間配色並同步更新系統狀態列／導覽列圖示明暗。
+- **桌面小工具隱藏金額開關（S8）**：設定頁新增「隱藏小工具金額」開關，開啟後桌面小工具以 `NT$ ••••` / `••••` 遮罩餘額與支出，保護主畫面隱私。
+- **還原前自動本機快照與進階備份格式（S4 / S15 / N7）**：`BackupCrypto` 升級為 `v2`（AES-256-GCM 附帶版本與鹽值 AAD、最低 10 碼密碼、真實 `JSONObject` 序列化並向下相容 `v1` 舊檔）；還原備份前自動於 `filesDir/pre_restore_backups/` 保留近 3 份覆寫前快照；設定頁新增 App 內 **GPL-3.0 開源授權聲明（B6）**。
+- **發行流程檢核表與測試擴充（B1 / B2 / B7）**：新增 [`RELEASING.md`](RELEASING.md)、Room `MigrationTestHelper` 遷移驗證（含 `v15 → v16`），以及涵蓋 `HomeViewModel`、`AccountViewModel`、`SettingsViewModel`、`AccountDao` 餘額 SQL、`ExpenseWidgetProvider` 與 `RewardExclusionRuleManager` 的完整單元測試套件。
+
+### Security
+- **App 鎖定行程級狀態與 `BIOMETRIC_STRONG` + `CryptoObject`（N2 / S13）**：解鎖狀態僅存於行程記憶體（不寫入 `Bundle`），生物辨識優先以 Keystore `CryptoObject` 驗證防 hook 繞過。
+- **BiometricBackupVault A/B 雙槽安全輪換（S14）**：更新或重新儲存備份密碼時先寫入備用槽再原子切換，避免中斷遺失既有密鑰。
+- **遠端規則與範本完整性防護（S12）**：[`RewardExclusionRuleManager.kt`](app/src/main/java/com/example/accounting/data/remote/RewardExclusionRuleManager.kt) 與 [`CardPresetSyncManager.kt`](app/src/main/java/com/example/accounting/data/remote/CardPresetSyncManager.kt) 不再將 40 碼 commit SHA 改寫為浮動 `main` 分支，並支援 `#sha256=<64-hex>` 下載雜湊驗證。
+- **CSV 公式注入防禦與 CI 供應鏈加固（S5 / S9 / S10）**：CSV 匯出自動中和 `=`、`+`、`-`、`@`、`\t`、`\r` 前置公式字元；GitHub Actions 全面釘選 commit SHA 與最小權限設定；還原／更新通知新增 `SHA256SUMS.txt` 核對提示。
+
+### Changed
+- **正式 `applicationId` 與套件清理（B4 / B5 / N5）**：`applicationId` 升級為 `io.github.jimmy072021.accounting`；移除未使用的 `androidx.appcompat` 依賴並改採 `android:Theme.Material.Light.NoActionBar`；將 `.idea/` 加入 `.gitignore` 並自版本控制移除。
+- **資料庫 v16 `BigDecimal` 持股精度（D16）**：`StockHoldingEntity` 的 `shares` 與 `averageCost` 改以 `TEXT` (`BigDecimal`) 儲存（`MIGRATION_15_16`），匯出 `app/schemas/.../16.json`。
+- **效能、響應式資料流與無障礙全面優化（A5 / A6 / A10 / A11 / A12 / A13 / A15 / A16 / A17 / A18）**：
+  - 移除 `ledgerRevision` 與 `SharingStarted.Eagerly`，統一改為 `WhileSubscribed(5_000)`；首頁搜尋加入 300ms 去彈跳；啟動舊版掃描改為單次執行並僅在有變更時刷新小工具（N1）。
+  - 莫蘭迪配色調整至符合 WCAG AA ≥ 4.5:1 對比度；補齊 48dp 最小觸控目標與 TalkBack 語意角色；抽離核心導覽與標題字串至 `strings.xml`；`MorandiPieChart` 改用 `Modifier.drawWithCache`。
+  - 領域列舉抽離至 [`DomainEnums.kt`](app/src/main/java/com/example/accounting/domain/model/DomainEnums.kt)；全面改用 `runCatchingCancellable` 避免吞沒協程取消訊號；補齊 `SCHEDULE_EXACT_ALARM` 權限宣告；將全部超過 1,000 行的 Kotlin 檔案模組化拆分至 1,000 行以下。
+
+### Fixed
+- **整月回饋四捨五入、預設分類與提醒時區修正（D12 / D13 / D14 / N3 / N4 / N6）**：修正 `CardRewardCalculator` 整月計算於 `ROUND` 模式下直接進位而非四捨五入的問題；強化 `CategoryDao` 刪除分類回退 SQL；修正備份還原重設與外鍵檢查、每日提醒固定 `Asia/Taipei` 時區，並移除 `BackgroundSyncWorker` 重複更新檢查。
+
 ## [1.0.9] - 2026-12-08
 
 ### Added

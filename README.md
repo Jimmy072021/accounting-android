@@ -1,4 +1,4 @@
-# Morandi Accounting（台灣個人記帳與資產管理 App）
+# 記帳app（台灣個人記帳與資產管理 App）
 
 [![Android CI](https://github.com/Jimmy072021/accounting-android/actions/workflows/android-ci.yml/badge.svg)](https://github.com/Jimmy072021/accounting-android/actions/workflows/android-ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
@@ -6,32 +6,59 @@
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.5.0-7F52FF.svg)](https://kotlinlang.org)
 [![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose%20M3-4285F4.svg)](https://developer.android.com/compose)
 
-一款專為台灣使用情境打造的 **純本機優先（Local-First）** Android 個人記帳、信用卡回饋試算與台美股損益管理 App。採用柔和莫蘭迪色系與 Jetpack Compose Material 3 介面，無帳號系統、無廣告、無追蹤 SDK，所有財務資料完全保存在你的手機本機。
+一款專為台灣使用情境打造的 **純本機優先（Local-First）** Android 個人記帳、信用卡回饋試算與台美股損益管理 App。採用柔和莫蘭迪色系（支援深色／淺色與跟隨系統夜間模式，並符合 WCAG AA ≥ 4.5:1 對比度標準）與 Jetpack Compose Material 3 介面，無帳號系統、無廣告、無追蹤 SDK，所有財務資料完全加密保存在你的手機本機。
 
-> **English Summary**: A local-first personal finance, Taiwan credit card reward calculator, and TW/US stock P&L tracker for Android built with Jetpack Compose, Material 3, and Room. Zero backend servers, zero tracking SDKs, full JSON/CSV backup ownership.
+> **English Summary**: A local-first personal finance, Taiwan credit card reward calculator, and TW/US stock P&L tracker for Android built with Jetpack Compose, Material 3, Room, and SQLCipher. Zero backend servers, zero tracking SDKs, full encrypted JSON/CSV backup ownership.
+
+---
+
+## ⚠️ 舊版（`v1.0.9` 及以前）與新版（`v1.1.0` 起）差異與不相容說明
+
+自 `v1.1.0` 起，本 App 進行了正式套件識別碼遷移與深度安全架構升級，**與 `v1.0.9` 及更早版本之間存在以下不相容項目，請既有使用者升級前務必詳閱**：
+
+| 項目 | 舊版（`v1.0.9` 及更早） | 新版（`v1.1.0` 起） | 相容性與注意事項 |
+| :--- | :--- | :--- | :--- |
+| **Android `applicationId`** | `com.example.accounting` | `io.github.jimmy072021.accounting` | **無法直接覆蓋安裝升級**；Android 會視為兩個獨立 App（手機上可同時並存），必須透過 JSON 備份還原移轉資料。 |
+| **本機資料庫儲存** | 明文 Room SQLite（Schema v15，`REAL` 浮點持股） | **SQLCipher 256-bit 全庫加密**（Schema v16，`TEXT` / `BigDecimal` 持股精度） | **無法降版還原 `.db` 檔**，外部工具亦無法直接讀取加密資料庫；跨版本移轉請一律使用內建 JSON 備份還原。 |
+| **加密備份格式（JSON）** | 明文 JSON 或 `v1` 加密格式（最低 8 碼密碼） | 明文 JSON 或 **`v2` 加密格式（含 GCM AAD，最低 10 碼密碼）** | **單向相容**：新版**可以**正常還原舊版的明文與 `v1` 加密備份；但新版匯出的 **`v2` 加密備份無法被舊版（`v1.0.9` 及以前）解密還原**。 |
+| **本機偏好設定與桌面小工具** | 綁定舊版套件空間 | 獨立於新版套件空間，新增深色模式與「隱藏小工具金額」 | **不會自動繼承**：安裝新版後需重新設定 App 鎖、防截圖、每日提醒時間、深色模式、股票 OCR Beta 開關，並**從桌面小工具清單重新加入小工具**。 |
+| **App 鎖定生物辨識** | `BiometricPrompt` 一般驗證、解鎖狀態寫入 Bundle | **`BIOMETRIC_STRONG` + Keystore `CryptoObject`**、解鎖狀態僅存行程記憶體 | 安全性大幅提升；App 被系統背景回收後將重新要求解鎖，裝置未設螢幕鎖時會自動關閉 App 鎖防止反鎖。 |
+| **信用卡整月回饋四捨五入** | `ROUND` 模式整月試算採進位 | 修正為標準 `BigDecimal` `HALF_UP` 四捨五入 | 若有設定「整月計算 + 四捨五入」的卡片，新版試算回饋金額可能與舊版相差 1 元（新版為正確值）。 |
+
+### 從舊版安全移轉至 `v1.1.0` 的標準步驟
+
+1. **先保留舊版不要移除**：開啟舊版「記帳app」→ **設定 → 匯出完整備份 (JSON)**（明文或加密皆可，新版皆支援還原），並存到手機下載資料夾。
+2. **安裝新版 `v1.1.0` APK**：此時手機會同時看到舊版與新版兩個 App（正常現象）。
+3. **於新版還原帳務**：開啟新版「記帳app」→ **設定 → 從備份檔還原 (JSON)** → 選取剛匯出的舊版備份檔（還原完成後所有帳戶、交易、卡片、分類與股票持股皆會完整匯入）。
+4. **重新調整個人化設定**：依需求重新開啟 App 鎖、防截圖、隱藏小工具金額、每日記帳／股票通知、深色模式，並重新放置桌面小工具。
+5. **確認無誤後移除舊版**：核對餘額與持股無誤後，即可安全解除安裝舊版 App。
 
 ---
 
 ## 核心特色
 
-- **純本機隱私架構（Local-First）**
-  - 所有交易、帳戶餘額、卡片設定與股票持股皆存放於本機 Room 資料庫，停用 Android 自動雲端資料庫備份。
-  - 內建 **App 生物辨識／裝置密碼鎖（`BiometricPrompt`）**、**防截圖與多工預覽隱藏（`FLAG_SECURE`）**，以及支援 **AES-256-GCM 密碼加密 + Android Keystore 指紋快捷加解密** 的完整 JSON 備份還原與 CSV 報表匯出。
+- **純本機隱私與多層加密架構（Local-First & Defense-in-Depth）**
+  - **SQLCipher 資料庫靜態加密**：本機 Room 資料庫（`accounting.db`）採用 SQLCipher 256-bit 全庫加密，主金鑰透過 Android Keystore AES-GCM 硬體保護，且已停用 Android 自動雲端資料庫備份。
+  - **App 生物辨識／裝置密碼鎖**：支援 `BIOMETRIC_STRONG`（綁定 Keystore `CryptoObject` 防 hook 繞過）與裝置密碼解鎖，解鎖狀態僅存於行程記憶體，離開前景即時啟用隱私遮罩與 `FLAG_SECURE` 防截圖。
+  - **AES-256-GCM 加密 JSON 備份（v2 + AAD）與 CSV 匯出**：支援 10 碼以上密碼加密（PBKDF2-HMAC-SHA256 600,000 次迭代 + GCM AAD 防降級防竄改）、Android Keystore 指紋快捷加解密（A/B 雙槽安全金鑰輪換），以及還原前自動本機快照備份保護。
+  - **桌面小工具隱私遮罩**：可於設定頁開啟「隱藏小工具金額」，開啟後桌面小工具僅顯示 `NT$ ••••`，保護鎖屏或主畫面隱私。
 - **台灣銀行信用卡／簽帳卡回饋引擎**
   - 內建全台灣主要發卡銀行（民營、公股、外商、純網銀、郵局）卡片回饋範本。
-  - 支援百分比回饋、滿額給點、單筆／整月計算、四捨五入／無條件捨去、門檻條件與點數折抵實付試算。
-  - 內建 **不回饋自動排除偵測**（四大超商、全聯／大全聯、電信費、公用事業、稅費、小額支付等），並可透過 HTTPS 單向同步公開 GitHub 規則檔（[`accounting-rules`](https://github.com/Jimmy072021/accounting-rules)）。
-- **台股與美股損益追蹤**
-  - 整合臺灣證券交易所（TWSE／OTC）與 Yahoo Finance 公開報價與即時匯率，支援未實現損益圖表、手續費／證交稅試算與每日損益通知。
-- **莫蘭迪視覺圖表與桌面小工具**
-  - 自訂莫蘭迪圓餅圖、大分類與子分類自動歸類、固定開支自動入帳排程、每日記帳提醒。
-  - 提供多款配色的桌面迷你總覽 Widget，一眼查看本月支出、本日支出與可用結餘，支援一鍵快速記帳。
+  - 支援百分比回饋、滿額給點、單筆／整月計算、`BigDecimal` 精確四捨五入／無條件捨去、門檻條件與點數折抵實付試算。
+  - 內建 **不回饋自動排除偵測**（四大超商、全聯／大全聯、電信費、公用事業、稅費、小額支付等），並支援 HTTPS 單向同步公開規則檔（保留完整 commit SHA 釘選與 `#sha256=` 雜湊驗證）。
+- **台股與美股損益追蹤（含定期定額零股精準對齊）**
+  - 資料庫層採用 `BigDecimal` 儲存持股股數與均價（DB v16），消除二進位浮點誤差；支援逐批定期定額零股試算與手續費／證交稅（含 ETF / ETN / TDR）精算。
+  - 整合臺灣證券交易所（TWSE／OTC）與 Yahoo Finance 公開報價與即時匯率，支援未實現損益圖表與每日損益通知。
+  - 設定頁另提供選配的 **實驗性截圖辨識持股（Beta，預設關閉）**，以本機離線 ML Kit 中文 OCR 解析券商截圖（註：因各家券商排版差異，不一定會成功，建議辨識後手動覆核）。
+- **柔和莫蘭迪深淺主題、無障礙體驗與桌面小工具**
+  - 支援多款莫蘭迪主題與深色／淺色／跟隨系統模式，文字對比度符合 WCAG AA ≥ 4.5:1，互動元件符合 48dp 最小觸控目標與 TalkBack 語意標籤。
+  - 自訂莫蘭迪圓餅圖（`drawWithCache` 最佳化）、大分類與子分類自動歸類、固定開支自動入帳排程、每日記帳提醒與午夜自動換日桌面小工具。
 
 ---
 
 ## 介面預覽（Screenshots）
 
-以下畫面皆以專案內建的匿名示範帳務檔 [`samples/demo_backup.json`](samples/demo_backup.json) 實際截圖呈現：
+以下畫面以專案內建的匿名示範帳務檔 [`samples/demo_backup.json`](samples/demo_backup.json) 截圖呈現：
 
 | 首頁與收支總覽 | 莫蘭迪圓餅圖表 | 帳戶、卡片與回饋 | 台美股損益追蹤 |
 | :---: | :---: | :---: | :---: |
@@ -41,7 +68,7 @@
 
 ## 5 秒快速體驗示範資料（Demo Mode）
 
-不想從空白畫面開始？本專案已內附一份**完全匿名的台灣情境示範帳務檔**：[`samples/demo_backup.json`](samples/demo_backup.json)，內含：
+專案內附一份**完全匿名的台灣情境示範帳務檔**：[`samples/demo_backup.json`](samples/demo_backup.json)，內含：
 - 現金、國泰世華、台新 Richart、中國信託與 3 張常見台灣卡片（國泰 CUBE、台新 @GoGo、中信 LINE Pay 簽帳金融卡）
 - 橫跨兩個月的日常收支、固定支出（房租／串流訂閱／電信費）、超商／全聯不回饋案例與點數折抵案例
 - 台美股範例持股（`0050`、`2330`、`AAPL`）
@@ -57,28 +84,31 @@
 
 - **語言與 UI**：Kotlin、Jetpack Compose、Material 3、Navigation Compose
 - **架構模式**：單向資料流（UDF）+ MVVM（`ViewModel` + `StateFlow`）+ Repository Pattern
-- **本機儲存**：Room Database（支援完整 Migration 鏈）、SharedPreferences
-- **核心領域層**：純 Kotlin 計算引擎（不依賴 Android Framework，具備完整 JVM 單元測試）
+- **本機儲存**：Room Database（v1 → v16 完整 Migration 鏈 + Schema JSON 匯出）+ SQLCipher 全庫加密
+- **核心領域層**：純 Kotlin 計算引擎與解耦領域列舉（`domain/model/DomainEnums.kt`）
 
 ```text
 app/src/main/java/com/example/accounting/
 ├── data/
-│   ├── backup/          # 純 Kotlin 完整 JSON 備份序列化、驗證與 AES-256-GCM 密碼加解密
-│   ├── local/           # Room Database、DAO、Entity、台灣銀行目錄
-│   ├── remote/          # 證交所/Yahoo 股價服務、GitHub 規則 JSON 同步器
-│   └── repository/      # 統一資料存取、交易彙總與備份匯出輔助層
+│   ├── backup/          # 完整 JSON 備份序列化、防溢位驗證與 AES-256-GCM (v2+AAD) 密碼加解密
+│   ├── local/           # Room Database (v16)、SQLCipher 加密遷移、DAO、Entity、台灣銀行目錄
+│   ├── ocr/             # 純本機離線 ML Kit 持股截圖 OCR 引擎（Beta，預設關閉）
+│   ├── remote/          # 證交所/Yahoo 股價服務、GitHub 規則 JSON（含 SHA-256 驗證）與版本檢查
+│   └── repository/      # 模組化資料存取與輔助類別（交易、卡片、持股、固定開支、分類、備份匯出）
 ├── domain/
 │   ├── calculator/      # 卡片回饋、排除規則、股票估值、圓餅圖、自動分類等純計算引擎
-│   └── util/            # 日期與幣別格式化工具
-├── notification/        # 每日記帳提醒與 WorkManager 股票損益排程通知
-├── security/            # App 生物辨識鎖、Keystore 指紋金鑰箱、FLAG_SECURE 與隱私／免責條款
-├── ui/                  # Home、Chart、Account、Recurring、Settings Compose 畫面
-└── widget/              # 莫蘭迪桌面小工具（AppWidgetProvider）
+│   ├── model/           # 獨立於 Room 的領域列舉（DomainEnums）
+│   ├── ocr/             # 券商庫存截圖解析與分批零股演算法
+│   └── util/            # 固定 Asia/Taipei 日期格式化與 runCatchingCancellable 工具
+├── notification/        # 每日記帳提醒、固定開支、背景同步與股票損益 WorkManager 排程
+├── security/            # Keystore CryptoObject App 鎖、SQLCipher 密鑰管理、指紋金鑰箱與法律條款
+├── ui/                  # Home、Chart、Account、Recurring、Settings Compose 畫面與莫蘭迪深淺主題
+└── widget/              # 莫蘭迪桌面小工具（AppWidgetProvider + 午夜換日 Worker）
 ```
 
 ---
 
-## 本機建置與執行測試
+## 本機建置與測試說明
 
 ### 環境需求
 - **Android Studio**：支援 AGP `9.5.3` 與 Android SDK `37`（`compileSdk = 37`）之版本
@@ -92,88 +122,58 @@ app/src/main/java/com/example/accounting/
 git clone https://github.com/Jimmy072021/accounting-android.git
 cd accounting-android
 
-# 2. 執行所有 JVM 單元測試（含計算引擎、備份還原、範例 JSON 驗證）
+# 2. 執行所有 JVM / Robolectric 單元與整合測試（含 MigrationTestHelper、DAO SQL、ViewModel、加密與計算引擎）
 ./gradlew testDebugUnitTest
 
-# 3. 編譯 Debug APK
+# 3. 執行 Android Lint 靜態檢查
+./gradlew lintDebug
+
+# 4. 編譯 Debug APK
 ./gradlew assembleDebug
 
-# 4. 編譯 Release APK（選配：先複製 keystore.properties.example 為 keystore.properties 並填入簽章資訊）
+# 5. 編譯正式簽章 Release APK（須先複製 keystore.properties.example 為 keystore.properties）
 ./gradlew assembleRelease
+
+# 6. 本機測試 R8 Release 建置（無正式 keystore 時明確允許以 Debug 憑證簽章）
+./gradlew assembleRelease -PallowDebugReleaseSigning=true
 ```
 
-> **提示**：未設定 `keystore.properties` 時，`assembleRelease` 會自動退回使用 Debug 金鑰簽章以便本機測試，不會阻擋外部貢獻者編譯。若您計畫自行上架 Google Play，請先於 `app/build.gradle.kts` 更換專屬的 `applicationId`。
+> **測試覆蓋範圍透明說明**：
+> - **JVM 單元測試與 Robolectric 本機整合測試**（`./gradlew testDebugUnitTest`）於每次 CI 自動執行，涵蓋核心計算引擎（卡片回饋、股票估值、圓餅圖、定期開支）、`BackupCrypto` 加解密、`FullBackupSerializer`、Room `MigrationTestHelper`（v1 → v16 與 schema 升級）、DAO 餘額 SQL、ViewModel 狀態流與安全規則驗證。
+> - **真機／模擬器 Instrumentation 測試**（`app/src/androidTest/`）包含正式 `applicationId`、裝置端 JCE 加解密與股票估值冒煙測試，需連接 Android 裝置或模擬器執行 `./gradlew connectedDebugAndroidTest`；CI 預設未啟動模擬器，完整 UI 互動回歸以人工與發行前檢核表（[`RELEASING.md`](RELEASING.md)）執行。
 
 ---
 
-## 遠端規則檔格式範例
+## 遠端規則檔格式與發行流程
 
-本專案支援從 GitHub 單向更新卡片回饋範本與不回饋排除清單。若想自建或協助維護規則庫，可參考：
-- [`samples/card_presets.sample.json`](samples/card_presets.sample.json)
-- [`samples/reward_exclusions.sample.json`](samples/reward_exclusions.sample.json)
+- 卡片回饋範本與不回饋排除清單範例：
+  - [`samples/card_presets.sample.json`](samples/card_presets.sample.json)
+  - [`samples/reward_exclusions.sample.json`](samples/reward_exclusions.sample.json)
+- 支援在規則檔 URL 結尾附加 `#sha256=<64碼十六進位雜湊>` 進行下載內容完整性釘選，並保留 40 碼 commit SHA 連結不降級。
+- 正式版本打包、簽章驗證、SHA-256 校驗碼與上架前檢核請參閱 [`RELEASING.md`](RELEASING.md)。
 
 ---
 
-## 免責聲明與隱私原則
+## 免責聲明、隱私原則與開源授權
 
 - 本程式僅為個人日常收支紀錄與資產試算輔助工具，**不構成任何投資建議、稅務或會計憑證**。
 - 股價、匯率、稅費與信用卡回饋金額均為輔助試算值，實際金額請一律以各證券商與發卡銀行之正式帳單為準。
-- 完整隱私權政策與安全說明請參閱 [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md)、[`SECURITY.md`](SECURITY.md) 及 App 內建之 [`LegalClauses.kt`](app/src/main/java/com/example/accounting/security/LegalClauses.kt)。
+- 完整隱私權政策與安全說明請參閱 [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md)、[`SECURITY.md`](SECURITY.md) 及 App 內建之「隱私權政策 / 免責聲明 / 開源授權條款」（[`LegalClauses.kt`](app/src/main/java/com/example/accounting/security/LegalClauses.kt)）。
+- 歡迎透過 [Issues](../../issues) 回報問題或更新銀行卡片規則，詳見 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
+- 本 App 的應用程式圖示（Icon）係由 **Gemini** 生成。
+- 本專案採用 **GNU General Public License v3.0 (GPL-3.0)** 開源授權，詳見 [`LICENSE`](LICENSE) 與 App 內「設定 → 安全隱私與法律條款 → 開源授權（GPL-3.0）」。
 
 ---
 
 ## 版本更新紀錄（Release History）
 
-完整變更紀錄亦維護於 [`CHANGELOG.md`](CHANGELOG.md)。
+完整變更紀錄維護於 [`CHANGELOG.md`](CHANGELOG.md)。
 
-### `v1.0.9`（2026-12-08，最新）
-- **定期定額分批股數精準估值（DB v15）與實驗性截圖辨識（Beta）**：支援逐批零股無條件捨去計算以對齊各券商 App 市值；設定頁可選配開啟純本機離線 OCR（ML Kit）截圖辨識持股（預設關閉，不保證 100% 成功）。
-- **帳務計算與資料完整性全面強化**：修正刪除帳戶／信用卡保留對方跨帳戶轉帳餘額、刷卡回饋改用 `BigDecimal` 消除捨去 1 元誤差、鎖定帳戶交易原子性防繞過、固定開支補齊漏月與背景排程、記帳時區固定 `Asia/Taipei`、台股整股最低手續費 NT$20／ETN／TDR 0.1% 稅率、外幣次級單位（`GBp`/`ZAc`/`ILA`）正規化與背景報價部分欄位更新。
-- **安全、App 鎖、桌面小工具與測試 CI 升級**：強化 App 鎖防截圖／旋轉不重鎖／無裝置密碼防反鎖、加密備份升至 8 碼與 PBKDF2 600k 迭代、備份金額防溢位鉗制、表單旋轉保存、小工具午夜自動換日、Release 簽章防線，並新增 Room `v1→v15` 遷移與 Repository 整合測試（共 96 項測試全通過）與 CI `lintDebug` + R8 建置檢查。
+### `v1.1.0`（2026-12-08，最新）
+- **正式 `applicationId` 遷移（`io.github.jimmy072021.accounting`）**：脫離範例套件 ID（請舊版使用者先匯出備份再安裝新版還原）。
+- **資料庫與生物辨識深度安全加固**：導入 SQLCipher 本機資料庫靜態加密（自動無縫將既有明文 DB 遷移加密）、`AppLockHelper` 強化為 `BIOMETRIC_STRONG` + Keystore `CryptoObject`、備份加密升級 v2 + GCM AAD + 10 碼最低密碼、BiometricBackupVault 改用 A/B 雙槽安全輪換、新增「隱藏小工具金額」隱私開關、遠端規則檔保留 commit SHA 並支援 `#sha256=` 驗證、GitHub Actions 全面釘選 commit SHA。
+- **資料庫 v16 `BigDecimal` 持股精度與遷移驗證**：`StockHoldingEntity` 的 `shares` 與 `averageCost` 改以 `TEXT` (`BigDecimal`) 儲存並以 `MigrationTestHelper` 驗證升級；補齊還原前自動本機快照、CSV 公式注入防護、`CardRewardCalculator` 整月 ROUND 模式修正與 `CategoryDao` 預設分類防呆。
+- **深色模式、WCAG AA 對比度、無障礙與全面模組化重構**：新增深色／淺色／跟隨系統模式、提升莫蘭迪配色對比度至 ≥ 4.5:1、補齊 48dp 觸控目標與 TalkBack 語意、抽離核心 UI 字串至 `strings.xml`、重構 `MorandiPieChart` 使用 `drawWithCache`、移除 `ledgerRevision` 與 `SharingStarted.Eagerly`、300ms 搜尋去彈跳、拆分所有超過 1,000 行之大型檔案，並新增 App 內 GPL-3.0 授權頁、[`RELEASING.md`](RELEASING.md) 與擴充單元測試套件。
 
-### `v1.0.8`（2026-12-08）
-- **新增新版本更新推播（免 Firebase）**：透過 `WorkManager` 背景每 12 小時（及啟動時）單向 HTTPS 查詢 GitHub Releases 最新正式版；發現新版時自動推播通知，點擊通知直接透過瀏覽器下載最新 `Accounting-<版本號>.apk`（並附「查看更新內容」快捷動作），設定頁亦提供開關與「立即檢查更新」按鈕。
-- **修正股票總額偶發少 1 元浮點數精度問題**：台股市值、預估賣出手續費與證交稅、成本與當日漲跌全面改採十進位 `BigDecimal` 精確計算，根治二進位浮點數 `xxx.9999999999995` 經無條件捨去少計 1 元的情況。
-
-### `v1.0.7`（2026-12-08）
-- **新增銀行帳戶自動同步與一鍵立即更新**：在資產總覽「帳戶」分頁新增「帳戶自動同步」卡片與「立即更新」按鈕，於 App 啟動、畫面恢復與切入帳戶頁時皆會自動核對並重算所有帳戶餘額與桌面小工具。
-- **舊版本帳務資料自動校正**：自動掃描並修復從舊版本升級或還原備份時可能殘留的欄位不一致（包含簽帳卡／信用卡更換綁定帳戶後的歷史明細歸屬、舊版轉帳殘留點數折抵／卡片欄位、非轉帳紀錄殘留轉入帳戶及 `yearMonth` 與日期不符等情況），確保舊版帳本餘額也能順利對齊更新。
-
-### `v1.0.6`（2026-12-08）
-- **記帳刪除與異動即時同步銀行／帳戶資料**：在記帳頁刪除、新增或編輯交易後，銀行帳戶餘額、交易筆數、簽帳卡連結餘額、信用卡額度／回饋與總資產皆會立即同步更新，消除切換分頁時的延遲或舊餘額殘留。
-- **帳戶與卡片對話框即時狀態綁定**：校正餘額、刪除帳戶／卡片與繳納卡費對話框全面改為依 ID 即時讀取最新資料，並於畫面恢復時自動同步當前月份。
-
-### `v1.0.5`（2026-12-08）
-- **修正轉帳介面點數選項**：在記帳「轉帳」（含帳戶互轉、轉給他人、他人轉入）模式下移除「使用點數／折扣折抵」顯示與計算，僅於一般「支出」提供點數折抵功能。
-- **優化 Release APK 命名**：正式版建置與 GitHub Releases 自動輸出為 `Accounting-<版本號>.apk`（例：`Accounting-1.0.5.apk`），方便辨識與保存不同版本安裝檔。
-
-### `v1.0.4`（2026-12-08）
-- **圖表支出／收入總表大分類下鑽小分類**：在「支出總表」與「收入總表」點選大分類列（或點選圓餅圖扇區）皆可展開該大分類的小分類佔比與明細，並支援一鍵返回總表與系統返回鍵。
-
-### `v1.0.3`（2026-12-08）
-- **新增 App 生物辨識／裝置密碼鎖**：透過 `BiometricPrompt` 支援指紋、臉部辨識與系統 PIN／圖形／密碼，於啟動 App 或切換背景超過 5 秒後自動鎖定。
-- **新增 JSON 完整備份 AES-256-GCM 密碼加密與指紋快捷加解密**：
-  - 匯出備份可選「密碼加密（AES-256-GCM + PBKDF2）」或「一般明文 JSON」，還原時自動偵測格式且相容既有明文檔。
-  - 支援以 **Android Keystore 硬體安全金鑰** 綁定指紋安全記憶備份密碼，同支手機按一下指紋即可一鍵加解密，換新手機時仍可輸入原密碼跨裝置還原。
-- **新增底部導覽列自動縮起設定**：設定頁可自由選擇 `不縮起`、`2 秒`、`3.5 秒`、`5 秒` 或 `10 秒`；選擇「不縮起」時向下捲動也不會自動收合。
-- **大型程式碼模組化重構**：拆分 `PaymentCardComponents`、`AccountScreen`、`SettingsScreen` 與 `AccountingRepository` 四個大型檔案為子模組，並擴充加密與偏好設定單元測試。
-
-### `v1.0.2`（2026-12-08）
-- **背景推播穩定性升級**：每日股票損益推播改採 `WorkManager`（`StockPnlReportWorker`）背景更新報價，消除廣播接收器逾時（ANR）風險。
-- **冷啟動效能優化**：將規則與卡片快取 JSON 載入移出主執行緒，提升 App 啟動流暢度。
-- **鎖定畫面隱私與法遵補強**：推播通知預設套用 `VISIBILITY_PRIVATE` 隱藏未解鎖金額與個股明細；新增獨立 [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md)、補齊 Gemini 圖示來源聲明，並啟用 Room Database Schema 匯出追蹤（`app/schemas/`）。
-
-### `v1.0.1`（2026-12-07）
-- **首次啟動通知授權**：Android 13 以上首次同意隱私條款後，自動引導詢問系統通知權限（僅詢問一次）。
-- **卡片回饋排版修正**：優化回饋專區與卡片回饋自適應排版（分層與 `FlowRow` 自動換行），修正小螢幕或大字體下長點數名稱（如 `LINE POINTS`）重疊或異常斷行問題。
-
-### `v1.0.0`（2026-12-07）
-- **首版正式發布**：建立純本機 Room 記帳架構、莫蘭迪多主題 UI 與圓餅圖表、桌面小工具（Widget）、台灣銀行信用卡／簽帳卡回饋與不回饋自動排除引擎、台美股損益追蹤、JSON／CSV 備份匯出、防截圖（`FLAG_SECURE`）與內建隱私及金融免責條款。
-
----
-
-## 貢獻與授權
-
-- 歡迎透過 [Issues](../../issues) 回報問題或更新銀行卡片規則，詳見 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
-- 本 App 的應用程式圖示（Icon）係由 **Gemini** 生成。
-- 本專案採用 **GNU General Public License v3.0 (GPL-3.0)** 開源授權，詳見 `LICENSE`。
+### `v1.0.9`（2026-12-08）
+- 定期定額分批股數精準估值（DB v15）與實驗性截圖辨識持股（Beta，預設關閉）；強化刪除帳戶轉帳保留、鎖定帳戶原子性、固定開支補帳與背景排程、`Asia/Taipei` 基準時區、App 鎖與防截圖、Release 簽章防線與 Room Migration／Repository 整合測試。
