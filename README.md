@@ -58,11 +58,15 @@
 
 ## 介面預覽（Screenshots）
 
-以下畫面以專案內建的匿名示範帳務檔 [`samples/demo_backup.json`](samples/demo_backup.json) 截圖呈現：
+以下畫面皆於 `v1.1.1` 實機／模擬器以專案內建匿名示範帳務檔 [`samples/demo_backup.json`](samples/demo_backup.json) 重新擷取，完整展示最新莫蘭迪深淺主題、常駐底部導覽列、台股券商算法對齊、卡片回饋試算與本機安全隱私設定：
 
-| 首頁與收支總覽 | 莫蘭迪圓餅圖表 | 帳戶、卡片與回饋 | 台美股損益追蹤 |
+| 首頁與收支總覽 | 莫蘭迪圓餅圖表 | 資產與帳戶總覽 | 台美股損益追蹤 |
 | :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/home.png" width="210" alt="首頁與收支總覽" /> | <img src="docs/screenshots/chart.png" width="210" alt="莫蘭迪圓餅圖表" /> | <img src="docs/screenshots/account.png" width="210" alt="帳戶、卡片與回饋" /> | <img src="docs/screenshots/stock.png" width="210" alt="台美股損益追蹤" /> |
+| <img src="docs/screenshots/home.png" width="210" alt="首頁與收支總覽" /> | <img src="docs/screenshots/chart.png" width="210" alt="莫蘭迪圓餅圖表" /> | <img src="docs/screenshots/account.png" width="210" alt="資產與帳戶總覽" /> | <img src="docs/screenshots/stock.png" width="210" alt="台美股損益追蹤" /> |
+
+| 台灣卡片與回饋試算 | 台股券商算法設定 | 莫蘭迪深色模式 | 隱私、安全與條款 |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/cards.png" width="210" alt="台灣卡片與回饋試算" /> | <img src="docs/screenshots/stock_config.png" width="210" alt="台股券商算法設定" /> | <img src="docs/screenshots/dark_mode.png" width="210" alt="莫蘭迪深色模式" /> | <img src="docs/screenshots/settings.png" width="210" alt="隱私、安全與條款" /> |
 
 ---
 
