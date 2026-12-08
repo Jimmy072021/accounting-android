@@ -9,6 +9,9 @@
 ### Fixed
 - 修正記帳畫面切換至「轉帳（含帳戶互轉、轉給他人、他人轉入）」時，不再顯示或套用「使用點數／折扣折抵」選項，維持僅於一般「支出」顯示。
 
+### Changed
+- 調整 Release APK 建置與 GitHub Release 發布檔名格式為 `Accounting-<versionName>.apk`（例：`Accounting-1.0.5.apk`）。
+
 ## [1.0.4] - 2026-12-08
 
 ### Added
