@@ -6,9 +6,9 @@
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.5.0-7F52FF.svg)](https://kotlinlang.org)
 [![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose%20M3-4285F4.svg)](https://developer.android.com/compose)
 
-一款專為台灣使用情境打造的 **純本機優先（Local-First）** Android 個人記帳、信用卡回饋試算與台美股損益管理 App。採用柔和莫蘭迪色系（支援深色／淺色與跟隨系統夜間模式，並符合 WCAG AA ≥ 4.5:1 對比度標準）與 Jetpack Compose Material 3 介面，無帳號系統、無廣告、無追蹤 SDK，所有財務資料完全加密保存在你的手機本機。
+一款專為台灣使用情境打造的 **本機優先（Local-First）** Android 個人記帳、信用卡回饋試算與台美股損益管理輔助工具。採用柔和莫蘭迪色系（支援深色／淺色與跟隨系統夜間模式，並以 WCAG AA ≥ 4.5:1 對比度為設計目標）與 Jetpack Compose Material 3 介面，無帳號系統、無廣告、無追蹤 SDK，帳務資料加密保存於本機（使用外部公開報價／規則查詢功能時，裝置將直接連線至所列第三方服務，詳見 [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md)）。
 
-> **English Summary**: A local-first personal finance, Taiwan credit card reward calculator, and TW/US stock P&L tracker for Android built with Jetpack Compose, Material 3, Room, and SQLCipher. Zero backend servers, zero tracking SDKs, full encrypted JSON/CSV backup ownership.
+> **English Summary**: A local-first personal finance, Taiwan credit card reward calculator, and TW/US stock P&L tracker for Android built with Jetpack Compose, Material 3, Room, and SQLCipher. No developer backend servers or tracking SDKs; optional public-data features connect directly to listed third-party endpoints under their own privacy policies.
 
 ---
 
@@ -18,12 +18,12 @@
 
 | 項目 | 舊版（`v1.0.9` 及更早） | 新版（`v1.1.0` 起） | 相容性與注意事項 |
 | :--- | :--- | :--- | :--- |
-| **Android `applicationId`** | `com.example.accounting` | `io.github.jimmy072021.accounting` | **無法直接覆蓋安裝升級**；Android 會視為兩個獨立 App（手機上可同時並存），必須透過 JSON 備份還原移轉資料。 |
+| **Android `applicationId`** | `com.example.accounting` | `io.github.jimmy072021.accounting` | **無法直接覆蓋安裝升級**；Android 會視為兩個獨立 App（手機上可同時並存），必須透過 JSON 備份還原移轉資料。（註：Kotlin 程式碼 `namespace` 維持 `com.example.accounting`，不影響正式安裝套件 ID。） |
 | **本機資料庫儲存** | 明文 Room SQLite（Schema v15，`REAL` 浮點持股） | **SQLCipher 256-bit 全庫加密**（Schema v16，`TEXT` / `BigDecimal` 持股精度） | **無法降版還原 `.db` 檔**，外部工具亦無法直接讀取加密資料庫；跨版本移轉請一律使用內建 JSON 備份還原。 |
 | **加密備份格式（JSON）** | 明文 JSON 或 `v1` 加密格式（最低 8 碼密碼） | 明文 JSON 或 **`v2` 加密格式（含 GCM AAD，最低 10 碼密碼）** | **單向相容**：新版**可以**正常還原舊版的明文與 `v1` 加密備份；但新版匯出的 **`v2` 加密備份無法被舊版（`v1.0.9` 及以前）解密還原**。 |
 | **本機偏好設定與桌面小工具** | 綁定舊版套件空間 | 獨立於新版套件空間，新增深色模式與「隱藏小工具金額」 | **不會自動繼承**：安裝新版後需重新設定 App 鎖、防截圖、每日提醒時間、深色模式、股票 OCR Beta 開關，並**從桌面小工具清單重新加入小工具**。 |
 | **App 鎖定生物辨識** | `BiometricPrompt` 一般驗證、解鎖狀態寫入 Bundle | **`BIOMETRIC_STRONG` + Keystore `CryptoObject`**、解鎖狀態僅存行程記憶體 | 安全性大幅提升；App 被系統背景回收後將重新要求解鎖，裝置未設螢幕鎖時會自動關閉 App 鎖防止反鎖。 |
-| **信用卡整月回饋四捨五入** | `ROUND` 模式整月試算採進位 | 修正為標準 `BigDecimal` `HALF_UP` 四捨五入 | 若有設定「整月計算 + 四捨五入」的卡片，新版試算回饋金額可能與舊版相差 1 元（新版為正確值）。 |
+| **信用卡整月回饋四捨五入** | `ROUND` 模式整月試算採進位 | 改為 `BigDecimal` `HALF_UP` 四捨五入 | 若有設定「整月計算 + 四捨五入」的卡片，新版試算金額可能與舊版相差 1 元；實際取整與捨去規則仍請以各發卡銀行最新官方公告為準。 |
 
 ### 從舊版安全移轉至 `v1.1.0` 的標準步驟
 
@@ -158,7 +158,12 @@ cd accounting-android
 
 - 本程式僅為個人日常收支紀錄與資產試算輔助工具，**不構成任何投資建議、稅務或會計憑證**。
 - 股價、匯率、稅費與信用卡回饋金額均為輔助試算值，實際金額請一律以各證券商與發卡銀行之正式帳單為準。
-- 完整隱私權政策與安全說明請參閱 [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md)、[`SECURITY.md`](SECURITY.md) 及 App 內建之「隱私權政策 / 免責聲明 / 開源授權條款」（[`LegalClauses.kt`](app/src/main/java/com/example/accounting/security/LegalClauses.kt)）。
+- 完整法律與法遵文件：
+  - 隱私權與第三方連線揭露：[`PRIVACY_POLICY.md`](PRIVACY_POLICY.md)
+  - 使用條款與責任邊界：[`TERMS_OF_USE.md`](TERMS_OF_USE.md)
+  - 開源授權與第三方元件（含 Google ML Kit 專有條款）：[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)
+  - 安全性政策與漏洞回報：[`SECURITY.md`](SECURITY.md)
+  - App 內建同步條款文本（`v3`）：[`LegalClauses.kt`](app/src/main/java/com/example/accounting/security/LegalClauses.kt)
 - 歡迎透過 [Issues](../../issues) 回報問題或更新銀行卡片規則，詳見 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
 - 本 App 的應用程式圖示（Icon）係由 **Gemini** 生成。
 - 本專案採用 **GNU General Public License v3.0 (GPL-3.0)** 開源授權，詳見 [`LICENSE`](LICENSE) 與 App 內「設定 → 安全隱私與法律條款 → 開源授權（GPL-3.0）」。

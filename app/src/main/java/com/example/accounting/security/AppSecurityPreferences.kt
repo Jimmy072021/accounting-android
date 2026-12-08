@@ -36,11 +36,12 @@ object AppSecurityPreferences {
     private const val KEY_WIDGET_HIDE_AMOUNTS = "widget_hide_amounts"
     private const val KEY_DARK_THEME_MODE = "dark_theme_mode"
     private const val KEY_TERMS_ACCEPTED_VERSION = "terms_accepted_version"
+    private const val KEY_TERMS_ACCEPTED_AT = "terms_accepted_at_ms"
     private const val KEY_NOTIFICATION_PERMISSION_REQUESTED = "notification_permission_requested"
     private const val KEY_NAV_BAR_AUTO_HIDE_MS = "nav_bar_auto_hide_ms"
     private const val KEY_STOCK_OCR_BETA_ENABLED = "stock_ocr_beta_enabled"
 
-    const val CURRENT_TERMS_VERSION = 2
+    const val CURRENT_TERMS_VERSION = 3
     const val DARK_MODE_SYSTEM = "SYSTEM"
     const val DARK_MODE_LIGHT = "LIGHT"
     const val DARK_MODE_DARK = "DARK"
@@ -108,7 +109,13 @@ object AppSecurityPreferences {
     fun markCurrentTermsAccepted(context: Context) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
             putInt(KEY_TERMS_ACCEPTED_VERSION, CURRENT_TERMS_VERSION)
+            putLong(KEY_TERMS_ACCEPTED_AT, System.currentTimeMillis())
         }
+    }
+
+    fun getTermsAcceptedAtMillis(context: Context): Long {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getLong(KEY_TERMS_ACCEPTED_AT, 0L)
     }
 
     fun hasRequestedNotificationPermission(context: Context): Boolean {

@@ -56,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -63,6 +64,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.accounting.data.backup.BackupCrypto
+import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.security.AppSecurityPreferences
 import com.example.accounting.security.LegalClauseSection
 import com.example.accounting.security.LegalClauses
@@ -388,8 +390,17 @@ internal fun SecurityAndLegalCard(
             }
 
             Spacer(modifier = Modifier.height(8.dp))
+            val context = LocalContext.current
+            val acceptedAtMs = remember(context) {
+                AppSecurityPreferences.getTermsAcceptedAtMillis(context)
+            }
+            val acceptedSuffix = if (acceptedAtMs > 0L) {
+                " · 已於 ${DateAndCurrencyUtils.formatCsvDateTime(acceptedAtMs)} 同意"
+            } else {
+                ""
+            }
             Text(
-                text = "條款版本 v${AppSecurityPreferences.CURRENT_TERMS_VERSION} · 更新日期：${LegalClauses.LAST_UPDATED} · 記帳資料僅存於本機 · 本 App 圖示由 Gemini 生成",
+                text = "條款版本 v${AppSecurityPreferences.CURRENT_TERMS_VERSION} · 更新日期：${LegalClauses.LAST_UPDATED}$acceptedSuffix · 本 App 圖示由 Gemini 生成",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 8.dp)

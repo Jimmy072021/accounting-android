@@ -538,6 +538,13 @@ internal fun StockPortfolioSummaryCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "估算參考值 · 非券商對帳單或報稅憑證（依公開報價、匯率與預設／自訂費率試算）",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+            )
         }
     }
 }

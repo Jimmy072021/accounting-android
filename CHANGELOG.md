@@ -13,6 +13,7 @@
 - **深色／淺色／跟隨系統外觀模式（A9）**：設定頁新增「深色與淺色外觀」卡片，提供柔和莫蘭迪夜間配色並同步更新系統狀態列／導覽列圖示明暗。
 - **桌面小工具隱藏金額開關（S8）**：設定頁新增「隱藏小工具金額」開關，開啟後桌面小工具以 `NT$ ••••` / `••••` 遮罩餘額與支出，保護主畫面隱私。
 - **還原前自動本機快照與進階備份格式（S4 / S15 / N7）**：`BackupCrypto` 升級為 `v2`（AES-256-GCM 附帶版本與鹽值 AAD、最低 10 碼密碼、真實 `JSONObject` 序列化並向下相容 `v1` 舊檔）；還原備份前自動於 `filesDir/pre_restore_backups/` 保留近 3 份覆寫前快照；設定頁新增 App 內 **GPL-3.0 開源授權聲明（B6）**。
+- **法律與法遵文件全面升級（條款 `v3`）**：新增獨立 [`TERMS_OF_USE.md`](TERMS_OF_USE.md) 與 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)（列出全部直接依賴精確版本、授權與獨立揭露 Google ML Kit / Play Services unbundled 專有條款）；同步修訂 [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md) 與 [`LegalClauses.kt`](app/src/main/java/com/example/accounting/security/LegalClauses.kt)，移除「零個人資料蒐集」與全面免責等過度概括用語、新增第三方服務與跨境連線揭露表、區分本機操作與法定權利、限縮解除安裝刪除範圍、保留《民法》與《消費者保護法》強制責任，並於持股總覽頁顯示估算值非憑證提示及於本機記錄條款同意時間。
 - **發行流程檢核表與測試擴充（B1 / B2 / B7）**：新增 [`RELEASING.md`](RELEASING.md)、Room `MigrationTestHelper` 遷移驗證（含 `v15 → v16`），以及涵蓋 `HomeViewModel`、`AccountViewModel`、`SettingsViewModel`、`AccountDao` 餘額 SQL、`ExpenseWidgetProvider` 與 `RewardExclusionRuleManager` 的完整單元測試套件。
 
 ### Security
