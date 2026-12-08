@@ -13,6 +13,7 @@ object DateAndCurrencyUtils {
     private val dateHeaderFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日")
     private val fullDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy/MM/dd")
     private val csvDateTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+    private val shortTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
 
     fun currentYearMonth(): YearMonth = YearMonth.now()
 
@@ -71,6 +72,10 @@ object DateAndCurrencyUtils {
 
     fun formatCsvDateTime(timestamp: Long, zoneId: ZoneId = ZoneId.systemDefault()): String {
         return Instant.ofEpochMilli(timestamp).atZone(zoneId).format(csvDateTimeFormatter)
+    }
+
+    fun formatTimeShort(timestamp: Long, zoneId: ZoneId = ZoneId.systemDefault()): String {
+        return Instant.ofEpochMilli(timestamp).atZone(zoneId).format(shortTimeFormatter)
     }
 
     private fun formatGroupedUnsigned(value: Long): String {

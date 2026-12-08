@@ -93,6 +93,7 @@ class AccountingApplication : Application() {
             container.repository.ensureSeeded()
             runInitialSubcategoryNoteBackfillIfNeeded()
             container.repository.processDueRecurringExpenses()
+            container.repository.syncAccountBalancesAndRepairLegacyData()
             ExpenseWidgetProvider.requestUpdate(this@AccountingApplication)
             container.repository.refreshAllStockPricesIfStale()
             container.rewardExclusionRuleManager.syncIfStale()

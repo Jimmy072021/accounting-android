@@ -113,8 +113,15 @@ fun AccountScreen(
         }
     }
 
+    LaunchedEffect(uiState.activeTab) {
+        if (uiState.activeTab == AssetSectionTab.ACCOUNTS) {
+            viewModel.autoSyncAccounts()
+        }
+    }
+
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.syncCurrentYearMonth()
+        viewModel.autoSyncAccounts()
         viewModel.autoRefreshStocksIfStale()
     }
 
@@ -284,6 +291,9 @@ fun AccountScreen(
 
         when (uiState.activeTab) {
             AssetSectionTab.ACCOUNTS -> {
+                val totalAccountTxCount = remember(uiState.accounts) {
+                    uiState.accounts.sumOf { it.transactionCount }
+                }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
@@ -294,6 +304,16 @@ fun AccountScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    item(key = "account_sync_banner") {
+                        AccountSyncSummaryCard(
+                            accountCount = uiState.accounts.size,
+                            totalTransactionCount = totalAccountTxCount,
+                            isSyncing = uiState.isSyncingAccounts,
+                            lastSyncedAt = uiState.accountsLastSyncedAt,
+                            repairedLegacyCount = uiState.lastAutoRepairedLegacyCount,
+                            onSyncNow = viewModel::syncAccountsNow
+                        )
+                    }
                     items(uiState.accounts, key = { it.account.id }) { accountItem ->
                         AccountCard(
                             item = accountItem,

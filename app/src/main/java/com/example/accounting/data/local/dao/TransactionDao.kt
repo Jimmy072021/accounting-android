@@ -221,6 +221,9 @@ interface TransactionDao {
     @Query("UPDATE transactions SET subcategoryId = :subcategoryId, updatedAt = :updatedAt WHERE id = :transactionId")
     suspend fun updateSubcategory(transactionId: Long, subcategoryId: Long, updatedAt: Long)
 
+    @Query("UPDATE transactions SET accountId = :newAccountId, updatedAt = :updatedAt WHERE cardId = :cardId AND type = 'EXPENSE' AND accountId != :newAccountId")
+    suspend fun reassignCardExpenseAccount(cardId: Long, newAccountId: Long, updatedAt: Long): Int
+
     @Query("DELETE FROM transactions WHERE accountId = :accountId OR toAccountId = :accountId")
     suspend fun deleteByAccountId(accountId: Long)
 

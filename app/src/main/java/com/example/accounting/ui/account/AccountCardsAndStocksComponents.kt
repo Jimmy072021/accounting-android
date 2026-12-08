@@ -50,6 +50,133 @@ import com.example.accounting.ui.theme.IconRegistry
 import java.util.Locale
 
 @Composable
+internal fun AccountSyncSummaryCard(
+    accountCount: Int,
+    totalTransactionCount: Int,
+    isSyncing: Boolean,
+    lastSyncedAt: Long,
+    repairedLegacyCount: Int,
+    onSyncNow: () -> Unit
+) {
+    val ext = AccountingTheme.extendedColors
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = ext.contentCard,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(ext.sageLight),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isSyncing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = ext.sageDark
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "帳戶自動同步",
+                            tint = ext.sageDark,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "帳戶自動同步",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(ext.sageLight)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = if (isSyncing) "更新中" else "已啟用",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = ext.sageDark
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = when {
+                            isSyncing -> "正在核對記帳明細與舊版資料並重算餘額..."
+                            lastSyncedAt > 0L -> "上次同步 ${DateAndCurrencyUtils.formatTimeShort(lastSyncedAt)} · $accountCount 個帳戶 / $totalTransactionCount 筆明細"
+                            else -> "開啟畫面時會自動校正舊版資料並重算餘額"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (repairedLegacyCount > 0 && !isSyncing) {
+                        Text(
+                            text = "已自動修正 $repairedLegacyCount 筆舊版異動資料",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                            color = ext.sageDark
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(ext.headerBackground)
+                    .clickable(enabled = !isSyncing, onClick = onSyncNow)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (isSyncing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(13.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "立即更新帳戶餘額",
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = if (isSyncing) "同步中" else "立即更新",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = Color.White
+                )
+            }
+        }
+    }
+}
+
+@Composable
 internal fun AccountCard(
     item: AccountWithBalance,
     onClick: () -> Unit,

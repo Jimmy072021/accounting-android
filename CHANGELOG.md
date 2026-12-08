@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+## [1.0.7] - 2026-12-08
+
+### Added
+- **銀行帳戶自動同步與一鍵「立即更新」**：於「帳戶」分頁頂部新增 [`AccountSyncSummaryCard`](app/src/main/java/com/example/accounting/ui/account/AccountCardsAndStocksComponents.kt)，顯示同步狀態、上次同步時間與帳戶明細筆數；支援於 App 啟動、畫面恢復與切換至帳戶分頁時自動同步，亦可手動一鍵立即重算全部帳戶餘額與桌面小工具。
+- **舊版本帳務欄位自動校正**：新增 `AccountingRepository#syncAccountBalancesAndRepairLegacyData` 與單元測試 [`LegacyTransactionSyncTest.kt`](app/src/test/java/com/example/accounting/data/repository/LegacyTransactionSyncTest.kt)，自動修正舊版升級或還原後可能殘留的卡片綁定帳戶歸屬、舊版轉帳點數／卡片欄位、非轉帳 `toAccountId` 與 `yearMonth` 不一致問題。
+
+### Fixed
+- 編輯簽帳金融卡變更綁定銀行帳戶時，同步將該卡既有的支出刷卡明細移轉至新綁定帳戶，避免銀行餘額計算偏移。
+
 ## [1.0.6] - 2026-12-08
 
 ### Fixed

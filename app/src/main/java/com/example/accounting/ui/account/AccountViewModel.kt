@@ -59,6 +59,9 @@ data class AccountUiState(
     val stockPortfolio: StockPortfolioSummary = StockPortfolioSummary(),
     val totalAssets: Long = 0L,
     val isRefreshingStocks: Boolean = false,
+    val isSyncingAccounts: Boolean = false,
+    val accountsLastSyncedAt: Long = 0L,
+    val lastAutoRepairedLegacyCount: Int = 0,
     val selectedAccountId: Long? = null,
     val selectedAccount: AccountWithBalance? = null,
     val selectedAccountTransactions: List<TransactionWithDetails> = emptyList(),
@@ -80,6 +83,7 @@ class AccountViewModel(
     private val selectedAccountIdFlow = MutableStateFlow<Long?>(null)
     private val selectedCardFlow = MutableStateFlow<PaymentCardEntity?>(null)
     private val activeRefreshCountFlow = MutableStateFlow(0)
+    private val accountSyncStateFlow = MutableStateFlow(AccountSyncState())
     private val feedbackMessageFlow = MutableStateFlow<String?>(null)
     private var lookupJob: Job? = null
 
@@ -109,13 +113,23 @@ class AccountViewModel(
         if (card == null) flowOf(emptyList()) else repository.observeTransactionsByCard(card)
     }
 
+    private val refreshBundleFlow = combine(
+        activeRefreshCountFlow.map { it > 0 },
+        accountSyncStateFlow
+    ) { refreshingStocks, accountSync ->
+        RefreshBundle(
+            refreshingStocks = refreshingStocks,
+            accountSync = accountSync
+        )
+    }
+
     private val baseAssetsFlow = combine(
         activeTabFlow,
         repository.observeAccountsWithBalance(),
         cardsWithStatsFlow,
         repository.observeStockHoldings(),
-        activeRefreshCountFlow.map { it > 0 }
-    ) { tab, allAccounts, cards, stockEntities, refreshing ->
+        refreshBundleFlow
+    ) { tab, allAccounts, cards, stockEntities, refresh ->
         val regularAccounts = allAccounts.filter { it.account.type != AccountType.CREDIT_CARD }
         val cardSummary = CardPortfolioSummary(
             cards = cards,
@@ -129,7 +143,8 @@ class AccountViewModel(
             regularAccounts = regularAccounts,
             cardSummary = cardSummary,
             stockPortfolio = StockValuationCalculator.summarize(stockEntities),
-            refreshing = refreshing
+            refreshingStocks = refresh.refreshingStocks,
+            accountSync = refresh.accountSync
         )
     }
 
@@ -172,7 +187,10 @@ class AccountViewModel(
             creditCardDebt = creditDebt,
             stockPortfolio = assets.stockPortfolio,
             totalAssets = accountTotal + stockTotal - creditDebt,
-            isRefreshingStocks = assets.refreshing,
+            isRefreshingStocks = assets.refreshingStocks,
+            isSyncingAccounts = assets.accountSync.isSyncing,
+            accountsLastSyncedAt = assets.accountSync.lastSyncedAt,
+            lastAutoRepairedLegacyCount = assets.accountSync.lastRepairedLegacyCount,
             selectedAccountId = selectedAccount?.account?.id,
             selectedAccount = selectedAccount,
             selectedAccountTransactions = if (selectedAccount != null) sel.selectedAccountTx else emptyList(),
@@ -187,12 +205,24 @@ class AccountViewModel(
         initialValue = AccountUiState()
     )
 
+    private data class AccountSyncState(
+        val isSyncing: Boolean = false,
+        val lastSyncedAt: Long = 0L,
+        val lastRepairedLegacyCount: Int = 0
+    )
+
+    private data class RefreshBundle(
+        val refreshingStocks: Boolean,
+        val accountSync: AccountSyncState
+    )
+
     private data class AssetsBundle(
         val tab: AssetSectionTab,
         val regularAccounts: List<AccountWithBalance>,
         val cardSummary: CardPortfolioSummary,
         val stockPortfolio: StockPortfolioSummary,
-        val refreshing: Boolean
+        val refreshingStocks: Boolean,
+        val accountSync: AccountSyncState
     )
 
     private data class SelectionBundle(
@@ -224,6 +254,69 @@ class AccountViewModel(
 
     fun clearFeedback() {
         feedbackMessageFlow.value = null
+    }
+
+    /**
+     * 進入或切回帳戶頁時自動執行一次輕量餘額重算與舊版資料校正，確保所有銀行帳戶餘額即時對齊最新明細。
+     */
+    fun autoSyncAccounts() {
+        val current = accountSyncStateFlow.value
+        val now = System.currentTimeMillis()
+        if (current.isSyncing) return
+        if (current.lastSyncedAt > 0L && (now - current.lastSyncedAt) < AUTO_SYNC_COOLDOWN_MS) return
+        syncAccountsInternal(showFeedback = false)
+    }
+
+    /**
+     * 使用者點擊「立即更新」時強制檢查舊版交易欄位、重新計算所有帳戶餘額並更新桌面小工具。
+     */
+    fun syncAccountsNow() {
+        if (accountSyncStateFlow.value.isSyncing) return
+        syncAccountsInternal(showFeedback = true)
+    }
+
+    private fun syncAccountsInternal(showFeedback: Boolean) {
+        viewModelScope.launch {
+            accountSyncStateFlow.update { it.copy(isSyncing = true) }
+            try {
+                repository.syncAccountBalancesAndRepairLegacyData()
+                    .onSuccess { report ->
+                        accountSyncStateFlow.update { prev ->
+                            prev.copy(
+                                isSyncing = false,
+                                lastSyncedAt = report.syncedAt,
+                                lastRepairedLegacyCount = if (report.repairedLegacyTransactions > 0) {
+                                    report.repairedLegacyTransactions
+                                } else {
+                                    prev.lastRepairedLegacyCount
+                                }
+                            )
+                        }
+                        if (showFeedback) {
+                            feedbackMessageFlow.value = if (report.repairedLegacyTransactions > 0) {
+                                "已自動修正 ${report.repairedLegacyTransactions} 筆舊版紀錄，並同步全部 ${report.regularAccountCount} 個帳戶餘額"
+                            } else {
+                                "已重新同步全部 ${report.regularAccountCount} 個帳戶（共 ${report.totalTransactionCount} 筆明細），餘額皆為最新"
+                            }
+                        } else if (report.repairedLegacyTransactions > 0) {
+                            feedbackMessageFlow.value =
+                                "已自動校正 ${report.repairedLegacyTransactions} 筆舊版資料並更新帳戶餘額"
+                        }
+                    }
+                    .onFailure { err ->
+                        accountSyncStateFlow.update { it.copy(isSyncing = false) }
+                        if (showFeedback) {
+                            feedbackMessageFlow.value = err.message ?: "帳戶餘額同步失敗"
+                        }
+                    }
+            } finally {
+                accountSyncStateFlow.update { it.copy(isSyncing = false) }
+            }
+        }
+    }
+
+    companion object {
+        private const val AUTO_SYNC_COOLDOWN_MS = 2_000L
     }
 
     // ===== Account Actions =====

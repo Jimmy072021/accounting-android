@@ -84,6 +84,96 @@ fun calculateReconcilePlan(currentBalance: Long, targetBalance: Long): Reconcile
         difference = targetBalance - currentBalance
     )
 
+data class AccountSyncReport(
+    val regularAccountCount: Int,
+    val totalTransactionCount: Int,
+    val repairedLegacyTransactions: Int,
+    val syncedAt: Long = System.currentTimeMillis()
+)
+
+internal fun normalizeLegacyTransaction(
+    tx: TransactionEntity,
+    validAccountIds: Set<Long>,
+    cardsById: Map<Long, PaymentCardEntity>,
+    now: Long
+): TransactionEntity? {
+    val expectedYearMonth = DateAndCurrencyUtils.timestampToYearMonthInt(tx.timestamp)
+
+    var resolvedCardId = tx.cardId
+    var resolvedAccountId = tx.accountId
+    var resolvedToAccountId = tx.toAccountId
+    var resolvedCategoryId = tx.categoryId
+    var resolvedSubcategoryId = tx.subcategoryId
+    var resolvedDiscountAmount = tx.discountAmount
+    var resolvedDiscountLabel = tx.discountLabel
+    var resolvedRewardEligible = tx.isRewardEligible
+
+    when (tx.type) {
+        TransactionType.EXPENSE -> {
+            resolvedToAccountId = null
+            if (resolvedCardId != null) {
+                val card = cardsById[resolvedCardId]
+                if (card == null) {
+                    resolvedCardId = null
+                    resolvedRewardEligible = true
+                } else if (card.linkedAccountId in validAccountIds && resolvedAccountId != card.linkedAccountId) {
+                    resolvedAccountId = card.linkedAccountId
+                }
+            }
+            if (resolvedDiscountAmount < 0L) {
+                resolvedDiscountAmount = 0L
+            }
+            if (resolvedDiscountAmount == 0L && resolvedDiscountLabel.isNotEmpty()) {
+                resolvedDiscountLabel = ""
+            }
+        }
+
+        TransactionType.INCOME -> {
+            resolvedToAccountId = null
+            resolvedCardId = null
+            resolvedRewardEligible = true
+            resolvedDiscountAmount = 0L
+            resolvedDiscountLabel = ""
+        }
+
+        TransactionType.TRANSFER -> {
+            resolvedCardId = null
+            resolvedCategoryId = null
+            resolvedSubcategoryId = null
+            resolvedRewardEligible = true
+            resolvedDiscountAmount = 0L
+            resolvedDiscountLabel = ""
+        }
+    }
+
+    val changed = expectedYearMonth != tx.yearMonth ||
+        resolvedCardId != tx.cardId ||
+        resolvedAccountId != tx.accountId ||
+        resolvedToAccountId != tx.toAccountId ||
+        resolvedCategoryId != tx.categoryId ||
+        resolvedSubcategoryId != tx.subcategoryId ||
+        resolvedDiscountAmount != tx.discountAmount ||
+        resolvedDiscountLabel != tx.discountLabel ||
+        resolvedRewardEligible != tx.isRewardEligible
+
+    return if (changed) {
+        tx.copy(
+            yearMonth = expectedYearMonth,
+            cardId = resolvedCardId,
+            accountId = resolvedAccountId,
+            toAccountId = resolvedToAccountId,
+            categoryId = resolvedCategoryId,
+            subcategoryId = resolvedSubcategoryId,
+            discountAmount = resolvedDiscountAmount,
+            discountLabel = resolvedDiscountLabel,
+            isRewardEligible = resolvedRewardEligible,
+            updatedAt = now
+        )
+    } else {
+        null
+    }
+}
+
 class AccountingRepository(
     private val database: AccountingDatabase,
     private val stockPriceService: StockPriceService = StockPriceService(),
@@ -99,6 +189,7 @@ class AccountingRepository(
     private val manualRewardDao = database.manualRewardDao()
     private val stockRefreshMutex = Mutex()
     private val recurringMutex = Mutex()
+    private val accountSyncMutex = Mutex()
     private val ledgerRevision = MutableStateFlow(0L)
 
     private fun notifyLedgerDataChanged() {
@@ -163,6 +254,53 @@ class AccountingRepository(
     @OptIn(ExperimentalCoroutinesApi::class)
     fun observeAccountsWithBalance(): Flow<List<AccountWithBalance>> =
         ledgerRevision.flatMapLatest { accountDao.observeAccountsWithBalance() }
+
+    /**
+     * 自動檢查並修正舊版本可能殘留的交易欄位不一致（例如簽帳卡／信用卡綁定帳戶變更、
+     * 舊版轉帳殘留點數折抵、非轉帳紀錄殘留轉入帳戶或 timestamp 與 yearMonth 不一致），
+     * 並強制重新計算所有銀行帳戶餘額、卡片統計與桌面小工具。
+     */
+    suspend fun syncAccountBalancesAndRepairLegacyData(): Result<AccountSyncReport> = runCatching {
+        accountSyncMutex.withLock {
+            val now = System.currentTimeMillis()
+            var repairedCount = 0
+            var regularAccountCount = 0
+            var totalTxCount = 0
+
+            database.withTransaction {
+                val allAccounts = accountDao.getAllOnce()
+                val validAccountIds = allAccounts.map { it.id }.toSet()
+                val cardsById = paymentCardDao.getAllOnce().associateBy { it.id }
+                val allTransactions = transactionDao.getAllOnce()
+
+                allTransactions.forEach { tx ->
+                    val normalized = normalizeLegacyTransaction(
+                        tx = tx,
+                        validAccountIds = validAccountIds,
+                        cardsById = cardsById,
+                        now = now
+                    )
+                    if (normalized != null) {
+                        transactionDao.update(normalized)
+                        repairedCount += 1
+                    }
+                }
+
+                val freshAccounts = accountDao.getAccountsWithBalanceOnce()
+                regularAccountCount = freshAccounts.count { it.account.type != AccountType.CREDIT_CARD }
+                totalTxCount = allTransactions.size
+            }
+
+            notifyLedgerDataChanged()
+
+            AccountSyncReport(
+                regularAccountCount = regularAccountCount,
+                totalTransactionCount = totalTxCount,
+                repairedLegacyTransactions = repairedCount,
+                syncedAt = now
+            )
+        }
+    }
 
     suspend fun addAccount(
         name: String,
@@ -597,6 +735,13 @@ class AccountingRepository(
                             rewardRounding = sanitizedRounding
                         )
                     )
+                    if (card.linkedAccountId != linkedAccountId) {
+                        transactionDao.reassignCardExpenseAccount(
+                            cardId = card.id,
+                            newAccountId = linkedAccountId,
+                            updatedAt = System.currentTimeMillis()
+                        )
+                    }
                 }
 
                 CardType.CREDIT -> {
