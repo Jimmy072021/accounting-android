@@ -16,12 +16,12 @@ import javax.crypto.spec.SecretKeySpec
 object BackupCrypto {
 
     const val ENCRYPTED_FORMAT = "morandi-accounting-backup-enc-v1"
-    const val MIN_PASSWORD_LENGTH = 4
+    const val MIN_PASSWORD_LENGTH = 8
     private const val KDF_ALGORITHM = "PBKDF2WithHmacSHA256"
     private const val CIPHER_ALGORITHM = "AES/GCM/NoPadding"
-    private const val DEFAULT_ITERATIONS = 120_000
+    const val DEFAULT_ITERATIONS = 600_000
     private const val MIN_ITERATIONS = 10_000
-    private const val MAX_ITERATIONS = 600_000
+    private const val MAX_ITERATIONS = 1_000_000
     private const val KEY_LENGTH_BITS = 256
     private const val SALT_BYTES = 16
     private const val IV_BYTES = 12

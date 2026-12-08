@@ -77,9 +77,54 @@ class BackupCryptoTest {
 
     @Test
     fun encrypt_rejectsTooShortPassword() {
-        val result = BackupCrypto.encrypt("""{"k":"v"}""", "123".toCharArray())
-        assertTrue(result.isFailure)
-        assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("${BackupCrypto.MIN_PASSWORD_LENGTH}"))
+        val resultShort = BackupCrypto.encrypt("""{"k":"v"}""", "123".toCharArray())
+        assertTrue(resultShort.isFailure)
+        assertTrue(resultShort.exceptionOrNull()?.message.orEmpty().contains("${BackupCrypto.MIN_PASSWORD_LENGTH}"))
+
+        val resultSeven = BackupCrypto.encrypt("""{"k":"v"}""", "1234567".toCharArray())
+        assertTrue(resultSeven.isFailure)
+
+        val resultEight = BackupCrypto.encrypt("""{"k":"v"}""", "12345678".toCharArray())
+        assertTrue(resultEight.isSuccess)
+        assertTrue(resultEight.getOrThrow().contains(""""iterations": ${BackupCrypto.DEFAULT_ITERATIONS}"""))
+        assertEquals(600_000, BackupCrypto.DEFAULT_ITERATIONS)
+    }
+
+    @Test
+    fun decrypt_remainsBackwardCompatibleWithLegacy120kIterationsBackup() {
+        val sampleJson = """{"backupVersion":3,"note":"舊版120k加密備份"}"""
+        val password = "legacyPass#1".toCharArray()
+        val salt = ByteArray(16) { (it + 1).toByte() }
+        val iv = ByteArray(12) { (it + 10).toByte() }
+        val legacyIterations = 120_000
+
+        val factory = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+        val keyBytes = factory.generateSecret(
+            javax.crypto.spec.PBEKeySpec(password, salt, legacyIterations, 256)
+        ).encoded
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(
+            javax.crypto.Cipher.ENCRYPT_MODE,
+            javax.crypto.spec.SecretKeySpec(keyBytes, "AES"),
+            javax.crypto.spec.GCMParameterSpec(128, iv)
+        )
+        val ciphertext = cipher.doFinal(sampleJson.toByteArray(Charsets.UTF_8))
+        val encoder = java.util.Base64.getEncoder()
+        val legacyEnvelope = """
+            {
+              "encrypted": true,
+              "format": "${BackupCrypto.ENCRYPTED_FORMAT}",
+              "cipher": "AES-256-GCM",
+              "kdf": "PBKDF2WithHmacSHA256",
+              "iterations": $legacyIterations,
+              "salt": "${encoder.encodeToString(salt)}",
+              "iv": "${encoder.encodeToString(iv)}",
+              "ciphertext": "${encoder.encodeToString(ciphertext)}"
+            }
+        """.trimIndent()
+
+        val decrypted = BackupCrypto.decrypt(legacyEnvelope, "legacyPass#1".toCharArray()).getOrThrow()
+        assertEquals(sampleJson, decrypted)
     }
 
     @Test

@@ -30,6 +30,32 @@ interface StockHoldingDao {
     @Update
     suspend fun update(holding: StockHoldingEntity)
 
+    @Query(
+        """
+        UPDATE stock_holdings
+        SET symbol = :symbol,
+            resolvedSymbol = :resolvedSymbol,
+            name = CASE WHEN TRIM(name) = '' OR name = symbol THEN :quoteName ELSE name END,
+            lastPrice = :lastPrice,
+            previousClose = :previousClose,
+            currency = :currency,
+            exchangeRateToTwd = :exchangeRateToTwd,
+            lastUpdatedAt = :lastUpdatedAt
+        WHERE id = :id
+        """
+    )
+    suspend fun updateMarketQuote(
+        id: Long,
+        symbol: String,
+        resolvedSymbol: String,
+        quoteName: String,
+        lastPrice: Double,
+        previousClose: Double,
+        currency: String,
+        exchangeRateToTwd: Double,
+        lastUpdatedAt: Long
+    ): Int
+
     @Delete
     suspend fun delete(holding: StockHoldingEntity)
 

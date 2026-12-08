@@ -1,5 +1,8 @@
 package com.example.accounting.ui.account
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,11 +40,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -53,9 +58,12 @@ import com.example.accounting.data.local.entity.ManualRewardEntity
 import com.example.accounting.data.local.entity.PaymentCardEntity
 import com.example.accounting.data.local.entity.StockHoldingEntity
 import com.example.accounting.data.local.model.TransactionWithDetails
+import com.example.accounting.data.ocr.StockScreenshotOcrEngine
+import com.example.accounting.domain.ocr.StockPortfolioOcrResult
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.ui.components.TransactionListItem
 import com.example.accounting.ui.theme.AccountingTheme
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -72,6 +80,7 @@ fun AccountScreen(
     val cardPresetsUrl by viewModel.cardPresetsUrl.collectAsStateWithLifecycle()
     val isSyncingCardPresets by viewModel.isSyncingCardPresets.collectAsStateWithLifecycle()
     val cardPresetsLastSyncedAt by viewModel.cardPresetsLastSyncedAt.collectAsStateWithLifecycle()
+    val stockOcrBetaEnabled by viewModel.stockOcrBetaEnabled.collectAsStateWithLifecycle()
     val ext = AccountingTheme.extendedColors
 
     var showAddAccountDialog by remember { mutableStateOf(false) }
@@ -105,6 +114,33 @@ fun AccountScreen(
     var showAddStockDialog by remember { mutableStateOf(false) }
     var editingStock by remember { mutableStateOf<StockHoldingEntity?>(null) }
     var deletingStock by remember { mutableStateOf<StockHoldingEntity?>(null) }
+    var isScanningPortfolioOcr by remember { mutableStateOf(false) }
+    var portfolioOcrResult by remember { mutableStateOf<StockPortfolioOcrResult?>(null) }
+
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val portfolioOcrPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        isScanningPortfolioOcr = true
+        coroutineScope.launch {
+            StockScreenshotOcrEngine.recognizePortfolioOverview(context, uri)
+                .onSuccess { result ->
+                    isScanningPortfolioOcr = false
+                    portfolioOcrResult = result
+                }
+                .onFailure { err ->
+                    isScanningPortfolioOcr = false
+                    viewModel.showFeedbackMessage("截圖辨識失敗：${err.message ?: "請稍後重試"}")
+                }
+        }
+    }
+    val launchPortfolioScreenshotPicker: () -> Unit = {
+        portfolioOcrPicker.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
 
     LaunchedEffect(uiState.feedbackMessage) {
         uiState.feedbackMessage?.let {
@@ -475,6 +511,9 @@ fun AccountScreen(
                         StockPortfolioSummaryCard(
                             portfolio = uiState.stockPortfolio,
                             isRefreshing = uiState.isRefreshingStocks,
+                            showScreenshotOcr = stockOcrBetaEnabled,
+                            isScanningOcr = isScanningPortfolioOcr,
+                            onScanScreenshot = launchPortfolioScreenshotPicker,
                             onRefreshAll = viewModel::refreshAllStockPrices,
                             onAddStock = { showAddStockDialog = true }
                         )
@@ -482,7 +521,12 @@ fun AccountScreen(
 
                     if (uiState.stockPortfolio.items.isEmpty()) {
                         item(key = "stock_empty") {
-                            EmptyStockCard(onAddStock = { showAddStockDialog = true })
+                            EmptyStockCard(
+                                showScreenshotOcr = stockOcrBetaEnabled,
+                                isScanningOcr = isScanningPortfolioOcr,
+                                onScanScreenshot = launchPortfolioScreenshotPicker,
+                                onAddStock = { showAddStockDialog = true }
+                            )
                         }
                     } else {
                         item(key = "stock_allocation_chart") {
@@ -1115,12 +1159,35 @@ fun AccountScreen(
     }
 
     // ===== Stock Dialogs =====
+    portfolioOcrResult?.let { ocrResult ->
+        StockOcrImportDialog(
+            result = ocrResult,
+            existingHoldings = uiState.stockPortfolio.items.map { it.holding },
+            onPickAnotherImage = {
+                portfolioOcrResult = null
+                launchPortfolioScreenshotPicker()
+            },
+            onDismiss = { portfolioOcrResult = null },
+            onConfirm = { requests, applyCalibration, onFinished ->
+                viewModel.importRecognizedStocks(
+                    items = requests,
+                    applyBrokerageCalibration = applyCalibration,
+                    onDone = { success ->
+                        onFinished()
+                        if (success) portfolioOcrResult = null
+                    }
+                )
+            }
+        )
+    }
+
     if (showAddStockDialog) {
         StockHoldingEditorDialog(
             initialHolding = null,
+            showScreenshotOcr = stockOcrBetaEnabled,
             onLookupQuote = viewModel::lookupStockQuote,
             onDismiss = { showAddStockDialog = false },
-            onConfirm = { symbol, name, shares, avgCost, mvAdjustmentTwd, pnlAdjustmentTwd, quote, onFinished ->
+            onConfirm = { symbol, name, shares, avgCost, mvAdjustmentTwd, pnlAdjustmentTwd, lotSharesSpec, quote, onFinished ->
                 viewModel.saveStockHolding(
                     symbolInput = symbol,
                     customName = name,
@@ -1128,6 +1195,7 @@ fun AccountScreen(
                     averageCost = avgCost,
                     marketValueAdjustmentTwd = mvAdjustmentTwd,
                     pnlAdjustmentTwd = pnlAdjustmentTwd,
+                    lotSharesSpec = lotSharesSpec,
                     prefetchedQuote = quote,
                     onDone = { success ->
                         onFinished()
@@ -1141,9 +1209,10 @@ fun AccountScreen(
     editingStock?.let { stock ->
         StockHoldingEditorDialog(
             initialHolding = stock,
+            showScreenshotOcr = stockOcrBetaEnabled,
             onLookupQuote = viewModel::lookupStockQuote,
             onDismiss = { editingStock = null },
-            onConfirm = { symbol, name, shares, avgCost, mvAdjustmentTwd, pnlAdjustmentTwd, quote, onFinished ->
+            onConfirm = { symbol, name, shares, avgCost, mvAdjustmentTwd, pnlAdjustmentTwd, lotSharesSpec, quote, onFinished ->
                 viewModel.saveStockHolding(
                     id = stock.id,
                     symbolInput = symbol,
@@ -1152,6 +1221,7 @@ fun AccountScreen(
                     averageCost = avgCost,
                     marketValueAdjustmentTwd = mvAdjustmentTwd,
                     pnlAdjustmentTwd = pnlAdjustmentTwd,
+                    lotSharesSpec = lotSharesSpec,
                     prefetchedQuote = quote,
                     onDone = { success ->
                         onFinished()

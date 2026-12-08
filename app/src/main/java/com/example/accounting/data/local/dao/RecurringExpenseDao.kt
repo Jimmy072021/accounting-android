@@ -33,6 +33,9 @@ interface RecurringExpenseDao {
     @Query("UPDATE recurring_expenses SET lastPostedYearMonth = :yearMonth WHERE id = :id")
     suspend fun updateLastPostedYearMonth(id: Long, yearMonth: Int)
 
+    @Query("UPDATE recurring_expenses SET accountId = :newAccountId WHERE cardId = :cardId AND accountId != :newAccountId")
+    suspend fun reassignCardAccount(cardId: Long, newAccountId: Long): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: RecurringExpenseEntity): Long
 

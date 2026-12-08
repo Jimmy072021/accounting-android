@@ -42,6 +42,7 @@ import com.example.accounting.domain.util.DateAndCurrencyUtils.toYearMonthInt
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
@@ -254,6 +255,7 @@ class AccountingRepository(
     @OptIn(ExperimentalCoroutinesApi::class)
     fun observeAccountsWithBalance(): Flow<List<AccountWithBalance>> =
         ledgerRevision.flatMapLatest { accountDao.observeAccountsWithBalance() }
+            .catch { emit(emptyList()) }
 
     /**
      * 自動檢查並修正舊版本可能殘留的交易欄位不一致（例如簽帳卡／信用卡綁定帳戶變更、
@@ -368,12 +370,65 @@ class AccountingRepository(
                     throw IllegalStateException("此帳戶尚有 $txCount 筆交易紀錄，請先確認是否一併刪除")
                 }
                 if (txCount > 0) {
-                    transactionDao.deleteByAccountId(account.id)
+                    deleteAccountTransactionsSafely(account)
                 }
                 accountDao.delete(account)
             }
             notifyLedgerDataChanged()
         }
+
+    /**
+     * 安全清除被刪除帳戶的交易紀錄：
+     * 涉及其他留存帳戶的轉帳不會被直接刪除（避免破壞對方帳戶餘額），
+     * 而是改為留存帳戶的單邊收入或支出並註記原轉帳來源／去向；僅刪除專屬於被刪帳戶的紀錄。
+     */
+    private suspend fun deleteAccountTransactionsSafely(deletedAccount: AccountEntity) {
+        val transfers = transactionDao.getTransfersInvolvingAccountOnce(deletedAccount.id)
+        if (transfers.isNotEmpty()) {
+            val fallbackExpenseCatId = categoryDao.getFallbackOtherCategory(CategoryType.EXPENSE)?.id
+            val fallbackIncomeCatId = categoryDao.getFallbackOtherCategory(CategoryType.INCOME)?.id
+            val now = System.currentTimeMillis()
+            transfers.forEach { tx ->
+                when {
+                    tx.accountId != deletedAccount.id && tx.toAccountId == deletedAccount.id -> {
+                        val suffix = "原轉至已刪除帳戶：${deletedAccount.name}"
+                        val updatedNote = if (tx.note.isBlank()) suffix else "${tx.note}（$suffix）"
+                        transactionDao.update(
+                            tx.copy(
+                                type = TransactionType.EXPENSE,
+                                toAccountId = null,
+                                categoryId = fallbackExpenseCatId,
+                                subcategoryId = null,
+                                cardId = null,
+                                isRewardEligible = true,
+                                note = updatedNote,
+                                updatedAt = now
+                            )
+                        )
+                    }
+
+                    tx.accountId == deletedAccount.id && tx.toAccountId != null && tx.toAccountId != deletedAccount.id -> {
+                        val suffix = "原由已刪除帳戶轉入：${deletedAccount.name}"
+                        val updatedNote = if (tx.note.isBlank()) suffix else "${tx.note}（$suffix）"
+                        transactionDao.update(
+                            tx.copy(
+                                type = TransactionType.INCOME,
+                                accountId = tx.toAccountId,
+                                toAccountId = null,
+                                categoryId = fallbackIncomeCatId,
+                                subcategoryId = null,
+                                cardId = null,
+                                isRewardEligible = true,
+                                note = updatedNote,
+                                updatedAt = now
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        transactionDao.deleteByAccountId(deletedAccount.id)
+    }
 
     suspend fun reconcileAccountBalance(
         accountId: Long,
@@ -421,7 +476,7 @@ class AccountingRepository(
                     val finalNote = if (trimmedNote.isEmpty()) diffPrefix else "$diffPrefix · $trimmedNote"
 
                     val now = System.currentTimeMillis()
-                    val ymInt = YearMonth.now().toYearMonthInt()
+                    val ymInt = DateAndCurrencyUtils.currentYearMonth().toYearMonthInt()
 
                     transactionDao.insert(
                         TransactionEntity(
@@ -483,11 +538,12 @@ class AccountingRepository(
                     )
                 }
             }
-        }
+        }.catch { emit(emptyList()) }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun observeDiscountSavings(currentYearMonth: Int): Flow<DiscountSavingsSummary> =
         ledgerRevision.flatMapLatest { transactionDao.observeDiscountSavings(currentYearMonth) }
+            .catch { emit(DiscountSavingsSummary()) }
 
     fun observeManualRewards(): Flow<List<ManualRewardEntity>> =
         manualRewardDao.observeAll()
@@ -741,6 +797,10 @@ class AccountingRepository(
                             newAccountId = linkedAccountId,
                             updatedAt = System.currentTimeMillis()
                         )
+                        recurringExpenseDao.reassignCardAccount(
+                            cardId = card.id,
+                            newAccountId = linkedAccountId
+                        )
                     }
                 }
 
@@ -802,14 +862,17 @@ class AccountingRepository(
                     if (txCount > 0 && !deleteRelatedTransactions) {
                         throw IllegalStateException("此信用卡尚有 $txCount 筆刷卡或繳費紀錄，請先確認是否一併刪除")
                     }
+                    val creditAccount = accountDao.getById(card.linkedAccountId)
                     if (txCount > 0) {
-                        transactionDao.deleteByAccountId(card.linkedAccountId)
+                        if (creditAccount != null) {
+                            deleteAccountTransactionsSafely(creditAccount)
+                        } else {
+                            transactionDao.deleteByAccountId(card.linkedAccountId)
+                        }
                         transactionsModified = true
                     }
                     paymentCardDao.delete(card)
-                    accountDao.getById(card.linkedAccountId)?.let { creditAccount ->
-                        accountDao.delete(creditAccount)
-                    }
+                    creditAccount?.let { accountDao.delete(it) }
                 }
             }
         }
@@ -854,6 +917,17 @@ class AccountingRepository(
     suspend fun lookupStockQuote(symbolInput: String): Result<StockQuote> =
         stockPriceService.fetchQuote(symbolInput)
 
+    data class StockOcrImportRequest(
+        val symbol: String,
+        val name: String,
+        val shares: Double,
+        val price: Double? = null,
+        val averageCost: Double? = null,
+        val totalCostTwd: Long? = null,
+        val marketValueTwd: Long? = null,
+        val unrealizedPnlTwd: Long? = null
+    )
+
     suspend fun saveStockHolding(
         id: Long = 0L,
         symbolInput: String,
@@ -862,6 +936,7 @@ class AccountingRepository(
         averageCost: Double,
         marketValueAdjustmentTwd: Long = 0L,
         pnlAdjustmentTwd: Long = 0L,
+        lotSharesSpec: String = "",
         prefetchedQuote: StockQuote? = null
     ): Result<StockHoldingEntity> = runCatching {
         val normalizedSymbol = symbolInput.trim().uppercase()
@@ -881,6 +956,9 @@ class AccountingRepository(
         val displaySymbol = quote?.inputSymbol ?: fallbackExisting?.symbol ?: normalizedSymbol.substringBefore(".")
         val resolvedSymbol = quote?.resolvedSymbol ?: fallbackExisting?.resolvedSymbol ?: normalizedSymbol
         val resolvedName = customName.trim().ifBlank { quote?.name ?: fallbackExisting?.name ?: displaySymbol }
+        val normalizedLotsSpec = StockValuationCalculator.formatLotSharesSpec(
+            StockValuationCalculator.parseLotSharesSpec(lotSharesSpec)
+        )
 
         val entity = StockHoldingEntity(
             id = id,
@@ -895,6 +973,7 @@ class AccountingRepository(
             exchangeRateToTwd = quote?.exchangeRateToTwd ?: fallbackExisting?.exchangeRateToTwd ?: 1.0,
             marketValueAdjustmentTwd = marketValueAdjustmentTwd,
             pnlAdjustmentTwd = pnlAdjustmentTwd,
+            lotSharesSpec = normalizedLotsSpec,
             lastUpdatedAt = quote?.fetchedAt ?: fallbackExisting?.lastUpdatedAt ?: 0L,
             createdAt = existing?.createdAt ?: System.currentTimeMillis()
         )
@@ -909,6 +988,128 @@ class AccountingRepository(
         saved
     }
 
+    /**
+     * 批次套用從券商庫存截圖辨識出的持股：既有相同代碼會更新股數／成本／校準值，新代碼則自動建立持股。
+     * 回傳 (更新筆數, 新增筆數)。
+     */
+    suspend fun importRecognizedStocks(
+        items: List<StockOcrImportRequest>,
+        applyBrokerageCalibration: Boolean
+    ): Result<Pair<Int, Int>> = runCatching {
+        require(items.isNotEmpty()) { "請至少勾選一檔辨識到的持股" }
+        val existingList = stockHoldingDao.getAllOnce()
+        var updatedCount = 0
+        var createdCount = 0
+
+        items.forEach { item ->
+            val normalizedCode = item.symbol.trim().uppercase().substringBefore(".")
+            if (normalizedCode.isEmpty() || !item.shares.isFinite() || item.shares <= 0.0) {
+                return@forEach
+            }
+
+            val existing = existingList.firstOrNull { holding ->
+                holding.symbol.equals(normalizedCode, ignoreCase = true) ||
+                    holding.resolvedSymbol.substringBefore(".").equals(normalizedCode, ignoreCase = true)
+            }
+
+            val quote = stockPriceService.fetchQuote(normalizedCode).getOrNull()
+            val resolvedAvgCost = when {
+                item.totalCostTwd != null && item.totalCostTwd > 0L ->
+                    StockValuationCalculator.calculateAverageCostFromTotalCost(
+                        totalCost = item.totalCostTwd.toDouble(),
+                        shares = item.shares
+                    )
+                item.averageCost != null && item.averageCost > 0.0 -> item.averageCost
+                else -> existing?.averageCost ?: 0.0
+            }
+
+            val preservedLotSpec = existing?.lotSharesSpec.orEmpty().takeIf { spec ->
+                val lots = StockValuationCalculator.parseLotSharesSpec(spec)
+                lots.size >= 2 && kotlin.math.abs(lots.sum() - item.shares) <= 0.001
+            }.orEmpty()
+
+            val effectivePrice = quote?.price
+                ?: item.price?.takeIf { it.isFinite() && it > 0.0 }
+                ?: existing?.lastPrice
+                ?: 0.0
+            val calibrationPrice = item.price?.takeIf { it.isFinite() && it > 0.0 } ?: effectivePrice
+            val effectiveCurrency = quote?.currency ?: existing?.currency ?: "TWD"
+            val effectiveRate = quote?.exchangeRateToTwd ?: existing?.exchangeRateToTwd ?: 1.0
+            val displaySymbol = quote?.inputSymbol ?: existing?.symbol ?: normalizedCode
+            val resolvedSymbol = quote?.resolvedSymbol ?: existing?.resolvedSymbol ?: normalizedCode
+            val resolvedName = item.name.trim().ifBlank {
+                quote?.name ?: existing?.name ?: displaySymbol
+            }
+
+            var mvAdj = existing?.marketValueAdjustmentTwd ?: 0L
+            var pnlAdj = existing?.pnlAdjustmentTwd ?: 0L
+
+            if (applyBrokerageCalibration && calibrationPrice > 0.0) {
+                val baseForCalibration = StockHoldingEntity(
+                    symbol = displaySymbol,
+                    resolvedSymbol = resolvedSymbol,
+                    name = resolvedName,
+                    shares = item.shares,
+                    averageCost = resolvedAvgCost,
+                    lastPrice = calibrationPrice,
+                    previousClose = quote?.previousClose ?: existing?.previousClose ?: 0.0,
+                    currency = effectiveCurrency,
+                    exchangeRateToTwd = effectiveRate,
+                    marketValueAdjustmentTwd = 0L,
+                    pnlAdjustmentTwd = 0L,
+                    lotSharesSpec = preservedLotSpec
+                )
+                val rawEval = StockValuationCalculator.evaluate(baseForCalibration)
+                if (item.marketValueTwd != null && item.marketValueTwd > 0L && rawEval.marketValueTwd > 0L) {
+                    mvAdj = StockValuationCalculator.calculateMarketValueAdjustment(
+                        targetBrokerageMarketValueTwd = item.marketValueTwd,
+                        rawMarketValueTwd = rawEval.marketValueTwd
+                    )
+                }
+                val mvOnlyEval = StockValuationCalculator.evaluate(
+                    baseForCalibration.copy(marketValueAdjustmentTwd = mvAdj)
+                )
+                if (item.unrealizedPnlTwd != null && mvOnlyEval.hasCostBasis) {
+                    pnlAdj = StockValuationCalculator.calculatePnlAdjustment(
+                        targetBrokeragePnlTwd = item.unrealizedPnlTwd,
+                        rawUnrealizedPnlTwd = mvOnlyEval.unrealizedPnlTwd
+                    )
+                }
+            }
+
+            val entity = StockHoldingEntity(
+                id = existing?.id ?: 0L,
+                symbol = displaySymbol,
+                resolvedSymbol = resolvedSymbol,
+                name = resolvedName,
+                shares = item.shares,
+                averageCost = resolvedAvgCost,
+                lastPrice = effectivePrice,
+                previousClose = quote?.previousClose ?: existing?.previousClose ?: 0.0,
+                currency = effectiveCurrency,
+                exchangeRateToTwd = effectiveRate,
+                marketValueAdjustmentTwd = mvAdj,
+                pnlAdjustmentTwd = pnlAdj,
+                lotSharesSpec = preservedLotSpec,
+                lastUpdatedAt = quote?.fetchedAt ?: System.currentTimeMillis(),
+                createdAt = existing?.createdAt ?: System.currentTimeMillis()
+            )
+
+            if (existing == null) {
+                stockHoldingDao.insert(entity)
+                createdCount += 1
+            } else {
+                stockHoldingDao.update(entity)
+                updatedCount += 1
+            }
+        }
+
+        if (updatedCount > 0 || createdCount > 0) {
+            notifyLedgerDataChanged()
+        }
+        updatedCount to createdCount
+    }
+
     suspend fun deleteStockHolding(holding: StockHoldingEntity): Result<Unit> = runCatching {
         stockHoldingDao.delete(holding)
         notifyLedgerDataChanged()
@@ -917,8 +1118,23 @@ class AccountingRepository(
     private suspend fun refreshSingleStockPriceInternal(holding: StockHoldingEntity): Result<StockHoldingEntity> =
         runCatching {
             val querySymbol = holding.resolvedSymbol.ifBlank { holding.symbol }
-            val quote = stockPriceService.fetchQuote(querySymbol).getOrThrow()
-            val updated = holding.copy(
+            val quote = stockPriceService.fetchQuote(
+                rawInput = querySymbol,
+                fallbackCurrency = holding.currency,
+                fallbackExchangeRateToTwd = holding.exchangeRateToTwd
+            ).getOrThrow()
+            stockHoldingDao.updateMarketQuote(
+                id = holding.id,
+                symbol = quote.inputSymbol,
+                resolvedSymbol = quote.resolvedSymbol,
+                quoteName = quote.name,
+                lastPrice = quote.price,
+                previousClose = quote.previousClose,
+                currency = quote.currency,
+                exchangeRateToTwd = quote.exchangeRateToTwd,
+                lastUpdatedAt = quote.fetchedAt
+            )
+            stockHoldingDao.getById(holding.id) ?: holding.copy(
                 symbol = quote.inputSymbol,
                 resolvedSymbol = quote.resolvedSymbol,
                 name = if (holding.name.isBlank() || holding.name == holding.symbol) quote.name else holding.name,
@@ -928,8 +1144,6 @@ class AccountingRepository(
                 exchangeRateToTwd = quote.exchangeRateToTwd,
                 lastUpdatedAt = quote.fetchedAt
             )
-            stockHoldingDao.update(updated)
-            updated
         }
 
     suspend fun refreshSingleStockPrice(holding: StockHoldingEntity): Result<StockHoldingEntity> =
@@ -1094,42 +1308,54 @@ class AccountingRepository(
 
     // ===== Transactions =====
 
+    suspend fun getTransactionWithDetailsByIdOnce(id: Long): TransactionWithDetails? =
+        transactionDao.getWithDetailsByIdOnce(id)
+
     fun observeMonthlyTransactions(
         yearMonth: Int,
         query: String = ""
     ): Flow<List<TransactionWithDetails>> =
         transactionDao.observeMonthlyTransactions(yearMonth, escapeSqlLikeQuery(query.trim()))
+            .catch { emit(emptyList()) }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun observeTransactionsByAccount(accountId: Long): Flow<List<TransactionWithDetails>> =
         ledgerRevision.flatMapLatest { transactionDao.observeTransactionsByAccount(accountId) }
+            .catch { emit(emptyList()) }
 
     fun observeMonthlyAggregate(yearMonth: Int): Flow<MonthlyAggregate> =
         transactionDao.observeMonthlyAggregate(yearMonth)
+            .catch { emit(MonthlyAggregate()) }
 
     fun observeCarryOverBalanceBefore(targetYearMonth: Int): Flow<Long> =
         transactionDao.observeCarryOverBalanceBefore(targetYearMonth)
+            .catch { emit(0L) }
 
     fun observeMonthlyExpenseByCategory(yearMonth: Int): Flow<List<CategoryExpenseSummary>> =
         transactionDao.observeMonthlyExpenseByCategory(yearMonth)
+            .catch { emit(emptyList()) }
 
     fun observeMonthlyIncomeByCategory(yearMonth: Int): Flow<List<CategoryExpenseSummary>> =
         transactionDao.observeMonthlyIncomeByCategory(yearMonth)
+            .catch { emit(emptyList()) }
 
     fun observeMonthlyExpenseBySubcategory(
         yearMonth: Int,
         categoryId: Long
     ): Flow<List<SubcategoryExpenseSummary>> =
         transactionDao.observeMonthlyExpenseBySubcategory(yearMonth, categoryId)
+            .catch { emit(emptyList()) }
 
     fun observeMonthlyIncomeBySubcategory(
         yearMonth: Int,
         categoryId: Long
     ): Flow<List<SubcategoryExpenseSummary>> =
         transactionDao.observeMonthlyIncomeBySubcategory(yearMonth, categoryId)
+            .catch { emit(emptyList()) }
 
     fun observeMonthlyAllSubcategoryExpenses(yearMonth: Int): Flow<List<SubcategoryExpenseSummary>> =
         transactionDao.observeMonthlyAllSubcategoryExpenses(yearMonth)
+            .catch { emit(emptyList()) }
 
     suspend fun saveTransaction(
         id: Long = 0L,
@@ -1168,57 +1394,73 @@ class AccountingRepository(
             require(categoryId != null) { "請選擇收支分類" }
         }
 
-        val resolvedSubcategoryId = if (type != TransactionType.TRANSFER && subcategoryId != null) {
-            subcategoryDao.getById(subcategoryId)
-                ?.takeIf { it.categoryId == categoryId }
-                ?.id
-        } else {
-            null
-        }
+        val savedId = database.withTransaction {
+            val resolvedSubcategoryId = if (type != TransactionType.TRANSFER && subcategoryId != null) {
+                subcategoryDao.getById(subcategoryId)
+                    ?.takeIf { it.categoryId == categoryId }
+                    ?.id
+            } else {
+                null
+            }
 
-        val resolvedCard = if (type == TransactionType.EXPENSE && cardId != null) {
-            paymentCardDao.getById(cardId) ?: throw IllegalArgumentException("找不到指定的卡片")
-        } else {
-            null
-        }
-        val resolvedAccountId = resolvedCard?.linkedAccountId ?: accountId
+            val resolvedCard = if (type == TransactionType.EXPENSE && cardId != null) {
+                paymentCardDao.getById(cardId) ?: throw IllegalArgumentException("找不到指定的卡片")
+            } else {
+                null
+            }
+            val resolvedAccountId = resolvedCard?.linkedAccountId ?: accountId
 
-        val sourceAccount = accountDao.getById(resolvedAccountId)
-            ?: throw IllegalArgumentException("找不到指定的帳戶")
-        require(!sourceAccount.isLocked) { "帳戶「${sourceAccount.name}」已鎖定不可動用，請先至帳戶頁解鎖" }
+            val existing = if (id != 0L) transactionDao.getById(id) else null
+            if (existing != null) {
+                val origSource = accountDao.getById(existing.accountId)
+                if (origSource != null) {
+                    require(!origSource.isLocked) { "原帳戶「${origSource.name}」已鎖定不可動用，請先至帳戶頁解鎖" }
+                }
+                val origToId = existing.toAccountId
+                if (origToId != null && origToId != existing.accountId) {
+                    val origTarget = accountDao.getById(origToId)
+                    if (origTarget != null) {
+                        require(!origTarget.isLocked) { "原轉入帳戶「${origTarget.name}」已鎖定不可動用，請先至帳戶頁解鎖" }
+                    }
+                }
+            }
 
-        if (type == TransactionType.TRANSFER && toAccountId != null) {
-            val targetAccount = accountDao.getById(toAccountId)
-                ?: throw IllegalArgumentException("找不到指定的轉入帳戶")
-            require(!targetAccount.isLocked) { "帳戶「${targetAccount.name}」已鎖定不可動用，請先至帳戶頁解鎖" }
-        }
+            val sourceAccount = accountDao.getById(resolvedAccountId)
+                ?: throw IllegalArgumentException("找不到指定的帳戶")
+            require(!sourceAccount.isLocked) { "帳戶「${sourceAccount.name}」已鎖定不可動用，請先至帳戶頁解鎖" }
 
-        val now = System.currentTimeMillis()
-        val existing = if (id != 0L) transactionDao.getById(id) else null
-        val yearMonth = DateAndCurrencyUtils.timestampToYearMonthInt(timestamp)
-        val entity = TransactionEntity(
-            id = id,
-            type = type,
-            amount = amount,
-            accountId = resolvedAccountId,
-            toAccountId = if (type == TransactionType.TRANSFER) toAccountId else null,
-            categoryId = if (type == TransactionType.TRANSFER) null else categoryId,
-            subcategoryId = resolvedSubcategoryId,
-            cardId = resolvedCard?.id,
-            timestamp = timestamp,
-            yearMonth = yearMonth,
-            note = note.trim(),
-            isRewardEligible = if (resolvedCard != null) isRewardEligible else true,
-            discountAmount = safeDiscount,
-            discountLabel = safeDiscountLabel,
-            createdAt = existing?.createdAt ?: now,
-            updatedAt = now
-        )
-        val savedId = if (id == 0L) {
-            transactionDao.insert(entity)
-        } else {
-            transactionDao.update(entity)
-            id
+            if (type == TransactionType.TRANSFER && toAccountId != null) {
+                val targetAccount = accountDao.getById(toAccountId)
+                    ?: throw IllegalArgumentException("找不到指定的轉入帳戶")
+                require(!targetAccount.isLocked) { "帳戶「${targetAccount.name}」已鎖定不可動用，請先至帳戶頁解鎖" }
+            }
+
+            val now = System.currentTimeMillis()
+            val yearMonth = DateAndCurrencyUtils.timestampToYearMonthInt(timestamp)
+            val entity = TransactionEntity(
+                id = id,
+                type = type,
+                amount = amount,
+                accountId = resolvedAccountId,
+                toAccountId = if (type == TransactionType.TRANSFER) toAccountId else null,
+                categoryId = if (type == TransactionType.TRANSFER) null else categoryId,
+                subcategoryId = resolvedSubcategoryId,
+                cardId = resolvedCard?.id,
+                timestamp = timestamp,
+                yearMonth = yearMonth,
+                note = note.trim(),
+                isRewardEligible = if (resolvedCard != null) isRewardEligible else true,
+                discountAmount = safeDiscount,
+                discountLabel = safeDiscountLabel,
+                createdAt = existing?.createdAt ?: now,
+                updatedAt = now
+            )
+            if (id == 0L) {
+                transactionDao.insert(entity)
+            } else {
+                transactionDao.update(entity)
+                id
+            }
         }
         notifyLedgerDataChanged()
         savedId
@@ -1228,13 +1470,14 @@ class AccountingRepository(
      * 依台灣銀行／中信 LINE Pay 常見不回饋規則，批次掃描既有刷卡支出並自動標記不回饋明細（例如超商、全聯、電信費、水電、稅款等）。
      */
     suspend fun autoExcludeNonRewardCardTransactions(): Result<Int> = runCatching {
-        val allTransactions = transactionDao.getAllOnce()
-        val categoriesById = categoryDao.getAllOnce().associateBy { it.id }
-        val subcategoriesById = subcategoryDao.getAllOnce().associateBy { it.id }
         val now = System.currentTimeMillis()
         var updatedCount = 0
 
         database.withTransaction {
+            val allTransactions = transactionDao.getAllOnce()
+            val categoriesById = categoryDao.getAllOnce().associateBy { it.id }
+            val subcategoriesById = subcategoryDao.getAllOnce().associateBy { it.id }
+
             allTransactions.forEach { tx ->
                 if (tx.type == TransactionType.EXPENSE && tx.cardId != null && tx.isRewardEligible) {
                     val catName = tx.categoryId?.let { categoriesById[it]?.name }
@@ -1245,12 +1488,7 @@ class AccountingRepository(
                         note = tx.note
                     )
                     if (match != null) {
-                        transactionDao.update(
-                            tx.copy(
-                                isRewardEligible = false,
-                                updatedAt = now
-                            )
-                        )
+                        transactionDao.updateRewardEligible(tx.id, false, now)
                         updatedCount += 1
                     }
                 }
@@ -1263,10 +1501,23 @@ class AccountingRepository(
     }
 
     suspend fun deleteTransaction(transaction: TransactionEntity): Result<Unit> = runCatching {
-        val deletedCount = database.withTransaction {
-            transactionDao.deleteById(transaction.id)
+        database.withTransaction {
+            val existing = transactionDao.getById(transaction.id)
+                ?: throw IllegalArgumentException("找不到該筆交易，可能已被刪除")
+            val sourceAccount = accountDao.getById(existing.accountId)
+            if (sourceAccount != null) {
+                require(!sourceAccount.isLocked) { "帳戶「${sourceAccount.name}」已鎖定不可動用，請先至帳戶頁解鎖" }
+            }
+            val toAccountId = existing.toAccountId
+            if (toAccountId != null && toAccountId != existing.accountId) {
+                val targetAccount = accountDao.getById(toAccountId)
+                if (targetAccount != null) {
+                    require(!targetAccount.isLocked) { "轉入帳戶「${targetAccount.name}」已鎖定不可動用，請先至帳戶頁解鎖" }
+                }
+            }
+            val deletedCount = transactionDao.deleteById(existing.id)
+            require(deletedCount > 0) { "找不到該筆交易，可能已被刪除" }
         }
-        require(deletedCount > 0) { "找不到該筆交易，可能已被刪除" }
         notifyLedgerDataChanged()
     }
 
@@ -1307,52 +1558,54 @@ class AccountingRepository(
             ?: categoryDao.getFallbackOtherCategory(CategoryType.EXPENSE)?.id
             ?: throw IllegalStateException("找不到支出分類")
 
-        val today = LocalDate.now()
-        val currentYm = YearMonth.from(today)
-        val currentYmInt = currentYm.toYearMonthInt()
-        val existing = if (id != 0L) recurringExpenseDao.getById(id) else null
+        val savedId = recurringMutex.withLock {
+            val today = DateAndCurrencyUtils.currentDate()
+            val currentYm = YearMonth.from(today)
+            val currentYmInt = currentYm.toYearMonthInt()
 
-        val initialLastPostedYm = when {
-            existing != null -> existing.lastPostedYearMonth
-            postImmediatelyForCurrentMonth -> currentYmInt
-            else -> {
-                // 若新增時扣款日已過且未勾選「本月立即入帳」，從下個月起自動扣款，避免意外回溯補扣
-                val dueThisMonth = RecurringExpenseSchedule.effectiveBillingDate(currentYm, billingDay)
-                if (today.isAfter(dueThisMonth)) currentYmInt else 0
-            }
-        }
+            database.withTransaction {
+                val existing = if (id != 0L) recurringExpenseDao.getById(id) else null
+                val initialLastPostedYm = when {
+                    existing != null -> existing.lastPostedYearMonth
+                    postImmediatelyForCurrentMonth -> currentYmInt
+                    else -> {
+                        // 若新增時扣款日已過且未勾選「本月立即入帳」，從下個月起自動扣款，避免意外回溯補扣
+                        val dueThisMonth = RecurringExpenseSchedule.effectiveBillingDate(currentYm, billingDay)
+                        if (today.isAfter(dueThisMonth)) currentYmInt else 0
+                    }
+                }
 
-        val savedId = database.withTransaction {
-            val entity = RecurringExpenseEntity(
-                id = id,
-                name = trimmedName,
-                amount = amount,
-                billingDay = billingDay,
-                accountId = resolvedAccountId,
-                cardId = resolvedCard?.id,
-                categoryId = resolvedCategoryId,
-                note = note.trim(),
-                isActive = isActive,
-                autoRecord = autoRecord,
-                lastPostedYearMonth = initialLastPostedYm,
-                createdAt = existing?.createdAt ?: System.currentTimeMillis()
-            )
-            val targetId = if (id == 0L) {
-                recurringExpenseDao.insert(entity)
-            } else {
-                recurringExpenseDao.update(entity)
-                id
-            }
-
-            if (postImmediatelyForCurrentMonth && (existing == null || existing.lastPostedYearMonth < currentYmInt)) {
-                insertRecurringTransactionInternal(
-                    entity = entity.copy(id = targetId),
-                    targetYearMonth = currentYm,
-                    fallbackCategoryId = resolvedCategoryId
+                val entity = RecurringExpenseEntity(
+                    id = id,
+                    name = trimmedName,
+                    amount = amount,
+                    billingDay = billingDay,
+                    accountId = resolvedAccountId,
+                    cardId = resolvedCard?.id,
+                    categoryId = resolvedCategoryId,
+                    note = note.trim(),
+                    isActive = isActive,
+                    autoRecord = autoRecord,
+                    lastPostedYearMonth = initialLastPostedYm,
+                    createdAt = existing?.createdAt ?: System.currentTimeMillis()
                 )
-                recurringExpenseDao.updateLastPostedYearMonth(targetId, currentYmInt)
+                val targetId = if (id == 0L) {
+                    recurringExpenseDao.insert(entity)
+                } else {
+                    recurringExpenseDao.update(entity)
+                    id
+                }
+
+                if (postImmediatelyForCurrentMonth && (existing == null || existing.lastPostedYearMonth < currentYmInt)) {
+                    insertRecurringTransactionInternal(
+                        entity = entity.copy(id = targetId),
+                        targetYearMonth = currentYm,
+                        fallbackCategoryId = resolvedCategoryId
+                    )
+                    recurringExpenseDao.updateLastPostedYearMonth(targetId, currentYmInt)
+                }
+                targetId
             }
-            targetId
         }
         if (postImmediatelyForCurrentMonth) {
             notifyLedgerDataChanged()
@@ -1360,9 +1613,13 @@ class AccountingRepository(
         savedId
     }
 
-    suspend fun toggleRecurringExpenseActive(item: RecurringExpenseEntity): Result<Unit> = runCatching {
-        recurringExpenseDao.update(item.copy(isActive = !item.isActive))
-    }
+    suspend fun toggleRecurringExpenseActive(item: RecurringExpenseEntity): Result<Unit> =
+        recurringMutex.withLock {
+            runCatching {
+                val latest = recurringExpenseDao.getById(item.id) ?: return@runCatching
+                recurringExpenseDao.update(latest.copy(isActive = !latest.isActive))
+            }
+        }
 
     suspend fun deleteRecurringExpense(item: RecurringExpenseEntity): Result<Unit> = runCatching {
         recurringExpenseDao.delete(item)
@@ -1399,35 +1656,36 @@ class AccountingRepository(
         }
 
     /**
-     * 檢查所有已啟用自動記帳的固定開支，若當月已達扣款日且尚未入帳，自動建立支出紀錄。
+     * 檢查所有已啟用自動記帳的固定開支，補齊先前錯過的月份與當月已達扣款日但尚未入帳之項目。
      * 回傳本次自動入帳筆數。
      */
-    suspend fun processDueRecurringExpenses(today: LocalDate = LocalDate.now()): Result<Int> =
+    suspend fun processDueRecurringExpenses(today: LocalDate = DateAndCurrencyUtils.currentDate()): Result<Int> =
         recurringMutex.withLock {
             runCatching {
                 val activeItems = recurringExpenseDao.getActiveAutoRecordOnce()
                 val dueItems = activeItems.filter { RecurringExpenseSchedule.isDueForAutoPost(it, today) }
                 if (dueItems.isEmpty()) return@runCatching 0
 
-                val currentYm = YearMonth.from(today)
-                val currentYmInt = currentYm.toYearMonthInt()
                 val fallbackOtherCatId = categoryDao.getFallbackOtherCategory(CategoryType.EXPENSE)?.id
 
                 var postedCount = 0
                 database.withTransaction {
                     dueItems.forEach { item ->
                         val latest = recurringExpenseDao.getById(item.id) ?: return@forEach
-                        if (!RecurringExpenseSchedule.isDueForAutoPost(latest, today)) return@forEach
+                        val dueMonths = RecurringExpenseSchedule.dueYearMonthsForAutoPost(latest, today)
+                        if (dueMonths.isEmpty()) return@forEach
                         val linkedAccount = accountDao.getById(latest.accountId)
                         if (linkedAccount == null || linkedAccount.isLocked) return@forEach
                         val resolvedCatId = latest.categoryId ?: fallbackOtherCatId ?: return@forEach
-                        insertRecurringTransactionInternal(
-                            entity = latest,
-                            targetYearMonth = currentYm,
-                            fallbackCategoryId = resolvedCatId
-                        )
-                        recurringExpenseDao.updateLastPostedYearMonth(latest.id, currentYmInt)
-                        postedCount += 1
+                        dueMonths.forEach { ym ->
+                            insertRecurringTransactionInternal(
+                                entity = latest,
+                                targetYearMonth = ym,
+                                fallbackCategoryId = resolvedCatId
+                            )
+                            recurringExpenseDao.updateLastPostedYearMonth(latest.id, ym.toYearMonthInt())
+                            postedCount += 1
+                        }
                     }
                 }
                 if (postedCount > 0) {
@@ -1442,7 +1700,7 @@ class AccountingRepository(
         targetYearMonth: YearMonth,
         fallbackCategoryId: Long
     ): Long {
-        val zone = ZoneId.systemDefault()
+        val zone = DateAndCurrencyUtils.ACCOUNTING_ZONE_ID
         val billingDate = RecurringExpenseSchedule.effectiveBillingDate(targetYearMonth, entity.billingDay)
         val timestamp = billingDate.atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
         val now = System.currentTimeMillis()

@@ -8,6 +8,11 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.widget.RemoteViews
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
 import com.example.accounting.MainActivity
 import com.example.accounting.R
 import com.example.accounting.data.local.AccountingDatabase
@@ -20,8 +25,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import java.time.LocalDate
-import java.time.ZoneId
+import java.time.Duration
+import java.time.ZonedDateTime
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -32,12 +38,23 @@ import kotlin.time.Duration.Companion.seconds
  */
 class ExpenseWidgetProvider : AppWidgetProvider() {
 
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        scheduleMidnightRefreshIfNeeded(context)
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        cancelMidnightRefresh(context)
+    }
+
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray,
     ) {
         if (appWidgetIds.isEmpty()) return
+        scheduleMidnightRefreshIfNeeded(context)
         val pendingResult = goAsync()
         val appContext = context.applicationContext
         widgetScope.launch {
@@ -111,6 +128,7 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
         private const val REQUEST_CODE_QUICK_ADD = 1002
         private const val COMPACT_BAR_HEIGHT_DP = 96
         private const val COMPACT_BAR_WIDE_MIN_WIDTH_DP = 190
+        private const val MIDNIGHT_REFRESH_WORK_NAME = "accounting_widget_midnight_refresh"
 
         private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -123,10 +141,57 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
             val ids = manager.getAppWidgetIds(ComponentName(appContext, ExpenseWidgetProvider::class.java))
             if (ids.isEmpty()) return
 
+            scheduleMidnightRefreshIfNeeded(appContext)
             widgetScope.launch {
                 runCatching {
                     updateAppWidgets(appContext, manager, ids)
                 }
+            }
+        }
+
+        internal suspend fun updateAllWidgetsNow(context: Context) {
+            val appContext = context.applicationContext
+            val manager = AppWidgetManager.getInstance(appContext)
+            val ids = manager.getAppWidgetIds(ComponentName(appContext, ExpenseWidgetProvider::class.java))
+            if (ids.isEmpty()) return
+            updateAppWidgets(appContext, manager, ids)
+        }
+
+        /**
+         * A14：Android 8+ 靜態 Receiver 不會收到 ACTION_DATE_CHANGED，
+         * 改用 WorkManager 預約下一次 00:00:05 準時刷新「本日支出」與跨月統計。
+         */
+        fun scheduleMidnightRefreshIfNeeded(context: Context) {
+            val appContext = context.applicationContext
+            val manager = AppWidgetManager.getInstance(appContext)
+            val ids = manager.getAppWidgetIds(ComponentName(appContext, ExpenseWidgetProvider::class.java))
+            if (ids.isEmpty()) {
+                cancelMidnightRefresh(appContext)
+                return
+            }
+
+            val zone = DateAndCurrencyUtils.ACCOUNTING_ZONE_ID
+            val now = ZonedDateTime.now(zone)
+            val nextMidnight = now.toLocalDate().plusDays(1).atStartOfDay(zone).plusSeconds(5)
+            val delayMs = Duration.between(now, nextMidnight).toMillis().coerceAtLeast(5_000L)
+
+            val request = OneTimeWorkRequestBuilder<WidgetMidnightRefreshWorker>()
+                .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
+                .build()
+
+            runCatching {
+                WorkManager.getInstance(appContext).enqueueUniqueWork(
+                    MIDNIGHT_REFRESH_WORK_NAME,
+                    ExistingWorkPolicy.REPLACE,
+                    request
+                )
+            }
+        }
+
+        fun cancelMidnightRefresh(context: Context) {
+            runCatching {
+                WorkManager.getInstance(context.applicationContext)
+                    .cancelUniqueWork(MIDNIGHT_REFRESH_WORK_NAME)
             }
         }
 
@@ -168,10 +233,10 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
         }
 
         private suspend fun loadSnapshot(context: Context): WidgetSnapshot {
-            val currentYm = DateAndCurrencyUtils.currentYearMonth()
+            val zone = DateAndCurrencyUtils.ACCOUNTING_ZONE_ID
+            val currentYm = DateAndCurrencyUtils.currentYearMonth(zone)
             val ymInt = currentYm.toYearMonthInt()
-            val zone = ZoneId.systemDefault()
-            val today = LocalDate.now(zone)
+            val today = DateAndCurrencyUtils.currentDate(zone)
             val todayStart = today.atStartOfDay(zone).toInstant().toEpochMilli()
             val tomorrowStart = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
 
@@ -319,5 +384,22 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
         }
+    }
+}
+
+/**
+ * 跨午夜自動刷新桌面小工具（A14），確保「本日支出」與月份標籤於 00:00 後即時歸零與切換。
+ */
+class WidgetMidnightRefreshWorker(
+    appContext: Context,
+    workerParams: WorkerParameters
+) : CoroutineWorker(appContext, workerParams) {
+
+    override suspend fun doWork(): Result {
+        withTimeoutOrNull(8.seconds) {
+            ExpenseWidgetProvider.updateAllWidgetsNow(applicationContext)
+        }
+        ExpenseWidgetProvider.scheduleMidnightRefreshIfNeeded(applicationContext)
+        return Result.success()
     }
 }

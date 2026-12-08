@@ -54,6 +54,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -100,72 +101,73 @@ fun AddEditTransactionSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val existing = editingTransaction?.transaction
-    var selectedType by remember(existing?.id) {
+    val saveKey = existing?.id ?: -1L
+    var selectedType by rememberSaveable(saveKey) {
         mutableStateOf(existing?.type ?: TransactionType.EXPENSE)
     }
-    var transferMode by remember(existing?.id) {
+    var transferMode by rememberSaveable(saveKey) {
         mutableStateOf(TransferMode.INTERNAL)
     }
-    var transferCounterparty by remember(existing?.id) {
+    var transferCounterparty by rememberSaveable(saveKey) {
         mutableStateOf("家人")
     }
-    var hasUserPickedCategory by remember(existing?.id) {
+    var hasUserPickedCategory by rememberSaveable(saveKey) {
         mutableStateOf(existing != null)
     }
-    var amountText by remember(existing?.id) {
+    var amountText by rememberSaveable(saveKey) {
         mutableStateOf(existing?.originalAmount?.toString().orEmpty())
     }
-    var useDiscount by remember(existing?.id) {
+    var useDiscount by rememberSaveable(saveKey) {
         mutableStateOf((existing?.discountAmount ?: 0L) > 0L)
     }
-    var discountAmountText by remember(existing?.id) {
+    var discountAmountText by rememberSaveable(saveKey) {
         mutableStateOf(existing?.discountAmount?.takeIf { it > 0L }?.toString().orEmpty())
     }
-    var discountLabel by remember(existing?.id) {
+    var discountLabel by rememberSaveable(saveKey) {
         mutableStateOf(existing?.discountLabel?.ifBlank { "LINE POINTS" } ?: "LINE POINTS")
     }
-    var selectedAccountId by remember(existing?.id) {
+    var selectedAccountId by rememberSaveable(saveKey) {
         mutableStateOf(existing?.accountId)
     }
-    var hasUserSelectedAccount by remember(existing?.id) {
+    var hasUserSelectedAccount by rememberSaveable(saveKey) {
         mutableStateOf(existing != null)
     }
-    var selectedCardId by remember(existing?.id) {
+    var selectedCardId by rememberSaveable(saveKey) {
         mutableStateOf(existing?.cardId)
     }
-    var selectedToAccountId by remember(existing?.id) {
+    var selectedToAccountId by rememberSaveable(saveKey) {
         mutableStateOf(existing?.toAccountId)
     }
-    var selectedCategoryId by remember(existing?.id) {
+    var selectedCategoryId by rememberSaveable(saveKey) {
         mutableStateOf(existing?.categoryId)
     }
-    var selectedSubcategoryId by remember(existing?.id) {
+    var selectedSubcategoryId by rememberSaveable(saveKey) {
         mutableStateOf(existing?.subcategoryId)
     }
-    var hasUserManuallyPickedSubcategory by remember(existing?.id) {
+    var hasUserManuallyPickedSubcategory by rememberSaveable(saveKey) {
         mutableStateOf(existing?.subcategoryId != null)
     }
-    var autoMatchedKeyword by remember(existing?.id) {
+    var autoMatchedKeyword by rememberSaveable(saveKey) {
         mutableStateOf<String?>(null)
     }
-    var selectedTimestamp by remember(existing?.id) {
+    var selectedTimestamp by rememberSaveable(saveKey) {
         mutableLongStateOf(existing?.timestamp ?: System.currentTimeMillis())
     }
-    var noteText by remember(existing?.id) {
+    var noteText by rememberSaveable(saveKey) {
         mutableStateOf(existing?.note.orEmpty())
     }
-    var isRewardEligible by remember(existing?.id) {
+    var isRewardEligible by rememberSaveable(saveKey) {
         mutableStateOf(existing?.isRewardEligible ?: true)
     }
-    var hasUserToggledReward by remember(existing?.id) {
+    var hasUserToggledReward by rememberSaveable(saveKey) {
         mutableStateOf(existing != null)
     }
-    var showExclusionGuideDialog by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var showDatePicker by remember { mutableStateOf(false) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
-    var showAddSubcategoryDialog by remember { mutableStateOf(false) }
-    var newSubcategoryName by remember { mutableStateOf("") }
+    var showExclusionGuideDialog by rememberSaveable { mutableStateOf(false) }
+    var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var showDatePicker by rememberSaveable { mutableStateOf(false) }
+    var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
+    var showAddSubcategoryDialog by rememberSaveable { mutableStateOf(false) }
+    var newSubcategoryName by rememberSaveable { mutableStateOf("") }
     var isSaving by remember { mutableStateOf(false) }
 
     val effectiveType = when {

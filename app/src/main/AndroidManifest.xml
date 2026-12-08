@@ -18,6 +18,10 @@
         android:theme="@style/Theme.Accounting"
         android:usesCleartextTraffic="false">
 
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="ocr_chinese" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

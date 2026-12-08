@@ -1,6 +1,9 @@
 package com.example.accounting
 
 import com.example.accounting.data.local.AccountType
+import com.example.accounting.data.local.CardRewardBasis
+import com.example.accounting.data.local.CardRewardCalcMode
+import com.example.accounting.data.local.CardRewardRounding
 import com.example.accounting.data.local.CardRewardType
 import com.example.accounting.data.local.CardType
 import com.example.accounting.data.local.TaiwanBankCatalog
@@ -15,6 +18,8 @@ import com.example.accounting.data.local.model.MonthlyAggregate
 import com.example.accounting.data.local.model.PaymentCardWithStats
 import com.example.accounting.data.repository.AccountingRepository
 import com.example.accounting.data.repository.calculateReconcilePlan
+import com.example.accounting.domain.calculator.CardExpenseRecord
+import com.example.accounting.domain.calculator.CardRewardCalculator
 import com.example.accounting.domain.calculator.PieChartCalculator
 import com.example.accounting.domain.calculator.RolloverBalanceCalculator
 import com.example.accounting.domain.calculator.StockValuationCalculator
@@ -1437,5 +1442,65 @@ class AccountingCalculatorsTest {
         assertTrue(disclaimerText.contains("222"))
         assertTrue(disclaimerText.contains("消費者保護法"))
         assertTrue(disclaimerText.contains("中華民國"))
+    }
+
+    @Test
+    fun d2_cardRewardCalculator_bigDecimalAvoidsDoubleFloorOffByOne() {
+        val trickyCases = listOf(
+            Triple(2.8, 2_750L, 77.0),   // 2750 * 2.8% = 77.0（Double 下為 76.99999999999999）
+            Triple(0.7, 11_000L, 77.0),  // 11000 * 0.7% = 77.0（Double 下為 76.99999999999999）
+            Triple(0.57, 10_000L, 57.0)  // 10000 * 0.57% = 57.0（Double 下為 56.99999999999999）
+        )
+        trickyCases.forEach { (ratePercent, amount, expectedReward) ->
+            val card = PaymentCardEntity(
+                id = 99L,
+                name = "精度測試卡",
+                cardType = CardType.CREDIT,
+                linkedAccountId = 1L,
+                rewardType = CardRewardType.CASHBACK,
+                rewardRatePercent = ratePercent,
+                rewardCalcMode = CardRewardCalcMode.PERCENTAGE,
+                rewardBasis = CardRewardBasis.PER_TRANSACTION,
+                rewardRounding = CardRewardRounding.FLOOR
+            )
+            val reward = CardRewardCalculator.calculateMonthReward(
+                card = card,
+                monthTransactions = listOf(
+                    CardExpenseRecord(
+                        cardId = 99L,
+                        yearMonth = 202612,
+                        amount = amount,
+                        isRewardEligible = true
+                    )
+                )
+            )
+            assertEquals(
+                "rate=$ratePercent amount=$amount should floor accurately to $expectedReward",
+                expectedReward,
+                reward,
+                0.0001
+            )
+        }
+    }
+
+    @Test
+    fun d5_dateAndCurrencyUtils_pinsYearMonthToAsiaTaipeiRegardlessOfDeviceTimeZone() {
+        val originalTz = java.util.TimeZone.getDefault()
+        try {
+            // 台北時間 2026-12-01 01:30 (+08:00) = 洛杉磯 2026-11-30 09:30 (-08:00)
+            val taipeiDecFirst = java.time.ZonedDateTime.of(
+                2026, 12, 1, 1, 30, 0, 0,
+                java.time.ZoneId.of("Asia/Taipei")
+            ).toInstant().toEpochMilli()
+
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/Los_Angeles"))
+            assertEquals(202612, DateAndCurrencyUtils.timestampToYearMonthInt(taipeiDecFirst))
+            assertEquals(
+                java.time.LocalDate.of(2026, 12, 1),
+                DateAndCurrencyUtils.timestampToLocalDate(taipeiDecFirst)
+            )
+        } finally {
+            java.util.TimeZone.setDefault(originalTz)
+        }
     }
 }

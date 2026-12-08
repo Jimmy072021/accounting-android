@@ -38,6 +38,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,7 +58,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.accounting.AppContainer
-import com.example.accounting.data.local.model.TransactionWithDetails
 import com.example.accounting.notification.DailyReminderNotifier
 import com.example.accounting.security.AppSecurityPreferences
 import com.example.accounting.security.LegalClauses
@@ -101,14 +101,27 @@ fun AccountingApp(
 
     val navBarAutoHideOption by appContainer.navBarAutoHideOption.collectAsStateWithLifecycle()
     val navBarAutoHideDelayMs = navBarAutoHideOption.delayMillis
+    val globalNotice by appContainer.globalNotice.collectAsStateWithLifecycle()
+    val editingTransaction by editorViewModel.editingTransaction.collectAsStateWithLifecycle()
 
-    var showTransactionSheet by remember { mutableStateOf(false) }
-    var editingTransaction by remember { mutableStateOf<TransactionWithDetails?>(null) }
-    var showRecurringSheet by remember { mutableStateOf(false) }
-    var isNavBarVisible by remember { mutableStateOf(true) }
+    var showTransactionSheet by rememberSaveable { mutableStateOf(false) }
+    var editingTransactionId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var showRecurringSheet by rememberSaveable { mutableStateOf(false) }
+    var isNavBarVisible by rememberSaveable { mutableStateOf(true) }
     var navBarRevealNonce by remember { mutableIntStateOf(0) }
-    var showTermsConsentDialog by remember {
+    var showTermsConsentDialog by rememberSaveable {
         mutableStateOf(!AppSecurityPreferences.hasAcceptedCurrentTerms(context))
+    }
+
+    LaunchedEffect(editingTransactionId) {
+        editorViewModel.restoreEditingTransactionByIdIfNeeded(editingTransactionId)
+    }
+
+    LaunchedEffect(globalNotice) {
+        val msg = globalNotice ?: return@LaunchedEffect
+        snackbarHostState.currentSnackbarData?.dismiss()
+        snackbarHostState.showSnackbar(msg)
+        appContainer.clearGlobalNotice()
     }
 
     val startupNotificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -134,7 +147,8 @@ fun AccountingApp(
 
     LaunchedEffect(openAddTransactionTrigger) {
         if (openAddTransactionTrigger > 0) {
-            editingTransaction = null
+            editingTransactionId = null
+            editorViewModel.setEditingTransaction(null)
             showTransactionSheet = true
         }
     }
@@ -222,7 +236,8 @@ fun AccountingApp(
                 HomeScreen(
                     viewModel = homeViewModel,
                     onTransactionClick = { tx ->
-                        editingTransaction = tx
+                        editingTransactionId = tx.transaction.id
+                        editorViewModel.setEditingTransaction(tx)
                         showTransactionSheet = true
                     },
                     onOpenRecurring = { showRecurringSheet = true }
@@ -238,7 +253,8 @@ fun AccountingApp(
                 AccountScreen(
                     viewModel = accountViewModel,
                     onTransactionClick = { tx ->
-                        editingTransaction = tx
+                        editingTransactionId = tx.transaction.id
+                        editorViewModel.setEditingTransaction(tx)
                         showTransactionSheet = true
                     },
                     onShowMessage = showMessage
@@ -280,24 +296,27 @@ fun AccountingApp(
                 revealNavBar()
             },
             onAddClick = {
-                editingTransaction = null
+                editingTransactionId = null
+                editorViewModel.setEditingTransaction(null)
                 showTransactionSheet = true
             },
             modifier = Modifier.align(Alignment.BottomCenter)
         )
     }
 
-    if (showTransactionSheet) {
+    if (showTransactionSheet && (editingTransactionId == null || editingTransaction != null)) {
         AddEditTransactionSheet(
             viewModel = editorViewModel,
             editingTransaction = editingTransaction,
             onDismiss = {
                 showTransactionSheet = false
-                editingTransaction = null
+                editingTransactionId = null
+                editorViewModel.setEditingTransaction(null)
             },
             onSaved = { message ->
                 showTransactionSheet = false
-                editingTransaction = null
+                editingTransactionId = null
+                editorViewModel.setEditingTransaction(null)
                 showMessage(message)
             }
         )

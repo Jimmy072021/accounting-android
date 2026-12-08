@@ -1,5 +1,8 @@
 package com.example.accounting.ui.account
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -12,14 +15,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -32,20 +39,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.accounting.data.local.entity.StockHoldingEntity
+import com.example.accounting.data.ocr.StockScreenshotOcrEngine
 import com.example.accounting.data.remote.StockQuote
 import com.example.accounting.domain.calculator.StockValuationCalculator
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.ui.theme.AccountingTheme
+import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToLong
@@ -60,6 +71,7 @@ private enum class StockCostInputMode(val label: String) {
 @Composable
 fun StockHoldingEditorDialog(
     initialHolding: StockHoldingEntity?,
+    showScreenshotOcr: Boolean = false,
     onLookupQuote: (String, (Result<StockQuote>) -> Unit) -> Unit,
     onDismiss: () -> Unit,
     onConfirm: (
@@ -69,11 +81,14 @@ fun StockHoldingEditorDialog(
         averageCost: Double,
         marketValueAdjustmentTwd: Long,
         pnlAdjustmentTwd: Long,
+        lotSharesSpec: String,
         prefetchedQuote: StockQuote?,
         onFinished: () -> Unit
     ) -> Unit
 ) {
     val ext = AccountingTheme.extendedColors
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
 
     var symbolInput by remember(initialHolding?.id) {
         mutableStateOf(initialHolding?.symbol.orEmpty())
@@ -86,6 +101,13 @@ fun StockHoldingEditorDialog(
             initialHolding?.shares?.let { formatNumberInput(it) }.orEmpty()
         )
     }
+    var lotSharesText by remember(initialHolding?.id) {
+        mutableStateOf(initialHolding?.lotSharesSpec.orEmpty())
+    }
+    var isScanningLotOcr by remember { mutableStateOf(false) }
+    var appendNextLotScan by remember { mutableStateOf(false) }
+    var lotOcrStatusMessage by remember { mutableStateOf<String?>(null) }
+    var lotOcrIsError by remember { mutableStateOf(false) }
 
     // 預設採用「輸入總成本」，直接對照券商 App 的「總成本」填入並自動反推每股成本
     var costInputMode by remember(initialHolding?.id) {
@@ -163,6 +185,67 @@ fun StockHoldingEditorDialog(
     }
 
     val parsedShares = sharesText.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+    val parsedLotShares = remember(lotSharesText) {
+        StockValuationCalculator.parseLotSharesSpec(lotSharesText)
+    }
+    val parsedLotSum = remember(parsedLotShares) { parsedLotShares.sum() }
+    val isPerLotActive = parsedLotShares.size >= 2 &&
+        parsedShares > 0.0 &&
+        abs(parsedLotSum - parsedShares) <= 0.001
+
+    val lotImagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        isScanningLotOcr = true
+        lotOcrStatusMessage = null
+        lotOcrIsError = false
+        val shouldAppend = appendNextLotScan
+        val existingLots = if (shouldAppend) StockValuationCalculator.parseLotSharesSpec(lotSharesText) else emptyList()
+        val expectedRemaining = parsedShares.takeIf { it > 0.0 }?.let { total ->
+            if (shouldAppend) (total - existingLots.sum()).takeIf { it > 0.0 } else total
+        }
+        coroutineScope.launch {
+            StockScreenshotOcrEngine.recognizeLotSharesDetail(
+                context = context,
+                imageUri = uri,
+                expectedTotalShares = expectedRemaining
+            ).onSuccess { result ->
+                isScanningLotOcr = false
+                if (result.lotShares.isEmpty()) {
+                    lotOcrIsError = true
+                    lotOcrStatusMessage = result.warnings.firstOrNull()
+                        ?: "未辨識到分批股數，請確認截圖包含各筆零股的「股數」欄"
+                } else {
+                    val merged = existingLots + result.lotShares
+                    lotSharesText = StockValuationCalculator.formatLotSharesSpec(merged)
+                    val mergedSum = merged.sum()
+                    if (sharesText.isBlank()) {
+                        sharesText = formatNumberInput(mergedSum)
+                    }
+                    // 啟用分批精算後，若原先有固定市值校準微調且合計相符，避免重複扣減
+                    if (merged.size >= 2 && parsedShares > 0.0 && abs(mergedSum - parsedShares) <= 0.001) {
+                        savedMarketValueAdjustmentTwd = 0L
+                    }
+                    lotOcrIsError = false
+                    lotOcrStatusMessage = buildString {
+                        append(if (shouldAppend) "已追加辨識 " else "已辨識 ")
+                        append("${result.lotShares.size} 筆（共 ${merged.size} 筆，合計 ${formatNumberInput(mergedSum)} 股）")
+                        if (parsedShares > 0.0 && abs(mergedSum - parsedShares) <= 0.001) {
+                            append(" ✓ 與總股數完全相符")
+                        } else if (parsedShares > 0.0) {
+                            append(" · 尚差 ${formatNumberInput(abs(parsedShares - mergedSum))} 股，可點「追加截圖」")
+                        }
+                    }
+                }
+            }.onFailure { err ->
+                isScanningLotOcr = false
+                lotOcrIsError = true
+                lotOcrStatusMessage = "本機 OCR 辨識失敗：${err.message ?: "請稍後重試"}"
+            }
+        }
+    }
+
     val parsedTotalCost = totalCostText.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
     val parsedAvgCostInput = avgCostText.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
 
@@ -198,7 +281,8 @@ fun StockHoldingEditorDialog(
                 currency = q.currency,
                 exchangeRateToTwd = q.exchangeRateToTwd,
                 marketValueAdjustmentTwd = 0L,
-                pnlAdjustmentTwd = 0L
+                pnlAdjustmentTwd = 0L,
+                lotSharesSpec = lotSharesText
             )
         } else {
             null
@@ -434,6 +518,176 @@ fun StockHoldingEditorDialog(
                         focusedBorderColor = ext.headerBackground
                     )
                 )
+
+                // 分批零股明細（選填，支援截圖本機 OCR 自動辨識，完全貼齊券商逐筆無條件捨去算法）
+                if (activeCurrency.equals("TWD", ignoreCase = true)) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = ext.contentCard,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "分批零股明細（選填・防差1元）",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (showScreenshotOcr) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(ext.sageLight)
+                                            .clickable(enabled = !isScanningLotOcr && !isSubmitting) {
+                                                appendNextLotScan = false
+                                                lotImagePickerLauncher.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            }
+                                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (isScanningLotOcr) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(13.dp),
+                                                strokeWidth = 2.dp,
+                                                color = ext.sageDark
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DocumentScanner,
+                                                contentDescription = "截圖辨識分批股數（測試版）",
+                                                tint = ext.sageDark,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = if (isScanningLotOcr) "辨識中..." else "截圖辨識(測試)",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = ext.sageDark
+                                        )
+                                    }
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = lotSharesText,
+                                onValueChange = { input ->
+                                    lotSharesText = input.take(500)
+                                    lotOcrStatusMessage = null
+                                },
+                                label = { Text("各筆股數（逗號或空白分隔，如 4, 4, 4, 4, 5, 5）") },
+                                singleLine = false,
+                                maxLines = 3,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = ext.headerBackground
+                                )
+                            )
+
+                            if (lotOcrStatusMessage != null) {
+                                Text(
+                                    text = lotOcrStatusMessage.orEmpty(),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                    color = if (lotOcrIsError) ext.expense else ext.sageDark
+                                )
+                            }
+
+                            if (parsedLotShares.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = when {
+                                            isPerLotActive ->
+                                                "已啟用分批精算：共 ${parsedLotShares.size} 筆（合計 ${formatNumberInput(parsedLotSum)} 股）"
+                                            parsedLotShares.size < 2 ->
+                                                "至少需 2 筆分批才啟用逐筆計算（目前 ${parsedLotShares.size} 筆）"
+                                            else ->
+                                                "分批合計 ${formatNumberInput(parsedLotSum)} 股 ≠ 總股數 ${formatNumberInput(parsedShares)} 股"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isPerLotActive) ext.sageDark else ext.expense,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (parsedShares <= 0.0 || abs(parsedLotSum - parsedShares) > 0.001) {
+                                        Text(
+                                            text = "套用總股數 (${formatNumberInput(parsedLotSum)})",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = ext.sageDark,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(ext.sageLight)
+                                                .clickable {
+                                                    sharesText = formatNumberInput(parsedLotSum)
+                                                    if (parsedLotShares.size >= 2) {
+                                                        savedMarketValueAdjustmentTwd = 0L
+                                                    }
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    if (showScreenshotOcr) {
+                                        Text(
+                                            text = "+ 追加下一張截圖",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = ext.sageDark,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(ext.sageLight)
+                                                .clickable(enabled = !isScanningLotOcr) {
+                                                    appendNextLotScan = true
+                                                    lotImagePickerLauncher.launch(
+                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                    )
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "清除",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = ext.expense,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                lotSharesText = ""
+                                                lotOcrStatusMessage = null
+                                            }
+                                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = if (showScreenshotOcr) {
+                                        "可手動輸入或上傳券商「單檔庫存明細」截圖自動辨識（測試版，辨識不一定成功，套用前請核對）。"
+                                    } else {
+                                        "定期定額／零股分批買進時，填入各筆股數即可比照券商逐筆無條件捨去，不再差 1 元。"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
 
                 // 成本輸入模式切換：輸入總成本 / 輸入每股均價
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -716,6 +970,7 @@ fun StockHoldingEditorDialog(
                         effectiveAvgCost,
                         effectiveMarketValueAdjustmentTwd,
                         effectivePnlAdjustmentTwd,
+                        lotSharesText,
                         fetchedQuote
                     ) {
                         isSubmitting = false

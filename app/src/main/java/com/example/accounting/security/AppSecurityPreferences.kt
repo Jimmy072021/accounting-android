@@ -36,6 +36,7 @@ object AppSecurityPreferences {
     private const val KEY_TERMS_ACCEPTED_VERSION = "terms_accepted_version"
     private const val KEY_NOTIFICATION_PERMISSION_REQUESTED = "notification_permission_requested"
     private const val KEY_NAV_BAR_AUTO_HIDE_MS = "nav_bar_auto_hide_ms"
+    private const val KEY_STOCK_OCR_BETA_ENABLED = "stock_ocr_beta_enabled"
 
     const val CURRENT_TERMS_VERSION = 2
 
@@ -93,6 +94,20 @@ object AppSecurityPreferences {
     fun setNavBarAutoHideOption(context: Context, option: NavBarAutoHideOption) {
         context.getSharedPreferences(UI_PREFS_NAME, Context.MODE_PRIVATE).edit {
             putLong(KEY_NAV_BAR_AUTO_HIDE_MS, option.delayMillis)
+        }
+    }
+
+    /**
+     * 實驗性測試功能開關：股票截圖本機離線 OCR 辨識（預設關閉，需於設定手動開啟）。
+     */
+    fun isStockOcrBetaEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(UI_PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_STOCK_OCR_BETA_ENABLED, false)
+    }
+
+    fun setStockOcrBetaEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(UI_PREFS_NAME, Context.MODE_PRIVATE).edit {
+            putBoolean(KEY_STOCK_OCR_BETA_ENABLED, enabled)
         }
     }
 }

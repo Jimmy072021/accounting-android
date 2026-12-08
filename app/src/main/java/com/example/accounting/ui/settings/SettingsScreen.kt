@@ -60,9 +60,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.accounting.data.backup.BackupCrypto
-import com.example.accounting.data.backup.FullBackupSerializer
-import com.example.accounting.data.backup.FullBackupSnapshot
 import com.example.accounting.data.local.CategoryType
 import com.example.accounting.data.local.entity.CategoryEntity
 import com.example.accounting.data.remote.AppReleaseInfo
@@ -78,10 +75,7 @@ import com.example.accounting.security.AppLockHelper
 import com.example.accounting.security.BiometricBackupVault
 import com.example.accounting.security.LegalClauses
 import com.example.accounting.ui.theme.AccountingTheme
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -93,6 +87,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val backupState by viewModel.backupTransferState.collectAsStateWithLifecycle()
     val ext = AccountingTheme.extendedColors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -106,11 +101,6 @@ fun SettingsScreen(
     var showBackupExportOptionDialog by remember { mutableStateOf(false) }
     var biometricVaultAvailable by remember { mutableStateOf(BiometricBackupVault.canUseBiometricVault(context)) }
     var hasSavedBiometricPassword by remember { mutableStateOf(BiometricBackupVault.hasSavedPassword(context)) }
-    var pendingExportPassword by remember { mutableStateOf<String?>(null) }
-    var pendingEncryptedBackupRaw by remember { mutableStateOf<String?>(null) }
-    var decryptErrorMessage by remember { mutableStateOf<String?>(null) }
-    var isDecryptingBackup by remember { mutableStateOf(false) }
-    var pendingRestoreBackup by remember { mutableStateOf<FullBackupSnapshot?>(null) }
     var activeLegalDialog by remember { mutableStateOf<String?>(null) }
     var reminderConfig by remember { mutableStateOf(DailyReminderPreferences.getConfig(context)) }
     var showReminderTimePicker by remember { mutableStateOf(false) }
@@ -189,106 +179,23 @@ fun SettingsScreen(
     val exportFullBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
-        val passwordToUse = pendingExportPassword
-        pendingExportPassword = null
-        if (uri != null) {
-            scope.launch {
-                runCatching {
-                    val plainJson = viewModel.buildFullBackupJson()
-                    val outputContent = if (passwordToUse != null) {
-                        val pwdChars = passwordToUse.toCharArray()
-                        try {
-                            withContext(Dispatchers.Default) {
-                                BackupCrypto.encrypt(plainJson, pwdChars).getOrThrow()
-                            }
-                        } finally {
-                            pwdChars.fill('\u0000')
-                        }
-                    } else {
-                        plainJson
-                    }
-                    withContext(Dispatchers.IO) {
-                        context.contentResolver.openOutputStream(uri)?.use { stream ->
-                            stream.write(outputContent.toByteArray(Charsets.UTF_8))
-                        } ?: error("無法開啟輸出檔案")
-                    }
-                }.onSuccess {
-                    if (passwordToUse != null) {
-                        viewModel.notifyMessage("已成功建立加密完整備份（AES-256-GCM）")
-                    } else {
-                        viewModel.notifyMessage("已成功建立完整備份（含帳戶、卡片、股票、分類與明細）")
-                    }
-                }.onFailure {
-                    viewModel.notifyMessage("完整備份失敗：${it.message}")
-                }
-            }
-        }
+        viewModel.exportFullBackupToUri(context.contentResolver, uri)
     }
 
     val importFullBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            scope.launch {
-                runCatching {
-                    val raw = withContext(Dispatchers.IO) {
-                        context.contentResolver.openInputStream(uri)?.use { input ->
-                            // 串流限制最多讀取 10 MB，避免誤選大型檔案造成記憶體溢位 (OOM)
-                            val buffer = ByteArray(8 * 1024)
-                            val out = ByteArrayOutputStream()
-                            var totalRead = 0
-                            while (true) {
-                                val read = input.read(buffer)
-                                if (read <= 0) break
-                                totalRead += read
-                                if (totalRead > FullBackupSerializer.MAX_BACKUP_BYTES) {
-                                    error("所選檔案超過 10 MB 上限，請確認是否為本 App 的 JSON 備份檔")
-                                }
-                                out.write(buffer, 0, read)
-                            }
-                            out.toString(Charsets.UTF_8.name())
-                        } ?: error("無法讀取所選檔案")
-                    }
-                    if (BackupCrypto.isEncryptedBackup(raw)) {
-                        raw to null
-                    } else {
-                        null to viewModel.parseFullBackupJson(raw).getOrThrow()
-                    }
-                }.onSuccess { (encryptedRaw, snapshot) ->
-                    if (encryptedRaw != null) {
-                        biometricVaultAvailable = BiometricBackupVault.canUseBiometricVault(context)
-                        hasSavedBiometricPassword = BiometricBackupVault.hasSavedPassword(context)
-                        pendingEncryptedBackupRaw = encryptedRaw
-                        decryptErrorMessage = null
-                    } else if (snapshot != null) {
-                        pendingRestoreBackup = snapshot
-                    }
-                }.onFailure {
-                    viewModel.notifyMessage("讀取備份失敗：${it.message}")
-                }
-            }
+            biometricVaultAvailable = BiometricBackupVault.canUseBiometricVault(context)
+            hasSavedBiometricPassword = BiometricBackupVault.hasSavedPassword(context)
         }
+        viewModel.importFullBackupFromUri(context.contentResolver, uri)
     }
 
     val exportCsvLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv")
     ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                runCatching {
-                    val csv = viewModel.buildExportCsv()
-                    withContext(Dispatchers.IO) {
-                        context.contentResolver.openOutputStream(uri)?.use { stream ->
-                            stream.write(csv.toByteArray(Charsets.UTF_8))
-                        } ?: error("無法開啟輸出檔案")
-                    }
-                }.onSuccess {
-                    viewModel.notifyMessage("已成功匯出完整 CSV 報表（含明細、帳戶、卡片、股票與分類）")
-                }.onFailure {
-                    viewModel.notifyMessage("匯出失敗：${it.message}")
-                }
-            }
-        }
+        viewModel.exportCsvToUri(context.contentResolver, uri)
     }
 
     LaunchedEffect(uiState.feedbackMessage) {
@@ -567,6 +474,14 @@ fun SettingsScreen(
                 )
             }
 
+            // 區塊 0.95：實驗性測試功能（股票截圖自動辨識）
+            item(key = "stock_ocr_beta_card") {
+                StockOcrBetaFeatureCard(
+                    enabled = uiState.stockOcrBetaEnabled,
+                    onToggle = viewModel::setStockOcrBetaEnabled
+                )
+            }
+
             // 區塊 1：收支分類管理
             item(key = "category_management") {
                 Surface(
@@ -726,6 +641,7 @@ fun SettingsScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
                                 .clickable {
+                                    viewModel.markExternalPickerLaunched()
                                     importFullBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                                 }
                                 .padding(vertical = 12.dp, horizontal = 8.dp),
@@ -768,6 +684,7 @@ fun SettingsScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
                                 .clickable {
+                                    viewModel.markExternalPickerLaunched()
                                     val stamp = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"))
                                     exportCsvLauncher.launch("accounting_$stamp.csv")
                                 }
@@ -888,7 +805,7 @@ fun SettingsScreen(
             onDismiss = { showBackupExportOptionDialog = false },
             onExportPlaintext = {
                 showBackupExportOptionDialog = false
-                pendingExportPassword = null
+                viewModel.prepareBackupExport(password = null)
                 val stamp = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"))
                 exportFullBackupLauncher.launch("accounting_full_backup_$stamp.json")
             },
@@ -904,7 +821,7 @@ fun SettingsScreen(
                     subtitle = "請驗證指紋，以沿用本機安全備份密碼加密匯出",
                     onSuccess = { unlockedPassword ->
                         showBackupExportOptionDialog = false
-                        pendingExportPassword = unlockedPassword
+                        viewModel.prepareBackupExport(password = unlockedPassword)
                         val stamp = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"))
                         exportFullBackupLauncher.launch("accounting_full_backup_encrypted_$stamp.json")
                     },
@@ -925,7 +842,7 @@ fun SettingsScreen(
             onExportEncrypted = { pwd, saveWithBiometric ->
                 val launchEncryptedExport = {
                     showBackupExportOptionDialog = false
-                    pendingExportPassword = pwd
+                    viewModel.prepareBackupExport(password = pwd)
                     val stamp = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"))
                     exportFullBackupLauncher.launch("accounting_full_backup_encrypted_$stamp.json")
                 }
@@ -954,42 +871,16 @@ fun SettingsScreen(
         )
     }
 
-    pendingEncryptedBackupRaw?.let { encryptedRaw ->
-        fun decryptBackupWithPassword(password: String) {
-            isDecryptingBackup = true
-            decryptErrorMessage = null
-            scope.launch {
-                val pwdChars = password.toCharArray()
-                val result = runCatching {
-                    val plainJson = withContext(Dispatchers.Default) {
-                        BackupCrypto.decrypt(encryptedRaw, pwdChars).getOrThrow()
-                    }
-                    viewModel.parseFullBackupJson(plainJson).getOrThrow()
-                }
-                pwdChars.fill('\u0000')
-                isDecryptingBackup = false
-                result.onSuccess { snapshot ->
-                    pendingEncryptedBackupRaw = null
-                    decryptErrorMessage = null
-                    pendingRestoreBackup = snapshot
-                }.onFailure { err ->
-                    decryptErrorMessage = err.message ?: "解密失敗，請重新確認密碼"
-                }
-            }
-        }
-
+    if (backupState.pendingEncryptedBackupRaw != null) {
         BackupDecryptPasswordDialog(
             canUseBiometricDecrypt = biometricVaultAvailable && hasSavedBiometricPassword,
-            errorMessage = decryptErrorMessage,
-            isDecrypting = isDecryptingBackup,
-            onDismiss = {
-                pendingEncryptedBackupRaw = null
-                decryptErrorMessage = null
-            },
+            errorMessage = backupState.decryptErrorMessage,
+            isDecrypting = backupState.isDecryptingBackup,
+            onDismiss = { viewModel.dismissDecryptDialog() },
             onBiometricDecrypt = {
                 val activity = AppLockHelper.findFragmentActivity(context)
                 if (activity == null) {
-                    decryptErrorMessage = "無法取得驗證畫面，請改用手動輸入密碼"
+                    viewModel.setDecryptError("無法取得驗證畫面，請改用手動輸入密碼")
                     return@BackupDecryptPasswordDialog
                 }
                 BiometricBackupVault.unlockPasswordWithBiometric(
@@ -997,18 +888,18 @@ fun SettingsScreen(
                     title = "指紋解密完整備份",
                     subtitle = "請驗證指紋以自動帶出備份密碼並解密還原",
                     onSuccess = { unlockedPassword ->
-                        decryptBackupWithPassword(unlockedPassword)
+                        viewModel.decryptPendingBackup(unlockedPassword)
                     },
                     onInvalidated = { msg ->
                         hasSavedBiometricPassword = false
-                        decryptErrorMessage = msg
+                        viewModel.setDecryptError(msg)
                     },
                     onError = { err ->
-                        decryptErrorMessage = err
+                        viewModel.setDecryptError(err)
                     }
                 )
             },
-            onConfirm = { password -> decryptBackupWithPassword(password) }
+            onConfirm = { password -> viewModel.decryptPendingBackup(password) }
         )
     }
 
@@ -1108,12 +999,12 @@ fun SettingsScreen(
         )
     }
 
-    pendingRestoreBackup?.let { snapshot ->
+    backupState.pendingRestoreBackup?.let { snapshot ->
         val exportedTimeLabel = remember(snapshot.exportedAt) {
             DateAndCurrencyUtils.formatCsvDateTime(snapshot.exportedAt)
         }
         AlertDialog(
-            onDismissRequest = { pendingRestoreBackup = null },
+            onDismissRequest = { viewModel.dismissRestoreDialog() },
             containerColor = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(24.dp),
             icon = {
@@ -1182,10 +1073,7 @@ fun SettingsScreen(
             },
             confirmButton = {
                 Button(
-                    onClick = {
-                        viewModel.restoreFullBackup(snapshot)
-                        pendingRestoreBackup = null
-                    },
+                    onClick = { viewModel.restoreFullBackup(snapshot) },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = ext.headerBackground,
                         contentColor = Color.White
@@ -1195,7 +1083,7 @@ fun SettingsScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingRestoreBackup = null }) {
+                TextButton(onClick = { viewModel.dismissRestoreDialog() }) {
                     Text("取消")
                 }
             }

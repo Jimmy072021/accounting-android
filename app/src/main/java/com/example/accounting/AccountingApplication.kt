@@ -2,15 +2,16 @@ package com.example.accounting
 
 import android.app.Application
 import com.example.accounting.data.local.AccountingDatabase
-import com.example.accounting.data.remote.AppUpdateChecker
 import com.example.accounting.data.remote.CardPresetSyncManager
 import com.example.accounting.data.remote.RewardExclusionRuleManager
 import com.example.accounting.data.repository.AccountingRepository
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.notification.AppUpdateNotifier
 import com.example.accounting.notification.AppUpdateScheduler
+import com.example.accounting.notification.BackgroundSyncScheduler
 import com.example.accounting.notification.DailyReminderNotifier
 import com.example.accounting.notification.DailyReminderScheduler
+import com.example.accounting.notification.RecurringExpenseScheduler
 import com.example.accounting.notification.StockPnlNotifier
 import com.example.accounting.notification.StockPnlScheduler
 import com.example.accounting.security.AppSecurityPreferences
@@ -51,6 +52,15 @@ class AppContainer(private val application: Application) {
     private val _navBarAutoHideOption = MutableStateFlow(AppSecurityPreferences.getNavBarAutoHideOption(application))
     val navBarAutoHideOption: StateFlow<NavBarAutoHideOption> = _navBarAutoHideOption.asStateFlow()
 
+    private val _stockOcrBetaEnabled = MutableStateFlow(AppSecurityPreferences.isStockOcrBetaEnabled(application))
+    val stockOcrBetaEnabled: StateFlow<Boolean> = _stockOcrBetaEnabled.asStateFlow()
+
+    private val _globalNotice = MutableStateFlow<String?>(null)
+    val globalNotice: StateFlow<String?> = _globalNotice.asStateFlow()
+
+    @Volatile
+    private var externalPickerLaunchedAtMs: Long = 0L
+
     fun selectYearMonth(yearMonth: YearMonth) {
         _selectedYearMonth.value = yearMonth
     }
@@ -74,6 +84,37 @@ class AppContainer(private val application: Application) {
         _navBarAutoHideOption.value = option
         AppSecurityPreferences.setNavBarAutoHideOption(application, option)
     }
+
+    fun setStockOcrBetaEnabled(enabled: Boolean) {
+        _stockOcrBetaEnabled.value = enabled
+        AppSecurityPreferences.setStockOcrBetaEnabled(application, enabled)
+    }
+
+    fun postGlobalNotice(message: String) {
+        _globalNotice.value = message
+    }
+
+    fun clearGlobalNotice() {
+        _globalNotice.value = null
+    }
+
+    /**
+     * 開啟系統檔案／相簿選擇器前呼叫，避免停留超過 5 秒返回時立即觸發 App 鎖中斷體驗（最長寬限 3 分鐘）。
+     */
+    fun markExternalPickerLaunched() {
+        externalPickerLaunchedAtMs = android.os.SystemClock.elapsedRealtime()
+    }
+
+    fun consumeExternalPickerGrace(): Boolean {
+        val launchedAt = externalPickerLaunchedAtMs
+        externalPickerLaunchedAtMs = 0L
+        if (launchedAt <= 0L) return false
+        return (android.os.SystemClock.elapsedRealtime() - launchedAt) <= EXTERNAL_PICKER_GRACE_MS
+    }
+
+    companion object {
+        private const val EXTERNAL_PICKER_GRACE_MS = 3 * 60 * 1000L
+    }
 }
 
 class AccountingApplication : Application() {
@@ -92,21 +133,20 @@ class AccountingApplication : Application() {
         StockPnlScheduler.rescheduleIfEnabled(this)
         AppUpdateNotifier.ensureChannel(this)
         AppUpdateScheduler.rescheduleIfEnabled(this)
+        RecurringExpenseScheduler.ensureScheduled(this)
+        BackgroundSyncScheduler.ensureScheduled(this)
+        ExpenseWidgetProvider.scheduleMidnightRefreshIfNeeded(this)
+
         applicationScope.launch {
             container.rewardExclusionRuleManager.loadCachedRules()
             container.cardPresetSyncManager.loadCachedCatalog()
             container.repository.ensureSeeded()
             runInitialSubcategoryNoteBackfillIfNeeded()
-            container.repository.processDueRecurringExpenses()
-            container.repository.syncAccountBalancesAndRepairLegacyData()
-            ExpenseWidgetProvider.requestUpdate(this@AccountingApplication)
-            container.repository.refreshAllStockPricesIfStale()
-            container.rewardExclusionRuleManager.syncIfStale()
-            container.cardPresetSyncManager.syncIfStale()
-            AppUpdateChecker.checkAndNotifyIfNeeded(
-                context = this@AccountingApplication,
-                respectStartupCooldown = true
-            )
+            runOneTimeLegacyDataRepairIfNeeded()
+            val posted = container.repository.processDueRecurringExpenses().getOrDefault(0)
+            if (posted > 0) {
+                ExpenseWidgetProvider.requestUpdate(this@AccountingApplication)
+            }
         }
     }
 
@@ -119,8 +159,18 @@ class AccountingApplication : Application() {
             }
     }
 
+    private suspend fun runOneTimeLegacyDataRepairIfNeeded() {
+        val prefs = getSharedPreferences(PREFS_MIGRATIONS, MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_LEGACY_TX_REPAIR_V1, false)) return
+        container.repository.syncAccountBalancesAndRepairLegacyData()
+            .onSuccess {
+                prefs.edit().putBoolean(KEY_LEGACY_TX_REPAIR_V1, true).apply()
+            }
+    }
+
     companion object {
         private const val PREFS_MIGRATIONS = "accounting_internal_migrations"
         private const val KEY_SUBCATEGORY_NOTE_BACKFILL_V1 = "subcategory_note_backfill_v1"
+        private const val KEY_LEGACY_TX_REPAIR_V1 = "legacy_tx_repair_v1"
     }
 }

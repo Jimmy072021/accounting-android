@@ -21,6 +21,7 @@ import com.example.accounting.data.local.model.PaymentCardWithStats
 import com.example.accounting.data.local.model.RewardHubSummary
 import com.example.accounting.data.local.model.TransactionWithDetails
 import com.example.accounting.data.remote.StockQuote
+import com.example.accounting.data.repository.AccountingRepository
 import com.example.accounting.data.repository.ReconcileMode
 import com.example.accounting.domain.calculator.StockPortfolioSummary
 import com.example.accounting.domain.calculator.StockValuationCalculator
@@ -94,6 +95,7 @@ class AccountViewModel(
     val cardPresetsUrl: StateFlow<String> = cardPresetManager.configuredUrl
     val isSyncingCardPresets: StateFlow<Boolean> = cardPresetManager.isSyncing
     val cardPresetsLastSyncedAt: StateFlow<Long> = cardPresetManager.lastSyncedAt
+    val stockOcrBetaEnabled: StateFlow<Boolean> = appContainer.stockOcrBetaEnabled
 
     private val currentYearMonthFlow = MutableStateFlow(DateAndCurrencyUtils.currentYearMonth())
 
@@ -704,6 +706,7 @@ class AccountViewModel(
         averageCost: Double,
         marketValueAdjustmentTwd: Long = 0L,
         pnlAdjustmentTwd: Long = 0L,
+        lotSharesSpec: String = "",
         prefetchedQuote: StockQuote?,
         onDone: (Boolean) -> Unit = {}
     ) {
@@ -717,6 +720,7 @@ class AccountViewModel(
                     averageCost = averageCost,
                     marketValueAdjustmentTwd = marketValueAdjustmentTwd,
                     pnlAdjustmentTwd = pnlAdjustmentTwd,
+                    lotSharesSpec = lotSharesSpec,
                     prefetchedQuote = prefetchedQuote
                 ).onSuccess { saved ->
                     val priceInfo = if (saved.lastPrice > 0.0) {
@@ -732,6 +736,36 @@ class AccountViewModel(
                 }
             }
         }
+    }
+
+    fun importRecognizedStocks(
+        items: List<AccountingRepository.StockOcrImportRequest>,
+        applyBrokerageCalibration: Boolean,
+        onDone: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            withRefreshTracking {
+                repository.importRecognizedStocks(
+                    items = items,
+                    applyBrokerageCalibration = applyBrokerageCalibration
+                ).onSuccess { (updated, created) ->
+                    feedbackMessageFlow.value = buildString {
+                        append("截圖辨識套用完成：")
+                        if (updated > 0) append("更新 $updated 檔")
+                        if (updated > 0 && created > 0) append("、")
+                        if (created > 0) append("新增 $created 檔")
+                    }
+                    onDone(true)
+                }.onFailure {
+                    feedbackMessageFlow.value = it.message ?: "套用截圖辨識結果失敗"
+                    onDone(false)
+                }
+            }
+        }
+    }
+
+    fun showFeedbackMessage(message: String) {
+        feedbackMessageFlow.value = message
     }
 
     fun deleteStockHolding(holding: StockHoldingEntity) {

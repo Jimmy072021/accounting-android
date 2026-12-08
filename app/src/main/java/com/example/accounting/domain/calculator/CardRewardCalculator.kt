@@ -6,8 +6,8 @@ import com.example.accounting.data.local.CardRewardRounding
 import com.example.accounting.data.local.CardRewardThresholdMode
 import com.example.accounting.data.local.CardRewardType
 import com.example.accounting.data.local.entity.PaymentCardEntity
-import kotlin.math.floor
-import kotlin.math.roundToLong
+import java.math.BigDecimal
+import java.math.RoundingMode
 
 /**
  * 輕量卡片消費投影，供 Room 查詢後在記憶體中精準計算各月份／單筆門檻與花多少給一點回饋。
@@ -140,24 +140,24 @@ object CardRewardCalculator {
         return when (card.rewardCalcMode) {
             CardRewardCalcMode.PERCENTAGE -> {
                 if (isPerTx && !(minMonthly > 0L && isExcessOnly)) {
-                    // 單筆計算：每筆消費單獨乘以百分比並依規則進位／捨去後加總
+                    // 單筆計算：每筆消費單獨以 BigDecimal 乘以百分比並依規則進位／捨去後加總
                     qualifiedTxs.sumOf { tx ->
-                        val raw = calculatePercentageReward(txEffectiveBase(tx), card.rewardRatePercent)
-                        applyRounding(raw, card.rewardRounding)
+                        val rawBd = calculatePercentageRewardDecimal(txEffectiveBase(tx), card.rewardRatePercent)
+                        applyRounding(rawBd, card.rewardRounding)
                     }
                 } else {
-                    // 整月計算（或月門檻僅計超額部分）：加總當月合格消費後計算
+                    // 整月計算（或月門檻僅計超額部分）：加總當月合格消費後以 BigDecimal 精確計算
                     val perTxSum = qualifiedTxs.sumOf { txEffectiveBase(it) }
                     val finalBase = if (minMonthly > 0L && isExcessOnly) {
                         (perTxSum - minMonthly).coerceAtLeast(0L)
                     } else {
                         perTxSum
                     }
-                    val raw = calculatePercentageReward(finalBase, card.rewardRatePercent)
+                    val rawBd = calculatePercentageRewardDecimal(finalBase, card.rewardRatePercent)
                     if (card.rewardRounding == CardRewardRounding.FLOOR) {
-                        floor(raw)
+                        rawBd.setScale(0, RoundingMode.FLOOR).toDouble()
                     } else {
-                        raw
+                        rawBd.toDouble()
                     }
                 }
             }
@@ -222,17 +222,26 @@ object CardRewardCalculator {
 
         return when (card.rewardCalcMode) {
             CardRewardCalcMode.PERCENTAGE -> {
-                val raw = calculatePercentageReward(effectiveBase, card.rewardRatePercent)
-                if (card.rewardRounding == CardRewardRounding.FLOOR) floor(raw) else raw
+                val rawBd = calculatePercentageRewardDecimal(effectiveBase, card.rewardRatePercent)
+                if (card.rewardRounding == CardRewardRounding.FLOOR) {
+                    rawBd.setScale(0, RoundingMode.FLOOR).toDouble()
+                } else {
+                    rawBd.toDouble()
+                }
             }
             CardRewardCalcMode.SPEND_PER_UNIT ->
                 calculateSpendPerUnitReward(effectiveBase, card.rewardSpendUnit, card.rewardUnitsPerSpend)
         }
     }
 
-    fun calculatePercentageReward(amount: Long, ratePercent: Double): Double {
-        if (amount <= 0L || !ratePercent.isFinite() || ratePercent <= 0.0) return 0.0
-        return (amount.toDouble() * ratePercent) / 100.0
+    fun calculatePercentageReward(amount: Long, ratePercent: Double): Double =
+        calculatePercentageRewardDecimal(amount, ratePercent).toDouble()
+
+    internal fun calculatePercentageRewardDecimal(amount: Long, ratePercent: Double): BigDecimal {
+        if (amount <= 0L || !ratePercent.isFinite() || ratePercent <= 0.0) return BigDecimal.ZERO
+        return BigDecimal.valueOf(amount)
+            .multiply(BigDecimal.valueOf(ratePercent))
+            .movePointLeft(2)
     }
 
     fun calculateSpendPerUnitReward(
@@ -241,15 +250,18 @@ object CardRewardCalculator {
         unitsPerSpend: Double
     ): Double {
         if (amount <= 0L || spendUnit <= 0L || !unitsPerSpend.isFinite() || unitsPerSpend <= 0.0) return 0.0
-        val steps = floor(amount.toDouble() / spendUnit.toDouble())
-        return if (steps <= 0.0) 0.0 else steps * unitsPerSpend
+        val steps = amount / spendUnit
+        if (steps <= 0L) return 0.0
+        return BigDecimal.valueOf(steps)
+            .multiply(BigDecimal.valueOf(unitsPerSpend))
+            .toDouble()
     }
 
-    private fun applyRounding(value: Double, rounding: CardRewardRounding): Double {
-        if (!value.isFinite() || value <= 0.0) return 0.0
+    private fun applyRounding(value: BigDecimal, rounding: CardRewardRounding): Double {
+        if (value <= BigDecimal.ZERO) return 0.0
         return when (rounding) {
-            CardRewardRounding.ROUND -> value.roundToLong().toDouble()
-            CardRewardRounding.FLOOR -> floor(value)
+            CardRewardRounding.ROUND -> value.setScale(0, RoundingMode.HALF_UP).toDouble()
+            CardRewardRounding.FLOOR -> value.setScale(0, RoundingMode.FLOOR).toDouble()
         }
     }
 }

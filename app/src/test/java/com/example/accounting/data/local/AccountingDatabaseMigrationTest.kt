@@ -1,0 +1,279 @@
+package com.example.accounting.data.local
+
+import android.app.Application
+import android.content.Context
+import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
+import androidx.test.core.app.ApplicationProvider
+import com.example.accounting.data.local.entity.ManualRewardEntity
+import com.example.accounting.data.local.entity.StockHoldingEntity
+import kotlinx.coroutines.test.runTest
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class AccountingDatabaseMigrationTest {
+
+    private val createdDbNames = mutableListOf<String>()
+
+    @After
+    fun tearDown() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        createdDbNames.forEach { dbName ->
+            context.deleteDatabase(dbName)
+        }
+        createdDbNames.clear()
+    }
+
+    @Test
+    fun migrate1To15_preservesLegacyDataAndPassesRoomSchemaValidation() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_v1_to_v15_test.db"
+        createdDbNames.add(dbName)
+        context.deleteDatabase(dbName)
+
+        // 1. 建立與 v1 完全一致的 SQLite 資料庫並塞入舊版資料
+        createSqliteDbAtVersion(context, dbName, version = 1) { db ->
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `accounts` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `type` TEXT NOT NULL,
+                    `initialBalance` INTEGER NOT NULL,
+                    `iconKey` TEXT NOT NULL,
+                    `colorHex` INTEGER NOT NULL,
+                    `sortOrder` INTEGER NOT NULL,
+                    `createdAt` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `categories` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `type` TEXT NOT NULL,
+                    `iconKey` TEXT NOT NULL,
+                    `colorHex` INTEGER NOT NULL,
+                    `isDefault` INTEGER NOT NULL,
+                    `isLivingAllowance` INTEGER NOT NULL,
+                    `sortOrder` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_categories_type_name` ON `categories` (`type`, `name`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_categories_type_sortOrder` ON `categories` (`type`, `sortOrder`)")
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `transactions` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `type` TEXT NOT NULL,
+                    `amount` INTEGER NOT NULL,
+                    `accountId` INTEGER NOT NULL,
+                    `toAccountId` INTEGER,
+                    `categoryId` INTEGER,
+                    `timestamp` INTEGER NOT NULL,
+                    `yearMonth` INTEGER NOT NULL,
+                    `note` TEXT NOT NULL,
+                    `createdAt` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL,
+                    FOREIGN KEY(`accountId`) REFERENCES `accounts`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT,
+                    FOREIGN KEY(`toAccountId`) REFERENCES `accounts`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT,
+                    FOREIGN KEY(`categoryId`) REFERENCES `categories`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_yearMonth` ON `transactions` (`yearMonth`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_timestamp` ON `transactions` (`timestamp`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_type_yearMonth` ON `transactions` (`type`, `yearMonth`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_accountId` ON `transactions` (`accountId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_toAccountId` ON `transactions` (`toAccountId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_categoryId` ON `transactions` (`categoryId`)")
+
+            db.execSQL(
+                """
+                INSERT INTO `accounts` (`id`, `name`, `type`, `initialBalance`, `iconKey`, `colorHex`, `sortOrder`, `createdAt`)
+                VALUES (1, '現金錢包', 'CASH', 5000, 'cash', 4287273606, 0, 1700000000000)
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                INSERT INTO `categories` (`id`, `name`, `type`, `iconKey`, `colorHex`, `isDefault`, `isLivingAllowance`, `sortOrder`)
+                VALUES (1, '餐飲', 'EXPENSE', 'restaurant', 4287273606, 1, 0, 0)
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                INSERT INTO `transactions` (`id`, `type`, `amount`, `accountId`, `toAccountId`, `categoryId`, `timestamp`, `yearMonth`, `note`, `createdAt`, `updatedAt`)
+                VALUES (10, 'EXPENSE', 250, 1, NULL, 1, 1700000100000, 202311, 'v1 午餐', 1700000100000, 1700000100000)
+                """.trimIndent()
+            )
+        }
+
+        // 2. 以 Room v15 開啟，完整執行 MIGRATION_1_2 .. MIGRATION_14_15 並通過 Room 嚴格 schema 驗證
+        val migratedDb = Room.databaseBuilder(context, AccountingDatabase::class.java, dbName)
+            .addMigrations(*AccountingDatabase.ALL_MIGRATIONS)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val accounts = migratedDb.accountDao().getAllOnce()
+            assertEquals(1, accounts.size)
+            assertEquals("現金錢包", accounts.first().name)
+            assertEquals(5000L, accounts.first().initialBalance)
+            assertNull(accounts.first().bankCode)
+            assertFalse(accounts.first().isLocked)
+
+            val transactions = migratedDb.transactionDao().getAllOnce()
+            assertEquals(1, transactions.size)
+            val tx = transactions.first()
+            assertEquals(10L, tx.id)
+            assertEquals(250L, tx.amount)
+            assertEquals("v1 午餐", tx.note)
+            assertTrue(tx.isRewardEligible)
+            assertEquals(0L, tx.discountAmount)
+            assertEquals("", tx.discountLabel)
+            assertNull(tx.cardId)
+            assertNull(tx.subcategoryId)
+
+            // 確認後續版本新增的資料表皆可正常讀寫
+            val stockId = migratedDb.stockHoldingDao().insert(
+                StockHoldingEntity(
+                    symbol = "0050",
+                    resolvedSymbol = "0050.TW",
+                    name = "元大台灣50",
+                    shares = 51.0,
+                    averageCost = 91.98,
+                    lastPrice = 91.3,
+                    lotSharesSpec = "10, 20, 21"
+                )
+            )
+            assertTrue(stockId > 0L)
+            assertEquals("10, 20, 21", migratedDb.stockHoldingDao().getById(stockId)?.lotSharesSpec)
+
+            val rewardId = migratedDb.manualRewardDao().insert(
+                ManualRewardEntity(
+                    rewardType = CardRewardType.POINTS,
+                    rewardName = "LINE POINTS",
+                    amount = 88L,
+                    timestamp = 1700000200000L,
+                    yearMonth = 202311,
+                    note = "測試手動回饋"
+                )
+            )
+            assertTrue(rewardId > 0L)
+            assertEquals(1, migratedDb.manualRewardDao().getAllOnce().size)
+        } finally {
+            migratedDb.close()
+        }
+    }
+
+    @Test
+    fun migrate14To15_fromExportedSchema14_addsLotSharesSpecDefaultEmpty() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_v14_to_v15_test.db"
+        createdDbNames.add(dbName)
+        context.deleteDatabase(dbName)
+
+        // 從實際匯出的 Room 14.json 重建 v14 資料庫結構
+        val schema14Json = loadExportedSchemaJson(14)
+        createSqliteDbAtVersion(context, dbName, version = 14) { db ->
+            val databaseObj = JSONObject(schema14Json).getJSONObject("database")
+            val entities = databaseObj.getJSONArray("entities")
+            for (i in 0 until entities.length()) {
+                val entity = entities.getJSONObject(i)
+                val tableName = entity.getString("tableName")
+                val createSql = entity.getString("createSql").replace("\${TABLE_NAME}", tableName)
+                db.execSQL(createSql)
+                val indices = entity.optJSONArray("indices")
+                if (indices != null) {
+                    for (j in 0 until indices.length()) {
+                        val idxSql = indices.getJSONObject(j)
+                            .getString("createSql")
+                            .replace("\${TABLE_NAME}", tableName)
+                        db.execSQL(idxSql)
+                    }
+                }
+            }
+            // 插入一筆 v14 持股（尚未有 lotSharesSpec 欄位）
+            db.execSQL(
+                """
+                INSERT INTO `stock_holdings` (
+                    `id`, `symbol`, `resolvedSymbol`, `name`, `shares`, `averageCost`,
+                    `lastPrice`, `previousClose`, `currency`, `exchangeRateToTwd`,
+                    `marketValueAdjustmentTwd`, `pnlAdjustmentTwd`, `lastUpdatedAt`, `createdAt`
+                ) VALUES (
+                    7, '0056', '0056.TW', '元大高股息', 26.0, 55.04,
+                    46.5, 46.57, 'TWD', 1.0,
+                    0, 0, 1700000000000, 1700000000000
+                )
+                """.trimIndent()
+            )
+        }
+
+        val migratedDb = Room.databaseBuilder(context, AccountingDatabase::class.java, dbName)
+            .addMigrations(*AccountingDatabase.ALL_MIGRATIONS)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val holding = migratedDb.stockHoldingDao().getById(7L)
+            assertEquals("0056", holding?.symbol)
+            assertEquals(26.0, holding?.shares ?: 0.0, 0.0001)
+            assertEquals("", holding?.lotSharesSpec)
+        } finally {
+            migratedDb.close()
+        }
+    }
+
+    private fun createSqliteDbAtVersion(
+        context: Context,
+        dbName: String,
+        version: Int,
+        onCreateBlock: (SupportSQLiteDatabase) -> Unit
+    ) {
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbName)
+                .callback(object : SupportSQLiteOpenHelper.Callback(version) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        onCreateBlock(db)
+                    }
+
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build()
+        )
+        helper.writableDatabase.close()
+        helper.close()
+    }
+
+    private fun loadExportedSchemaJson(version: Int): String {
+        val relativePath = "com.example.accounting.data.local.AccountingDatabase/$version.json"
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val fromAssets = runCatching {
+            context.assets.open(relativePath).bufferedReader().use { it.readText() }
+        }.getOrNull()
+        if (fromAssets != null) return fromAssets
+
+        val candidates = listOf(
+            File("schemas/$relativePath"),
+            File("app/schemas/$relativePath")
+        )
+        return candidates.firstOrNull { it.exists() }?.readText()
+            ?: error("找不到 Room schema 檔案：$relativePath")
+    }
+}

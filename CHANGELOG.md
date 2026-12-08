@@ -4,6 +4,25 @@
 
 ## [Unreleased]
 
+## [1.0.9] - 2026-12-08
+
+### Added
+- **定期定額分批股數精準估值（資料庫 v15）**：`StockHoldingEntity` 新增 `lotSharesSpec`（`MIGRATION_14_15`），支援逐批無條件捨去市值與每批最低 NT$1 手續費計算，與各大台股券商 App 零股定期定額市值完全對齊。
+- **實驗性截圖自動辨識持股（Beta，預設關閉）**：新增純本機離線 ML Kit 中文 OCR（[`StockScreenshotOcrEngine.kt`](app/src/main/java/com/example/accounting/data/ocr/StockScreenshotOcrEngine.kt)、[`StockScreenshotParser.kt`](app/src/main/java/com/example/accounting/domain/ocr/StockScreenshotParser.kt)、[`StockOcrImportDialog.kt`](app/src/main/java/com/example/accounting/ui/account/StockOcrImportDialog.kt)），可於設定頁手動開啟 Beta 開關後上傳各家券商庫存截圖自動解析股票代碼、股數與成本（影像僅於本機處理、不上傳雲端，且不保證 100% 成功）。
+- **背景自動化排程與桌面小工具午夜換日**：新增 [`RecurringExpenseWorker.kt`](app/src/main/java/com/example/accounting/notification/RecurringExpenseWorker.kt)（12 小時檢查並補齊固定開支）、[`BackgroundSyncWorker.kt`](app/src/main/java/com/example/accounting/notification/BackgroundSyncWorker.kt)（網路條件下背景同步規則與範本）與 [`ExpenseWidgetProvider.kt`](app/src/main/java/com/example/accounting/widget/ExpenseWidgetProvider.kt) 每日 `00:00:05`（`Asia/Taipei`）自動換日刷新，並於開機廣播自動恢復排程。
+- **資料庫遷移與整合自動化測試**：新增 [`AccountingDatabaseMigrationTest.kt`](app/src/test/java/com/example/accounting/data/local/AccountingDatabaseMigrationTest.kt)（驗證完整 `v1 → v15` 與 `14.json → v15` 遷移）與 [`AccountingRepositoryIntegrationTest.kt`](app/src/test/java/com/example/accounting/data/repository/AccountingRepositoryIntegrationTest.kt)（驗證帳戶刪除轉帳保留、鎖定帳戶防護、固定開支漏月補帳、部分欄位報價更新、簽帳卡改綁同步與惡意溢位備份鉗制），單元＋整合測試總數提升至 96 項。
+
+### Security & Stability
+- **App 生物辨識鎖與防截圖全面強化**：[`MainActivity.kt`](app/src/main/java/com/example/accounting/MainActivity.kt) 在首次解鎖後保持主畫面掛載並以遮罩保護（解鎖不重設畫面）、透過 `onSaveInstanceState` 避免旋轉重問生物辨識、裝置無鎖屏密碼時自動解除鎖定並通知防止永久反鎖、啟用 App 鎖時強制套用 `FLAG_SECURE` 與 API 33+ `setRecentsScreenshotEnabled(false)`，並於呼叫 SAF 檔案選擇器時提供返回寬限期。
+- **加密備份升級與數值防溢位**：[`BackupCrypto.kt`](app/src/main/java/com/example/accounting/data/backup/BackupCrypto.kt) 密碼最低長度提高至 8 碼、PBKDF2 預設迭代提升至 `600,000`（向下相容舊版 `120,000` 備份檔）；[`FullBackupSerializer.kt`](app/src/main/java/com/example/accounting/data/backup/FullBackupSerializer.kt) 加入金額上限（NT$99,999,999,999）、持股數量與 UTF-8 大小上限，防止惡意 JSON 觸發 SQLite `SUM` 溢位。
+- **備份／匯出生命週期與覆寫安全**：[`SettingsViewModel.kt`](app/src/main/java/com/example/accounting/ui/settings/SettingsViewModel.kt) 接管備份匯出、解密還原與 CSV 匯出流程並改用 `openOutputStream(uri, "wt")` 截斷覆寫；[`AccountingApp.kt`](app/src/main/java/com/example/accounting/ui/navigation/AccountingApp.kt) 與 [`AddEditTransactionSheet.kt`](app/src/main/java/com/example/accounting/ui/components/AddEditTransactionSheet.kt) 表單與面板狀態改用 `rememberSaveable` 保存。
+- **Release 簽章強制防線與 CI 強化**：[`app/build.gradle.kts`](app/build.gradle.kts) 加入 `verifyReleaseSigningConfig` 防呆任務避免無正式 keystore 時誤簽 debug 憑證；[`.github/workflows/release.yml`](.github/workflows/release.yml) 缺密鑰立即失敗並於 `$RUNNER_TEMP` 建置後清除金鑰；[`.github/workflows/android-ci.yml`](.github/workflows/android-ci.yml) 新增 `lintDebug`（`abortOnError = true`）與 R8 Release 建置驗證。
+
+### Fixed
+- **刪除帳戶／信用卡不再破壞對方餘額**：刪除帳戶或信用卡時將涉及留存帳戶的跨帳戶轉帳（例如繳卡費）改寫為留存帳戶的單邊支出／收入並註記來源，避免對方餘額平白回升。
+- **刷卡回饋精度與鎖定帳戶原子性**：[`CardRewardCalculator.kt`](app/src/main/java/com/example/accounting/domain/calculator/CardRewardCalculator.kt) 全面改採 `BigDecimal` 計算修正浮點捨去少 1 元誤差；`saveTransaction`／`deleteTransaction` 全程包裹 `withTransaction` 並同時驗證新舊帳戶鎖定狀態，防止繞過鎖定。
+- **固定開支補帳、固定時區與背景更新併發安全**：自動固定開支支援補齊跨月遺漏期數；[`DateAndCurrencyUtils.kt`](app/src/main/java/com/example/accounting/domain/util/DateAndCurrencyUtils.kt) 固定基準時區為 `Asia/Taipei`；背景抓價改採 `updateMarketQuote` 部分欄位更新不覆寫使用者編輯；簽帳卡改綁銀行帳戶時同步更新固定開支扣款帳戶；台股整股最低手續費對齊 NT$20、ETN/TDR 套用 0.1% 證交稅，並支援 `GBp`/`ZAc`/`ILA` 次級幣別正規化與匯率失敗沿用保護。
+
 ## [1.0.8] - 2026-12-08
 
 ### Added

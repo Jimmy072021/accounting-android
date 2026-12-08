@@ -22,6 +22,7 @@ data class StockHoldingEntity(
     val exchangeRateToTwd: Double = 1.0, // 換算台幣匯率（台股為 1.0）
     val marketValueAdjustmentTwd: Long = 0L, // 券商市值校準微調（台幣，對齊定期定額／零股分筆捨去差額）
     val pnlAdjustmentTwd: Long = 0L,  // 券商損益校準微調（台幣，對齊零股／定期定額分批計算差額）
+    val lotSharesSpec: String = "",   // 分批零股股數明細（如 "4,4,4,4,5,5"，啟用時比照券商逐筆無條件捨去）
     val lastUpdatedAt: Long = 0L,     // 最後抓價時間戳
     val createdAt: Long = System.currentTimeMillis()
 )

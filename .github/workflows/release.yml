@@ -36,19 +36,24 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Decode Release Keystore (if configured)
+      - name: Decode Release Keystore (required)
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > release-keystore.jks
-            echo "KEYSTORE_PATH=release-keystore.jks" >> "$GITHUB_ENV"
-          else
-            echo "KEYSTORE_BASE64 secret not set; falling back to debug signing."
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Missing required release signing secrets (KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD). Aborting release to prevent debug-signed APK publication."
+            exit 1
           fi
+          KEYSTORE_FILE="$RUNNER_TEMP/release-keystore.jks"
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+          chmod 600 "$KEYSTORE_FILE"
+          echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
 
-      - name: Run unit tests
-        run: ./gradlew testDebugUnitTest --stacktrace
+      - name: Run unit tests & lint
+        run: ./gradlew testDebugUnitTest lintDebug --stacktrace
 
       - name: Build Release APK
         env:
@@ -56,6 +61,10 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew assembleRelease --stacktrace
+
+      - name: Cleanup keystore immediately after build
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release-keystore.jks"
 
       - name: Generate SHA-256 checksum
         run: |
@@ -71,7 +80,3 @@ jobs:
           files: |
             app/build/outputs/release-apk/*.apk
             app/build/outputs/release-apk/SHA256SUMS.txt
-
-      - name: Cleanup keystore
-        if: always()
-        run: rm -f release-keystore.jks

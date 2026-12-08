@@ -49,6 +49,9 @@ data class FullBackupSnapshot(
 object FullBackupSerializer {
 
     const val MAX_BACKUP_BYTES = 10 * 1024 * 1024 // 10 MB 匯入大小上限，防止 OOM
+    const val MAX_MONETARY_AMOUNT = 99_999_999_999L // 11 位數金額上限（999 億），防止 SQLite SUM() 64 位元溢位
+    const val MAX_STOCK_HOLDINGS = 500
+    private const val MAX_STOCK_NUMERIC = 100_000_000_000.0
     private const val MAX_JSON_DEPTH = 32          // JSON 巢狀層數上限，防止惡意檔案造成 StackOverflowError
     private const val MAX_NAME_LENGTH = 60
     private const val MAX_NOTE_LENGTH = 500
@@ -131,6 +134,7 @@ object FullBackupSerializer {
                     "exchangeRateToTwd" to stock.exchangeRateToTwd,
                     "marketValueAdjustmentTwd" to stock.marketValueAdjustmentTwd,
                     "pnlAdjustmentTwd" to stock.pnlAdjustmentTwd,
+                    "lotSharesSpec" to stock.lotSharesSpec,
                     "lastUpdatedAt" to stock.lastUpdatedAt,
                     "createdAt" to stock.createdAt
                 )
@@ -199,7 +203,9 @@ object FullBackupSerializer {
     }
 
     fun decode(rawJson: String): Result<FullBackupSnapshot> = runCatching {
-        require(rawJson.length <= MAX_BACKUP_BYTES) { "備份檔過大（超過 10 MB），請確認選擇正確的記帳備份檔" }
+        require(rawJson.toByteArray(Charsets.UTF_8).size <= MAX_BACKUP_BYTES) {
+            "備份檔過大（超過 10 MB），請確認選擇正確的記帳備份檔"
+        }
         val cleaned = rawJson.removePrefix("\uFEFF").trim()
         require(cleaned.isNotEmpty()) { "備份檔內容為空" }
 
@@ -221,7 +227,8 @@ object FullBackupSerializer {
                 type = runCatching { AccountType.valueOf(obj.stringOrDefault("type", "CASH")) }
                     .getOrDefault(AccountType.OTHER),
                 bankCode = obj.nullableString("bankCode")?.trim()?.take(12)?.ifEmpty { null },
-                initialBalance = obj.longOrDefault("initialBalance", 0L),
+                initialBalance = obj.longOrDefault("initialBalance", 0L)
+                    .coerceIn(-MAX_MONETARY_AMOUNT, MAX_MONETARY_AMOUNT),
                 iconKey = obj.stringOrDefault("iconKey", "wallet").trim().take(32).ifEmpty { "wallet" },
                 colorHex = obj.longOrDefault("colorHex", 0xFF8A9A86),
                 isLocked = obj.booleanOrDefault("isLocked", false),
@@ -313,7 +320,7 @@ object FullBackupSerializer {
                 bankCode = obj.nullableString("bankCode")?.trim()?.take(12)?.ifEmpty { null },
                 lastFourDigits = obj.stringOrDefault("lastFourDigits", "").filter { it.isDigit() }.take(4),
                 linkedAccountId = obj.longOrDefault("linkedAccountId", 0L),
-                creditLimit = obj.longOrDefault("creditLimit", 0L).coerceAtLeast(0L),
+                creditLimit = obj.longOrDefault("creditLimit", 0L).coerceIn(0L, MAX_MONETARY_AMOUNT),
                 colorHex = obj.longOrDefault("colorHex", 0xFF7B92A4),
                 rewardType = rewardType,
                 rewardRatePercent = safeRate,
@@ -330,12 +337,17 @@ object FullBackupSerializer {
             )
         }.filter { it.linkedAccountId > 0L }
 
-        val stockHoldings = root.objectList("stockHoldings").map { obj ->
-            val safeShares = obj.doubleOrDefault("shares", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
-            val safeAvgCost = obj.doubleOrDefault("averageCost", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
-            val safeLastPrice = obj.doubleOrDefault("lastPrice", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
-            val safePrevClose = obj.doubleOrDefault("previousClose", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
-            val safeRate = obj.doubleOrDefault("exchangeRateToTwd", 1.0).takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+        val stockHoldings = root.objectList("stockHoldings").take(MAX_STOCK_HOLDINGS).map { obj ->
+            val safeShares = obj.doubleOrDefault("shares", 0.0)
+                .takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(MAX_STOCK_NUMERIC) ?: 0.0
+            val safeAvgCost = obj.doubleOrDefault("averageCost", 0.0)
+                .takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(MAX_STOCK_NUMERIC) ?: 0.0
+            val safeLastPrice = obj.doubleOrDefault("lastPrice", 0.0)
+                .takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(MAX_STOCK_NUMERIC) ?: 0.0
+            val safePrevClose = obj.doubleOrDefault("previousClose", 0.0)
+                .takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(MAX_STOCK_NUMERIC) ?: 0.0
+            val safeRate = obj.doubleOrDefault("exchangeRateToTwd", 1.0)
+                .takeIf { it.isFinite() && it > 0.0 }?.coerceAtMost(10_000.0) ?: 1.0
             StockHoldingEntity(
                 id = obj.longOrDefault("id", 0L),
                 symbol = obj.stringOrDefault("symbol", "").trim().uppercase().take(MAX_SYMBOL_LENGTH),
@@ -347,8 +359,11 @@ object FullBackupSerializer {
                 previousClose = safePrevClose,
                 currency = obj.stringOrDefault("currency", "TWD").trim().uppercase().take(8).ifEmpty { "TWD" },
                 exchangeRateToTwd = safeRate,
-                marketValueAdjustmentTwd = obj.longOrDefault("marketValueAdjustmentTwd", 0L),
-                pnlAdjustmentTwd = obj.longOrDefault("pnlAdjustmentTwd", 0L),
+                marketValueAdjustmentTwd = obj.longOrDefault("marketValueAdjustmentTwd", 0L)
+                    .coerceIn(-MAX_MONETARY_AMOUNT, MAX_MONETARY_AMOUNT),
+                pnlAdjustmentTwd = obj.longOrDefault("pnlAdjustmentTwd", 0L)
+                    .coerceIn(-MAX_MONETARY_AMOUNT, MAX_MONETARY_AMOUNT),
+                lotSharesSpec = obj.stringOrDefault("lotSharesSpec", "").trim().take(2000),
                 lastUpdatedAt = obj.longOrDefault("lastUpdatedAt", 0L).coerceAtLeast(0L),
                 createdAt = obj.longOrDefault("createdAt", System.currentTimeMillis())
             )
@@ -358,7 +373,7 @@ object FullBackupSerializer {
             RecurringExpenseEntity(
                 id = obj.longOrDefault("id", 0L),
                 name = obj.stringOrDefault("name", "未命名固定開支").trim().take(MAX_NAME_LENGTH).ifEmpty { "未命名固定開支" },
-                amount = obj.longOrDefault("amount", 0L),
+                amount = obj.longOrDefault("amount", 0L).coerceIn(0L, MAX_MONETARY_AMOUNT),
                 billingDay = obj.intOrDefault("billingDay", 1).coerceIn(1, 31),
                 accountId = obj.longOrDefault("accountId", 0L),
                 cardId = obj.nullableLong("cardId"),
@@ -375,7 +390,7 @@ object FullBackupSerializer {
             val type = runCatching { TransactionType.valueOf(obj.stringOrDefault("type", "EXPENSE")) }
                 .getOrDefault(TransactionType.EXPENSE)
             val safeDiscount = if (type == TransactionType.EXPENSE) {
-                obj.longOrDefault("discountAmount", 0L).coerceAtLeast(0L)
+                obj.longOrDefault("discountAmount", 0L).coerceIn(0L, MAX_MONETARY_AMOUNT)
             } else {
                 0L
             }
@@ -387,7 +402,7 @@ object FullBackupSerializer {
             TransactionEntity(
                 id = obj.longOrDefault("id", 0L),
                 type = type,
-                amount = obj.longOrDefault("amount", 0L).coerceAtLeast(0L),
+                amount = obj.longOrDefault("amount", 0L).coerceIn(0L, MAX_MONETARY_AMOUNT),
                 accountId = obj.longOrDefault("accountId", 0L),
                 toAccountId = obj.nullableLong("toAccountId"),
                 categoryId = obj.nullableLong("categoryId"),

@@ -71,4 +71,127 @@ class StockValuationPrecisionTest {
         // (91.57 - 91.0) * 51 = 29.07 -> 四捨五入 29
         assertEquals(29L, valuation.dailyPnlTwd)
     }
+
+    @Test
+    fun `taiwan per-lot shares calculation aligns brokerage rounding across price changes`() {
+        // 模擬 0056 分 6 筆定期定額（4, 4, 4, 4, 5, 5，共 26 股）：
+        // 股價 46.50 時：4*46.5=186 (x4=744), 5*46.5=232.5->232 (x2=464)，合計 1,208（比 26*46.5=1,209 少 1 元）
+        val at4650 = StockValuationCalculator.evaluate(
+            StockHoldingEntity(
+                symbol = "0056",
+                resolvedSymbol = "0056.TW",
+                name = "元大高股息",
+                shares = 26.0,
+                averageCost = 1_431.0 / 26.0,
+                lastPrice = 46.50,
+                currency = "TWD",
+                exchangeRateToTwd = 1.0,
+                lotSharesSpec = "4, 4, 4, 4, 5, 5"
+            )
+        )
+        assertEquals(1_208L, at4650.marketValueTwd)
+        assertEquals(6, at4650.lotCount)
+        assertEquals(6L, at4650.estimatedSellFeeTwd)
+
+        // 股價變為 46.57 時：4*46.57=186.28->186 (x4=744), 5*46.57=232.85->232 (x2=464)，合計仍精準為 1,208
+        val at4657 = StockValuationCalculator.evaluate(
+            at4650.holding.copy(lastPrice = 46.57)
+        )
+        assertEquals(1_208L, at4657.marketValueTwd)
+        assertEquals(6, at4657.lotCount)
+
+        // 若分批加總與總股數不符，安全回退為總股數公式避免異常市值
+        val mismatched = StockValuationCalculator.evaluate(
+            at4650.holding.copy(shares = 30.0)
+        )
+        assertEquals(0, mismatched.lotCount)
+        assertEquals(1_395L, mismatched.marketValueTwd)
+    }
+
+    @Test
+    fun `d7 whole-lot uses NT20 minimum sell fee while odd-lot uses NT1`() {
+        // 整股（1000 股）市值 10,000 元：10,000 * 0.001425 = 14.25 -> 最低手續費 NT$20
+        val (wholeLotFee, _) = StockValuationCalculator.estimateTaiwanSellCosts(
+            symbol = "2330",
+            currency = "TWD",
+            marketValueTwd = 10_000L,
+            shares = 1_000.0
+        )
+        assertEquals(20L, wholeLotFee)
+
+        // 零股（100 股）市值 1,000 元：1,000 * 0.001425 = 1.425 -> 最低手續費 NT$1
+        val (oddLotFee, _) = StockValuationCalculator.estimateTaiwanSellCosts(
+            symbol = "2330",
+            currency = "TWD",
+            marketValueTwd = 1_000L,
+            shares = 100.0
+        )
+        assertEquals(1L, oddLotFee)
+    }
+
+    @Test
+    fun `d7 ETN and TDR apply 0_1 percent reduced securities transaction tax`() {
+        // ETN (02xxxx) 與 TDR (91xxxx) 均適用 0.1% 證交稅（100,000 -> 100 元）
+        val (_, etnTax) = StockValuationCalculator.estimateTaiwanSellCosts(
+            symbol = "020038",
+            currency = "TWD",
+            marketValueTwd = 100_000L,
+            shares = 1_000.0
+        )
+        assertEquals(100L, etnTax)
+
+        val (_, tdrTax) = StockValuationCalculator.estimateTaiwanSellCosts(
+            symbol = "910322",
+            currency = "TWD",
+            marketValueTwd = 100_000L,
+            shares = 1_000.0
+        )
+        assertEquals(100L, tdrTax)
+
+        // 一般個股維持 0.3%（100,000 -> 300 元）
+        val (_, stockTax) = StockValuationCalculator.estimateTaiwanSellCosts(
+            symbol = "2330",
+            currency = "TWD",
+            marketValueTwd = 100_000L,
+            shares = 1_000.0
+        )
+        assertEquals(300L, stockTax)
+    }
+
+    @Test
+    fun `d8 normalizeSubUnitQuote converts GBp ZAc ILA by dividing by 100`() {
+        val (gbpPrice, gbpPrev, gbpCur) = com.example.accounting.data.remote.StockPriceService.normalizeSubUnitQuote(
+            price = 8450.0,
+            previousClose = 8400.0,
+            rawCurrency = "GBp"
+        )
+        assertEquals(84.5, gbpPrice, 0.0001)
+        assertEquals(84.0, gbpPrev, 0.0001)
+        assertEquals("GBP", gbpCur)
+
+        val (zarPrice, _, zarCur) = com.example.accounting.data.remote.StockPriceService.normalizeSubUnitQuote(
+            price = 12500.0,
+            previousClose = 12400.0,
+            rawCurrency = "ZAc"
+        )
+        assertEquals(125.0, zarPrice, 0.0001)
+        assertEquals("ZAR", zarCur)
+
+        val (ilsPrice, _, ilsCur) = com.example.accounting.data.remote.StockPriceService.normalizeSubUnitQuote(
+            price = 320.0,
+            previousClose = 310.0,
+            rawCurrency = "ILA"
+        )
+        assertEquals(3.2, ilsPrice, 0.0001)
+        assertEquals("ILS", ilsCur)
+
+        // 一般主要幣別 GBP 不應被除以 100
+        val (majorPrice, _, majorCur) = com.example.accounting.data.remote.StockPriceService.normalizeSubUnitQuote(
+            price = 84.5,
+            previousClose = 84.0,
+            rawCurrency = "GBP"
+        )
+        assertEquals(84.5, majorPrice, 0.0001)
+        assertEquals("GBP", majorCur)
+    }
 }

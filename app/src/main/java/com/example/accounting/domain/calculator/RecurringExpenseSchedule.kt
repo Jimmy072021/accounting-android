@@ -19,6 +19,8 @@ data class RecurringExpenseSummary(
  */
 object RecurringExpenseSchedule {
 
+    private const val MAX_CATCH_UP_MONTHS = 24
+
     /**
      * 取得指定月份的實際扣款日期（若設定 31 日而當月僅 28/30 天，則自動取該月最後一天）。
      */
@@ -28,15 +30,49 @@ object RecurringExpenseSchedule {
     }
 
     /**
-     * 判斷此固定開支在 [today] 當月是否已達扣款日且尚未自動入帳。
+     * 列出截至 [today] 止所有到期且尚未入帳的月份（含先前錯過的月份，由舊至新排序）。
+     * 若從未入帳（lastPostedYearMonth <= 0），僅檢查當月避免歷史回溯。
      */
-    fun isDueForAutoPost(item: RecurringExpenseEntity, today: LocalDate): Boolean {
-        if (!item.isActive || !item.autoRecord) return false
+    fun dueYearMonthsForAutoPost(item: RecurringExpenseEntity, today: LocalDate): List<YearMonth> {
+        if (!item.isActive || !item.autoRecord) return emptyList()
         val currentYm = YearMonth.from(today)
-        if (item.lastPostedYearMonth >= currentYm.toYearMonthInt()) return false
-        val dueDate = effectiveBillingDate(currentYm, item.billingDay)
-        return !today.isBefore(dueDate)
+        val currentYmInt = currentYm.toYearMonthInt()
+        if (item.lastPostedYearMonth >= currentYmInt) return emptyList()
+
+        if (item.lastPostedYearMonth <= 0) {
+            val dueDate = effectiveBillingDate(currentYm, item.billingDay)
+            return if (!today.isBefore(dueDate)) listOf(currentYm) else emptyList()
+        }
+
+        val lastYear = item.lastPostedYearMonth / 100
+        val lastMonth = item.lastPostedYearMonth % 100
+        if (lastYear !in 1970..2100 || lastMonth !in 1..12) {
+            val dueDate = effectiveBillingDate(currentYm, item.billingDay)
+            return if (!today.isBefore(dueDate)) listOf(currentYm) else emptyList()
+        }
+
+        val earliestAllowed = currentYm.minusMonths((MAX_CATCH_UP_MONTHS - 1).toLong())
+        var cursor = YearMonth.of(lastYear, lastMonth).plusMonths(1)
+        if (cursor.isBefore(earliestAllowed)) {
+            cursor = earliestAllowed
+        }
+
+        val dueMonths = mutableListOf<YearMonth>()
+        while (!cursor.isAfter(currentYm)) {
+            val dueDate = effectiveBillingDate(cursor, item.billingDay)
+            if (!today.isBefore(dueDate)) {
+                dueMonths.add(cursor)
+            }
+            cursor = cursor.plusMonths(1)
+        }
+        return dueMonths
     }
+
+    /**
+     * 判斷此固定開支截至 [today] 是否有任何到期且尚未自動入帳的月份。
+     */
+    fun isDueForAutoPost(item: RecurringExpenseEntity, today: LocalDate): Boolean =
+        dueYearMonthsForAutoPost(item, today).isNotEmpty()
 
     /**
      * 計算距離下次扣款還有幾天（若本月已入帳或今日已過扣款日，則計算下個月扣款日）。

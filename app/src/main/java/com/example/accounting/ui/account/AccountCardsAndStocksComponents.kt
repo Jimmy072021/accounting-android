@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Balance
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
@@ -31,6 +32,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -372,6 +374,9 @@ internal fun AccountCard(
 internal fun StockPortfolioSummaryCard(
     portfolio: StockPortfolioSummary,
     isRefreshing: Boolean,
+    showScreenshotOcr: Boolean,
+    isScanningOcr: Boolean,
+    onScanScreenshot: () -> Unit,
     onRefreshAll: () -> Unit,
     onAddStock: () -> Unit
 ) {
@@ -403,39 +408,76 @@ internal fun StockPortfolioSummaryCard(
                 }
 
                 Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(ext.headerBackground)
-                        .clickable(enabled = !isRefreshing) {
-                            if (portfolio.items.isEmpty()) onAddStock() else onRefreshAll()
-                        }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (isRefreshing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 2.dp,
+                    if (showScreenshotOcr) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(ext.sageLight)
+                                .clickable(enabled = !isScanningOcr && !isRefreshing, onClick = onScanScreenshot)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (isScanningOcr) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(13.dp),
+                                    strokeWidth = 2.dp,
+                                    color = ext.sageDark
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.DocumentScanner,
+                                    contentDescription = "截圖辨識匯入持股（測試版）",
+                                    tint = ext.sageDark,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (isScanningOcr) "辨識中" else "截圖辨識",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = ext.sageDark
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(ext.headerBackground)
+                            .clickable(enabled = !isRefreshing && !isScanningOcr) {
+                                if (portfolio.items.isEmpty()) onAddStock() else onRefreshAll()
+                            }
+                            .padding(horizontal = 11.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isRefreshing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (portfolio.items.isEmpty()) Icons.Rounded.Add else Icons.Rounded.Refresh,
+                                contentDescription = "更新現價",
+                                tint = Color.White,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = when {
+                                isRefreshing -> "更新中"
+                                portfolio.items.isEmpty() -> if (showScreenshotOcr) "新增" else "新增持股"
+                                else -> if (showScreenshotOcr) "更新現價" else "一鍵更新現價"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
                             color = Color.White
                         )
-                    } else {
-                        Icon(
-                            imageVector = if (portfolio.items.isEmpty()) Icons.Rounded.Add else Icons.Rounded.Refresh,
-                            contentDescription = "更新現價",
-                            tint = Color.White,
-                            modifier = Modifier.size(15.dp)
-                        )
                     }
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = when {
-                            isRefreshing -> "更新中..."
-                            portfolio.items.isEmpty() -> "新增持股"
-                            else -> "一鍵更新現價"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White
-                    )
                 }
             }
 
@@ -636,6 +678,9 @@ internal fun StockHoldingCard(
                         if (valuation.estimatedSellCostTwd > 0L) {
                             append(" · 稅費 ${DateAndCurrencyUtils.formatAmount(valuation.estimatedSellCostTwd)}")
                         }
+                        if (valuation.lotCount >= 2) {
+                            append(" · 分批 ${valuation.lotCount} 筆")
+                        }
                         if (valuation.marketValueAdjustmentTwd != 0L || valuation.pnlAdjustmentTwd != 0L) {
                             append(" · 已校準")
                         }
@@ -709,7 +754,12 @@ internal fun StockHoldingCard(
 }
 
 @Composable
-internal fun EmptyStockCard(onAddStock: () -> Unit) {
+internal fun EmptyStockCard(
+    showScreenshotOcr: Boolean,
+    isScanningOcr: Boolean,
+    onScanScreenshot: () -> Unit,
+    onAddStock: () -> Unit
+) {
     val ext = AccountingTheme.extendedColors
     Surface(
         shape = RoundedCornerShape(22.dp),
@@ -729,24 +779,46 @@ internal fun EmptyStockCard(onAddStock: () -> Unit) {
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "輸入台股（如 2330、0050、00878）或美股代碼（如 AAPL），自動抓取即時現價並計入總資產",
+                text = if (showScreenshotOcr) {
+                    "輸入台股（如 2330、0050、00878）或美股代碼，或試用本機離線截圖辨識（測試版，不一定成功）"
+                } else {
+                    "輸入台股（如 2330、0050、00878）或美股代碼（如 AAPL），自動抓取即時現價並計入總資產"
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.height(14.dp))
-            Button(
-                onClick = onAddStock,
-                shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(containerColor = ext.headerBackground)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("新增第一筆持股", color = Color.White)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (showScreenshotOcr) {
+                    OutlinedButton(
+                        onClick = onScanScreenshot,
+                        enabled = !isScanningOcr,
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DocumentScanner,
+                            contentDescription = null,
+                            tint = ext.sageDark,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(if (isScanningOcr) "辨識中..." else "截圖辨識（測試版）", color = ext.sageDark)
+                    }
+                }
+                Button(
+                    onClick = onAddStock,
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(containerColor = ext.headerBackground)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(if (showScreenshotOcr) "手動新增" else "新增第一筆持股", color = Color.White)
+                }
             }
         }
     }

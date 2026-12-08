@@ -93,4 +93,41 @@ class RecurringExpenseScheduleTest {
         assertEquals(539L * 12L, summary.annualTotal)
         assertEquals(1, summary.postedThisMonthCount)
     }
+
+    @Test
+    fun dueYearMonthsForAutoPost_catchesUpMissedMonthsAndRespectsBillingDay() {
+        val item = RecurringExpenseEntity(
+            id = 1L,
+            name = "房租",
+            amount = 12_000L,
+            billingDay = 10,
+            accountId = 1L,
+            isActive = true,
+            autoRecord = true,
+            lastPostedYearMonth = 202608
+        )
+
+        // 11/05 尚未到本月 10 號，應先補齊 9 月與 10 月
+        assertEquals(
+            listOf(YearMonth.of(2026, 9), YearMonth.of(2026, 10)),
+            RecurringExpenseSchedule.dueYearMonthsForAutoPost(item, LocalDate.of(2026, 11, 5))
+        )
+
+        // 11/10 已達本月扣款日，應補齊 9、10、11 月
+        assertEquals(
+            listOf(YearMonth.of(2026, 9), YearMonth.of(2026, 10), YearMonth.of(2026, 11)),
+            RecurringExpenseSchedule.dueYearMonthsForAutoPost(item, LocalDate.of(2026, 11, 10))
+        )
+
+        // 從未入帳過的新項目（lastPostedYearMonth == 0）僅入帳當月，避免回溯歷史月份
+        val brandNew = item.copy(lastPostedYearMonth = 0)
+        assertEquals(
+            listOf(YearMonth.of(2026, 11)),
+            RecurringExpenseSchedule.dueYearMonthsForAutoPost(brandNew, LocalDate.of(2026, 11, 10))
+        )
+        assertEquals(
+            emptyList<YearMonth>(),
+            RecurringExpenseSchedule.dueYearMonthsForAutoPost(brandNew, LocalDate.of(2026, 11, 5))
+        )
+    }
 }

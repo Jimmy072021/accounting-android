@@ -224,11 +224,21 @@ interface TransactionDao {
     @Query("UPDATE transactions SET accountId = :newAccountId, updatedAt = :updatedAt WHERE cardId = :cardId AND type = 'EXPENSE' AND accountId != :newAccountId")
     suspend fun reassignCardExpenseAccount(cardId: Long, newAccountId: Long, updatedAt: Long): Int
 
+    @Query("UPDATE transactions SET isRewardEligible = :isRewardEligible, updatedAt = :updatedAt WHERE id = :transactionId")
+    suspend fun updateRewardEligible(transactionId: Long, isRewardEligible: Boolean, updatedAt: Long)
+
+    @Query("SELECT * FROM transactions WHERE type = 'TRANSFER' AND (accountId = :accountId OR toAccountId = :accountId)")
+    suspend fun getTransfersInvolvingAccountOnce(accountId: Long): List<TransactionEntity>
+
     @Query("DELETE FROM transactions WHERE accountId = :accountId OR toAccountId = :accountId")
     suspend fun deleteByAccountId(accountId: Long)
 
     @Query("SELECT * FROM transactions WHERE id = :id")
     suspend fun getById(id: Long): TransactionEntity?
+
+    @Transaction
+    @Query("SELECT * FROM transactions WHERE id = :id")
+    suspend fun getWithDetailsByIdOnce(id: Long): TransactionWithDetails?
 
     @Query("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE yearMonth = :yearMonth AND type = 'EXPENSE'")
     suspend fun getMonthlyExpenseOnce(yearMonth: Int): Long

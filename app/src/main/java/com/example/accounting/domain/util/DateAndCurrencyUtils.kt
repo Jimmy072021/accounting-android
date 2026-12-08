@@ -10,32 +10,37 @@ import kotlin.math.abs
 
 object DateAndCurrencyUtils {
 
+    /** 固定記帳基準時區（Asia/Taipei），避免出國跨時區時月統計與交易月份漂移。 */
+    val ACCOUNTING_ZONE_ID: ZoneId = ZoneId.of("Asia/Taipei")
+
     private val dateHeaderFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日")
     private val fullDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy/MM/dd")
     private val csvDateTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
     private val shortTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
 
-    fun currentYearMonth(): YearMonth = YearMonth.now()
+    fun currentDate(zoneId: ZoneId = ACCOUNTING_ZONE_ID): LocalDate = LocalDate.now(zoneId)
+
+    fun currentYearMonth(zoneId: ZoneId = ACCOUNTING_ZONE_ID): YearMonth = YearMonth.now(zoneId)
 
     fun YearMonth.toYearMonthInt(): Int = year * 100 + monthValue
 
     fun Int.toYearMonth(): YearMonth = YearMonth.of(this / 100, this % 100)
 
-    fun timestampToYearMonthInt(timestamp: Long, zoneId: ZoneId = ZoneId.systemDefault()): Int {
+    fun timestampToYearMonthInt(timestamp: Long, zoneId: ZoneId = ACCOUNTING_ZONE_ID): Int {
         val date = Instant.ofEpochMilli(timestamp).atZone(zoneId).toLocalDate()
         return date.year * 100 + date.monthValue
     }
 
-    fun timestampToLocalDate(timestamp: Long, zoneId: ZoneId = ZoneId.systemDefault()): LocalDate {
+    fun timestampToLocalDate(timestamp: Long, zoneId: ZoneId = ACCOUNTING_ZONE_ID): LocalDate {
         return Instant.ofEpochMilli(timestamp).atZone(zoneId).toLocalDate()
     }
 
-    fun localDateToTimestamp(date: LocalDate, zoneId: ZoneId = ZoneId.systemDefault()): Long {
+    fun localDateToTimestamp(date: LocalDate, zoneId: ZoneId = ACCOUNTING_ZONE_ID): Long {
         return date.atTime(12, 0).atZone(zoneId).toInstant().toEpochMilli()
     }
 
     fun formatMonthChip(yearMonth: YearMonth): String {
-        val currentYear = YearMonth.now().year
+        val currentYear = currentYearMonth().year
         return if (yearMonth.year == currentYear) {
             "${yearMonth.monthValue}月"
         } else {
@@ -47,8 +52,7 @@ object DateAndCurrencyUtils {
         return "${yearMonth.year}年 ${yearMonth.monthValue}月"
     }
 
-    fun formatDateGroupHeader(date: LocalDate): String {
-        val today = LocalDate.now()
+    fun formatDateGroupHeader(date: LocalDate, today: LocalDate = currentDate()): String {
         val weekDay = when (date.dayOfWeek.value) {
             1 -> "週一"
             2 -> "週二"
@@ -70,11 +74,11 @@ object DateAndCurrencyUtils {
         return timestampToLocalDate(timestamp).format(fullDateFormatter)
     }
 
-    fun formatCsvDateTime(timestamp: Long, zoneId: ZoneId = ZoneId.systemDefault()): String {
+    fun formatCsvDateTime(timestamp: Long, zoneId: ZoneId = ACCOUNTING_ZONE_ID): String {
         return Instant.ofEpochMilli(timestamp).atZone(zoneId).format(csvDateTimeFormatter)
     }
 
-    fun formatTimeShort(timestamp: Long, zoneId: ZoneId = ZoneId.systemDefault()): String {
+    fun formatTimeShort(timestamp: Long, zoneId: ZoneId = ACCOUNTING_ZONE_ID): String {
         return Instant.ofEpochMilli(timestamp).atZone(zoneId).format(shortTimeFormatter)
     }
 

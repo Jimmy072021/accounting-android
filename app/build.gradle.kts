@@ -20,6 +20,22 @@ fun signingProp(propKey: String, envKey: String): String? =
     System.getenv(envKey)?.takeIf { it.isNotBlank() }
         ?: keystoreProperties.getProperty(propKey)?.takeIf { it.isNotBlank() }
 
+val releaseStorePath = signingProp("storeFile", "KEYSTORE_PATH")
+val releaseStorePassword = signingProp("storePassword", "KEYSTORE_PASSWORD")
+val releaseKeyAlias = signingProp("keyAlias", "KEY_ALIAS")
+val releaseKeyPassword = signingProp("keyPassword", "KEY_PASSWORD")
+val resolvedReleaseStoreFile = releaseStorePath?.let { path ->
+    val direct = File(path)
+    if (direct.isAbsolute) direct else rootProject.file(path)
+}
+val hasReleaseSigning = resolvedReleaseStoreFile != null &&
+    resolvedReleaseStoreFile.exists() &&
+    !releaseStorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank()
+val allowDebugReleaseSigning =
+    (project.findProperty("allowDebugReleaseSigning")?.toString()?.toBooleanStrictOrNull() == true)
+
 android {
     namespace = "com.example.accounting"
     compileSdk {
@@ -31,26 +47,16 @@ android {
         applicationId = "com.example.accounting"
         minSdk = 24
         targetSdk = 37
-        versionCode = 9
-        versionName = "1.0.8"
+        versionCode = 10
+        versionName = "1.0.9"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
-    val releaseStorePath = signingProp("storeFile", "KEYSTORE_PATH")
-    val releaseStorePassword = signingProp("storePassword", "KEYSTORE_PASSWORD")
-    val releaseKeyAlias = signingProp("keyAlias", "KEY_ALIAS")
-    val releaseKeyPassword = signingProp("keyPassword", "KEY_PASSWORD")
-    val hasReleaseSigning = !releaseStorePath.isNullOrBlank() &&
-        !releaseStorePassword.isNullOrBlank() &&
-        !releaseKeyAlias.isNullOrBlank() &&
-        !releaseKeyPassword.isNullOrBlank() &&
-        rootProject.file(releaseStorePath).exists()
-
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {
-                storeFile = rootProject.file(releaseStorePath)
+                storeFile = resolvedReleaseStoreFile
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
@@ -66,10 +72,10 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "src/main/keepRules/rules.keep"
             )
-            signingConfig = if (hasReleaseSigning) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            signingConfig = when {
+                hasReleaseSigning -> signingConfigs.getByName("release")
+                allowDebugReleaseSigning -> signingConfigs.getByName("debug")
+                else -> null
             }
         }
     }
@@ -83,6 +89,55 @@ android {
         targetCompatibility = JavaVersion.VERSION_11
         isCoreLibraryDesugaringEnabled = true
     }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+
+    lint {
+        abortOnError = true
+        checkReleaseBuilds = false
+        warningsAsErrors = false
+        disable += setOf(
+            "GradleDependency",
+            "NewerVersionAvailable",
+            "AndroidGradlePluginVersion"
+        )
+    }
+
+    sourceSets {
+        getByName("test") {
+            assets.srcDirs("$projectDir/schemas")
+        }
+    }
+}
+
+abstract class VerifyReleaseSigningConfigTask : DefaultTask() {
+    @get:Input
+    abstract val configured: Property<Boolean>
+
+    @get:Input
+    abstract val allowFallback: Property<Boolean>
+
+    @TaskAction
+    fun verify() {
+        if (!configured.get() && !allowFallback.get()) {
+            throw GradleException(
+                "Release 建置缺少正式簽章設定（keystore.properties 或 KEYSTORE_* 環境變數），" +
+                    "已中止建置以避免產出 debug 簽章 APK 導致已安裝用戶無法覆蓋更新。" +
+                    "若僅為本機或 CI 的 R8 建置驗證，請明確加上 -PallowDebugReleaseSigning=true。"
+            )
+        }
+    }
+}
+
+val verifyReleaseSigningTask = tasks.register<VerifyReleaseSigningConfigTask>("verifyReleaseSigningConfig") {
+    configured.set(hasReleaseSigning)
+    allowFallback.set(allowDebugReleaseSigning)
+}
+
+tasks.matching { it.name == "assembleRelease" || it.name == "bundleRelease" }.configureEach {
+    dependsOn(verifyReleaseSigningTask)
 }
 
 abstract class PackageNamedReleaseApkTask : DefaultTask() {
@@ -158,10 +213,15 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.biometric)
+    implementation(libs.mlkit.text.recognition.chinese)
 
     coreLibraryDesugaring(libs.desugar.jdk.libs)
 
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.androidx.room.testing)
+    testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
 }

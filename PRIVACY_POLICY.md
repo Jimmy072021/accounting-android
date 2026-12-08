@@ -25,6 +25,7 @@
 1. **公開股價與匯率查詢**：連線至臺灣證券交易所（`mis.twse.com.tw`）及 Yahoo Finance（`query1.finance.yahoo.com`、`query2.finance.yahoo.com`），僅傳送您查詢或持有的股票代碼／幣別代碼以取得公開報價與匯率。
 2. **公開信用卡規則檔單向同步**：連線至 GitHub 公開靜態檔主機（`raw.githubusercontent.com`、`gist.githubusercontent.com`），單向下載公開的「信用卡不回饋規則」與「各銀行卡片回饋範本」JSON 檔案（單檔上限 256 KB，且停用 HTTP 重新導向）。
 3. **公開版本更新檢查**：當啟用「新版本更新推播」或手動點擊「立即檢查更新」時，單向連線至 GitHub Releases 公開介面（`api.github.com`、`github.com`）查詢最新正式版本號與 APK 下載連結（回應上限 512 KB，停用 HTTP 重新導向）。
+4. **股票截圖本機離線辨識（Google ML Kit）**：透過 Android 系統相片選擇器（`PickVisualMedia`，不需索取完整相簿權限）選取的券商截圖，全程在手機本機記憶體中執行文字辨識，**絕不會將圖片上傳至任何外部伺服器**；首次啟用時可能由 Google Play 服務自動下載離線中文辨識模型。
 
 上述連線**絕不會**傳送您的持股股數、買入成本、帳戶餘額、交易明細或任何個人識別資訊。惟依網際網路通訊特性，您的裝置 IP 位址與標準連線標頭將依各第三方服務之隱私權政策由其伺服器接收。若您於設定中手動填入自訂之第三方 GitHub 規則網址，請自行確認來源安全性。
 

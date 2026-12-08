@@ -10,10 +10,13 @@ import com.example.accounting.data.local.entity.SubcategoryEntity
 import com.example.accounting.data.local.entity.TransactionEntity
 import com.example.accounting.data.local.model.AccountWithBalance
 import com.example.accounting.data.local.model.PaymentCardWithStats
+import com.example.accounting.data.local.model.TransactionWithDetails
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.domain.util.DateAndCurrencyUtils.toYearMonthInt
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -31,6 +34,24 @@ class TransactionEditorViewModel(
 ) : ViewModel() {
 
     private val repository = appContainer.repository
+
+    private val _editingTransaction = MutableStateFlow<TransactionWithDetails?>(null)
+    val editingTransaction: StateFlow<TransactionWithDetails?> = _editingTransaction.asStateFlow()
+
+    fun setEditingTransaction(tx: TransactionWithDetails?) {
+        _editingTransaction.value = tx
+    }
+
+    fun restoreEditingTransactionByIdIfNeeded(transactionId: Long?) {
+        if (transactionId == null) {
+            _editingTransaction.value = null
+            return
+        }
+        if (_editingTransaction.value?.transaction?.id == transactionId) return
+        viewModelScope.launch {
+            _editingTransaction.value = repository.getTransactionWithDetailsByIdOnce(transactionId)
+        }
+    }
 
     val options: StateFlow<TransactionEditorOptions> = combine(
         repository.observeAccountsWithBalance(),

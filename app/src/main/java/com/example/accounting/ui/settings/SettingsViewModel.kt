@@ -1,8 +1,12 @@
 package com.example.accounting.ui.settings
 
+import android.content.ContentResolver
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.accounting.AppContainer
+import com.example.accounting.data.backup.BackupCrypto
+import com.example.accounting.data.backup.FullBackupSerializer
 import com.example.accounting.data.backup.FullBackupSnapshot
 import com.example.accounting.data.local.CategoryType
 import com.example.accounting.data.local.entity.CategoryEntity
@@ -10,18 +14,31 @@ import com.example.accounting.data.local.entity.SubcategoryEntity
 import com.example.accounting.domain.calculator.StockPortfolioSummary
 import com.example.accounting.security.NavBarAutoHideOption
 import com.example.accounting.widget.WidgetTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+
+data class BackupTransferState(
+    val pendingEncryptedBackupRaw: String? = null,
+    val decryptErrorMessage: String? = null,
+    val isDecryptingBackup: Boolean = false,
+    val pendingRestoreBackup: FullBackupSnapshot? = null
+)
 
 data class SettingsUiState(
     val selectedTheme: WidgetTheme = WidgetTheme.SAGE,
     val screenPrivacyEnabled: Boolean = false,
     val appLockEnabled: Boolean = false,
     val navBarAutoHideOption: NavBarAutoHideOption = NavBarAutoHideOption.DEFAULT,
+    val stockOcrBetaEnabled: Boolean = false,
     val selectedCategoryType: CategoryType = CategoryType.EXPENSE,
     val expenseCategories: List<CategoryEntity> = emptyList(),
     val incomeCategories: List<CategoryEntity> = emptyList(),
@@ -36,6 +53,11 @@ class SettingsViewModel(
     private val repository = appContainer.repository
     private val selectedTypeFlow = MutableStateFlow(CategoryType.EXPENSE)
     private val feedbackMessageFlow = MutableStateFlow<String?>(null)
+    private val _backupTransferState = MutableStateFlow(BackupTransferState())
+    val backupTransferState: StateFlow<BackupTransferState> = _backupTransferState.asStateFlow()
+
+    @Volatile
+    private var pendingExportPassword: String? = null
 
     private val categoriesFlow = combine(
         repository.observeCategories(CategoryType.EXPENSE),
@@ -49,13 +71,15 @@ class SettingsViewModel(
         appContainer.selectedTheme,
         appContainer.screenPrivacyEnabled,
         appContainer.appLockEnabled,
-        appContainer.navBarAutoHideOption
-    ) { selectedTheme, screenPrivacy, appLock, navBarAutoHide ->
+        appContainer.navBarAutoHideOption,
+        appContainer.stockOcrBetaEnabled
+    ) { selectedTheme, screenPrivacy, appLock, navBarAutoHide, stockOcrBeta ->
         SettingsPrefsSnapshot(
             selectedTheme = selectedTheme,
             screenPrivacyEnabled = screenPrivacy,
             appLockEnabled = appLock,
-            navBarAutoHideOption = navBarAutoHide
+            navBarAutoHideOption = navBarAutoHide,
+            stockOcrBetaEnabled = stockOcrBeta
         )
     }
 
@@ -70,6 +94,7 @@ class SettingsViewModel(
             screenPrivacyEnabled = prefs.screenPrivacyEnabled,
             appLockEnabled = prefs.appLockEnabled,
             navBarAutoHideOption = prefs.navBarAutoHideOption,
+            stockOcrBetaEnabled = prefs.stockOcrBetaEnabled,
             selectedCategoryType = selectedType,
             expenseCategories = catTriple.first,
             incomeCategories = catTriple.second,
@@ -83,7 +108,8 @@ class SettingsViewModel(
             selectedTheme = appContainer.selectedTheme.value,
             screenPrivacyEnabled = appContainer.screenPrivacyEnabled.value,
             appLockEnabled = appContainer.appLockEnabled.value,
-            navBarAutoHideOption = appContainer.navBarAutoHideOption.value
+            navBarAutoHideOption = appContainer.navBarAutoHideOption.value,
+            stockOcrBetaEnabled = appContainer.stockOcrBetaEnabled.value
         )
     )
 
@@ -119,11 +145,188 @@ class SettingsViewModel(
         }
     }
 
+    fun setStockOcrBetaEnabled(enabled: Boolean) {
+        appContainer.setStockOcrBetaEnabled(enabled)
+        feedbackMessageFlow.value = if (enabled) {
+            "已開啟「股票截圖自動辨識（測試版）」，可至帳戶 → 股票頁面試用（辨識不一定會成功，套用前請核對數字）"
+        } else {
+            "已關閉「股票截圖自動辨識（測試版）」"
+        }
+    }
+
+    fun markExternalPickerLaunched() {
+        appContainer.markExternalPickerLaunched()
+    }
+
+    fun prepareBackupExport(password: String?) {
+        pendingExportPassword = password
+        appContainer.markExternalPickerLaunched()
+    }
+
+    fun exportFullBackupToUri(contentResolver: ContentResolver, uri: Uri?) {
+        val passwordToUse = pendingExportPassword
+        pendingExportPassword = null
+        if (uri == null) return
+
+        viewModelScope.launch {
+            runCatching {
+                val plainJson = repository.buildFullBackupJson()
+                val outputContent = if (passwordToUse != null) {
+                    val pwdChars = passwordToUse.toCharArray()
+                    try {
+                        withContext(Dispatchers.Default) {
+                            BackupCrypto.encrypt(plainJson, pwdChars).getOrThrow()
+                        }
+                    } finally {
+                        pwdChars.fill('\u0000')
+                    }
+                } else {
+                    plainJson
+                }
+                withContext(Dispatchers.IO) {
+                    // 使用 "wt" 模式強制截斷既有內容，避免覆蓋明文備份時尾端殘留舊資料
+                    contentResolver.openOutputStream(uri, "wt")?.use { stream ->
+                        stream.write(outputContent.toByteArray(Charsets.UTF_8))
+                    } ?: error("無法開啟輸出檔案")
+                }
+            }.onSuccess {
+                feedbackMessageFlow.value = if (passwordToUse != null) {
+                    "已成功建立加密完整備份（AES-256-GCM）"
+                } else {
+                    "已成功建立完整備份（含帳戶、卡片、股票、分類與明細）"
+                }
+            }.onFailure {
+                feedbackMessageFlow.value = "完整備份失敗：${it.message}"
+            }
+        }
+    }
+
+    fun importFullBackupFromUri(contentResolver: ContentResolver, uri: Uri?) {
+        if (uri == null) return
+
+        viewModelScope.launch {
+            runCatching {
+                val raw = withContext(Dispatchers.IO) {
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        val buffer = ByteArray(8 * 1024)
+                        val out = ByteArrayOutputStream()
+                        var totalRead = 0
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            totalRead += read
+                            if (totalRead > FullBackupSerializer.MAX_BACKUP_BYTES) {
+                                error("所選檔案超過 10 MB 上限，請確認是否為本 App 的 JSON 備份檔")
+                            }
+                            out.write(buffer, 0, read)
+                        }
+                        out.toString(Charsets.UTF_8.name())
+                    } ?: error("無法讀取所選檔案")
+                }
+                if (BackupCrypto.isEncryptedBackup(raw)) {
+                    raw to null
+                } else {
+                    null to repository.parseFullBackupJson(raw).getOrThrow()
+                }
+            }.onSuccess { (encryptedRaw, snapshot) ->
+                if (encryptedRaw != null) {
+                    _backupTransferState.update {
+                        it.copy(
+                            pendingEncryptedBackupRaw = encryptedRaw,
+                            decryptErrorMessage = null,
+                            isDecryptingBackup = false
+                        )
+                    }
+                } else if (snapshot != null) {
+                    _backupTransferState.update {
+                        it.copy(pendingRestoreBackup = snapshot)
+                    }
+                }
+            }.onFailure {
+                feedbackMessageFlow.value = "讀取備份失敗：${it.message}"
+            }
+        }
+    }
+
+    fun decryptPendingBackup(password: String) {
+        val encryptedRaw = _backupTransferState.value.pendingEncryptedBackupRaw ?: return
+        _backupTransferState.update { it.copy(isDecryptingBackup = true, decryptErrorMessage = null) }
+
+        viewModelScope.launch {
+            val pwdChars = password.toCharArray()
+            val result = try {
+                runCatching {
+                    val plainJson = withContext(Dispatchers.Default) {
+                        BackupCrypto.decrypt(encryptedRaw, pwdChars).getOrThrow()
+                    }
+                    repository.parseFullBackupJson(plainJson).getOrThrow()
+                }
+            } finally {
+                pwdChars.fill('\u0000')
+            }
+            result.onSuccess { snapshot ->
+                _backupTransferState.update {
+                    it.copy(
+                        pendingEncryptedBackupRaw = null,
+                        decryptErrorMessage = null,
+                        isDecryptingBackup = false,
+                        pendingRestoreBackup = snapshot
+                    )
+                }
+            }.onFailure { err ->
+                _backupTransferState.update {
+                    it.copy(
+                        isDecryptingBackup = false,
+                        decryptErrorMessage = err.message ?: "解密失敗，請重新確認密碼"
+                    )
+                }
+            }
+        }
+    }
+
+    fun setDecryptError(message: String) {
+        _backupTransferState.update { it.copy(decryptErrorMessage = message) }
+    }
+
+    fun dismissDecryptDialog() {
+        _backupTransferState.update {
+            it.copy(
+                pendingEncryptedBackupRaw = null,
+                decryptErrorMessage = null,
+                isDecryptingBackup = false
+            )
+        }
+    }
+
+    fun dismissRestoreDialog() {
+        _backupTransferState.update { it.copy(pendingRestoreBackup = null) }
+    }
+
+    fun exportCsvToUri(contentResolver: ContentResolver, uri: Uri?) {
+        if (uri == null) return
+
+        viewModelScope.launch {
+            runCatching {
+                val csv = repository.buildExportCsv()
+                withContext(Dispatchers.IO) {
+                    contentResolver.openOutputStream(uri, "wt")?.use { stream ->
+                        stream.write(csv.toByteArray(Charsets.UTF_8))
+                    } ?: error("無法開啟輸出檔案")
+                }
+            }.onSuccess {
+                feedbackMessageFlow.value = "已成功匯出完整 CSV 報表（含明細、帳戶、卡片、股票與分類）"
+            }.onFailure {
+                feedbackMessageFlow.value = "匯出失敗：${it.message}"
+            }
+        }
+    }
+
     private data class SettingsPrefsSnapshot(
         val selectedTheme: WidgetTheme,
         val screenPrivacyEnabled: Boolean,
         val appLockEnabled: Boolean,
-        val navBarAutoHideOption: NavBarAutoHideOption
+        val navBarAutoHideOption: NavBarAutoHideOption,
+        val stockOcrBetaEnabled: Boolean
     )
 
     fun selectCategoryType(type: CategoryType) {
@@ -174,17 +377,11 @@ class SettingsViewModel(
         }
     }
 
-    suspend fun buildExportCsv(): String = repository.buildExportCsv()
-
     suspend fun getStockPortfolioSummary(): StockPortfolioSummary =
         repository.getStockPortfolioSummaryOnce()
 
-    suspend fun buildFullBackupJson(): String = repository.buildFullBackupJson()
-
-    fun parseFullBackupJson(rawJson: String): Result<FullBackupSnapshot> =
-        repository.parseFullBackupJson(rawJson)
-
     fun restoreFullBackup(snapshot: FullBackupSnapshot) {
+        _backupTransferState.update { it.copy(pendingRestoreBackup = null) }
         viewModelScope.launch {
             repository.restoreFromFullBackup(snapshot)
                 .onSuccess { restored ->

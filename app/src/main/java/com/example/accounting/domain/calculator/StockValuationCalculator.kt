@@ -3,6 +3,8 @@ package com.example.accounting.domain.calculator
 import com.example.accounting.data.local.entity.StockHoldingEntity
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.util.Locale
+import kotlin.math.abs
 
 data class StockHoldingValuation(
     val holding: StockHoldingEntity,
@@ -14,6 +16,7 @@ data class StockHoldingValuation(
     val estimatedSellTaxTwd: Long = 0L,
     val marketValueAdjustmentTwd: Long = 0L,
     val pnlAdjustmentTwd: Long = 0L,
+    val lotCount: Int = 0,
     val unrealizedPnlTwd: Long,
     val unrealizedPnlPercent: Double,
     val dailyChange: Double,
@@ -46,21 +49,79 @@ data class StockPortfolioSummary(
 object StockValuationCalculator {
 
     const val TAIWAN_BROKER_FEE_RATE = 0.001425 // 台股法定券商手續費率 0.1425%
-    const val TAIWAN_ETF_TAX_RATE = 0.001       // 台股 ETF 賣出證交稅 0.1%
+    const val TAIWAN_ETF_TAX_RATE = 0.001       // 台股 ETF／ETN／TDR 賣出證交稅 0.1%
     const val TAIWAN_STOCK_TAX_RATE = 0.003     // 台股一般個股賣出證交稅 0.3%
     const val TAIWAN_MIN_SELL_FEE_TWD = 1L      // 零股／電子下單最低手續費 NT$1
+    const val TAIWAN_MIN_WHOLE_LOT_SELL_FEE_TWD = 20L // 整股（1 張以上）法定最低手續費 NT$20
+    private const val MAX_LOTS_COUNT = 500
+    private const val LOT_SUM_TOLERANCE = 0.001
 
     private val TAIWAN_BROKER_FEE_RATE_BD = BigDecimal("0.001425")
     private val TAIWAN_ETF_TAX_RATE_BD = BigDecimal("0.001")
     private val TAIWAN_STOCK_TAX_RATE_BD = BigDecimal("0.003")
+    private val LOT_DELIMITER_REGEX = Regex("[,，、;；+\\s]+")
 
     /**
-     * 判斷是否為台股 ETF／ETN（代碼以 00 開頭，如 0050、0056、00878、00981A、00679B）。
+     * 解析使用者輸入或截圖辨識的分批股數明細（支援逗號、頓號、加號、空白、換行分隔）。
+     */
+    fun parseLotSharesSpec(spec: String): List<Double> {
+        if (spec.isBlank()) return emptyList()
+        return spec.trim()
+            .split(LOT_DELIMITER_REGEX)
+            .asSequence()
+            .map { it.trim().removeSuffix("股").trim() }
+            .filter { it.isNotEmpty() }
+            .mapNotNull { token -> token.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 } }
+            .take(MAX_LOTS_COUNT)
+            .toList()
+    }
+
+    /**
+     * 將分批股數清單格式化為標準儲存字串（例如 `"4, 4, 4, 4, 5, 5"`）。
+     */
+    fun formatLotSharesSpec(lots: List<Double>): String {
+        return lots
+            .asSequence()
+            .filter { it.isFinite() && it > 0.0 }
+            .take(MAX_LOTS_COUNT)
+            .joinToString(", ") { lot ->
+                if (lot % 1.0 == 0.0) {
+                    lot.toLong().toString()
+                } else {
+                    String.format(Locale.US, "%.4f", lot).trimEnd('0').trimEnd('.')
+                }
+            }
+    }
+
+    /**
+     * 判斷是否為台股 ETF（代碼以 00 開頭，如 0050、0056、00878、00981A、00679B）。
      */
     fun isTaiwanEtf(symbol: String): Boolean {
         val base = symbol.trim().uppercase().substringBefore(".")
         return base.startsWith("00") && base.length >= 4
     }
+
+    /**
+     * 判斷是否為台股 ETN（代碼以 02 開頭之 5–6 碼數字，如 020000、020038，證交稅 0.1%）。
+     */
+    fun isTaiwanEtn(symbol: String): Boolean {
+        val base = symbol.trim().uppercase().substringBefore(".")
+        return base.startsWith("02") && base.length >= 5 && base.all { it.isDigit() }
+    }
+
+    /**
+     * 判斷是否為台灣存託憑證 TDR（代碼以 91 開頭之 4–6 碼數字，如 9103、910322，證交稅 0.1%）。
+     */
+    fun isTaiwanTdr(symbol: String): Boolean {
+        val base = symbol.trim().uppercase().substringBefore(".")
+        return base.startsWith("91") && base.length in 4..6 && base.all { it.isDigit() }
+    }
+
+    /**
+     * 判斷是否適用 0.1% 優惠證交稅（ETF／ETN／TDR）。
+     */
+    fun isTaiwanReducedTaxSecurity(symbol: String): Boolean =
+        isTaiwanEtf(symbol) || isTaiwanEtn(symbol) || isTaiwanTdr(symbol)
 
     /**
      * 判斷是否為台股債券 ETF（以 00 開頭且尾碼為 B，如 00679B、00687B，依現行法規免徵證交稅）。
@@ -73,26 +134,33 @@ object StockValuationCalculator {
     /**
      * 對齊台灣券商 App 的未實現損益算法：預估賣出時會扣除的「賣出手續費」與「證券交易稅」。
      * 採十進位 BigDecimal 無條件捨去，避免二進位浮點數誤差導致稅費少計 1 元。
+     * 整股（[shares] >= 1000）採用法定最低手續費 NT$20，零股採用 NT$1。
      * 非台幣持股（例如美股）回傳 (0L, 0L)。
      */
     fun estimateTaiwanSellCosts(
         symbol: String,
         currency: String,
-        marketValueTwd: Long
+        marketValueTwd: Long,
+        shares: Double = 0.0
     ): Pair<Long, Long> {
         if (!currency.equals("TWD", ignoreCase = true) || marketValueTwd <= 0L) {
             return 0L to 0L
         }
         val marketValueBd = BigDecimal.valueOf(marketValueTwd)
+        val minFeeTwd = if (shares.isFinite() && shares >= 1_000.0) {
+            TAIWAN_MIN_WHOLE_LOT_SELL_FEE_TWD
+        } else {
+            TAIWAN_MIN_SELL_FEE_TWD
+        }
         val sellFee = maxOf(
-            TAIWAN_MIN_SELL_FEE_TWD,
+            minFeeTwd,
             marketValueBd.multiply(TAIWAN_BROKER_FEE_RATE_BD)
                 .setScale(0, RoundingMode.FLOOR)
                 .toLong()
         )
         val taxRateBd = when {
             isTaiwanBondEtf(symbol) -> BigDecimal.ZERO
-            isTaiwanEtf(symbol) -> TAIWAN_ETF_TAX_RATE_BD
+            isTaiwanReducedTaxSecurity(symbol) -> TAIWAN_ETF_TAX_RATE_BD
             else -> TAIWAN_STOCK_TAX_RATE_BD
         }
         val sellTax = marketValueBd.multiply(taxRateBd)
@@ -149,12 +217,38 @@ object StockValuationCalculator {
         val marketValueOriginal = exactMarketValueOriginal.toDouble()
         val exactMarketValueTwd = exactMarketValueOriginal.multiply(rateBd)
 
-        // 台股券商市值採十進位無條件捨去至整數元（避免 Double 浮點數 xxx.9999999999995 造成少算 1 元）；
-        // 外幣持股換算台幣則採四捨五入
-        val rawMarketValueTwd = if (isTwd) {
-            exactMarketValueTwd.setScale(0, RoundingMode.FLOOR).toLong()
+        val parsedLots = parseLotSharesSpec(holding.lotSharesSpec)
+        val activeLots = if (
+            isTwd &&
+            shares > 0.0 &&
+            lastPrice > 0.0 &&
+            parsedLots.size >= 2 &&
+            abs(parsedLots.sum() - shares) <= LOT_SUM_TOLERANCE
+        ) {
+            parsedLots
         } else {
-            exactMarketValueTwd.setScale(0, RoundingMode.HALF_UP).toLong()
+            emptyList()
+        }
+
+        val resolvedSymbolForTax = holding.symbol.ifBlank { holding.resolvedSymbol }
+        val lotMarketValues = if (activeLots.isNotEmpty()) {
+            activeLots.map { lotShares ->
+                BigDecimal.valueOf(lotShares)
+                    .multiply(lastPriceBd)
+                    .multiply(rateBd)
+                    .setScale(0, RoundingMode.FLOOR)
+                    .toLong()
+            }
+        } else {
+            emptyList()
+        }
+
+        // 台股券商市值：若有分批股數則比照券商逐筆無條件捨去後加總；否則以總股數十進位無條件捨去至整數元
+        // 外幣持股換算台幣則採四捨五入
+        val rawMarketValueTwd = when {
+            lotMarketValues.isNotEmpty() -> lotMarketValues.sum()
+            isTwd -> exactMarketValueTwd.setScale(0, RoundingMode.FLOOR).toLong()
+            else -> exactMarketValueTwd.setScale(0, RoundingMode.HALF_UP).toLong()
         }
         val appliedMarketValueAdjustmentTwd = if (shares > 0.0 && lastPrice > 0.0) {
             holding.marketValueAdjustmentTwd
@@ -163,11 +257,28 @@ object StockValuationCalculator {
         }
         val marketValueTwd = (rawMarketValueTwd + appliedMarketValueAdjustmentTwd).coerceAtLeast(0L)
 
-        val sellCosts = estimateTaiwanSellCosts(
-            symbol = holding.symbol.ifBlank { holding.resolvedSymbol },
-            currency = holding.currency,
-            marketValueTwd = marketValueTwd
-        )
+        val sellCosts = if (lotMarketValues.isNotEmpty() && appliedMarketValueAdjustmentTwd == 0L) {
+            var totalFee = 0L
+            var totalTax = 0L
+            lotMarketValues.forEachIndexed { idx, lotMv ->
+                val (fee, tax) = estimateTaiwanSellCosts(
+                    symbol = resolvedSymbolForTax,
+                    currency = holding.currency,
+                    marketValueTwd = lotMv,
+                    shares = activeLots[idx]
+                )
+                totalFee += fee
+                totalTax += tax
+            }
+            totalFee to totalTax
+        } else {
+            estimateTaiwanSellCosts(
+                symbol = resolvedSymbolForTax,
+                currency = holding.currency,
+                marketValueTwd = marketValueTwd,
+                shares = shares
+            )
+        }
         val sellFeeTwd = sellCosts.first
         val sellTaxTwd = sellCosts.second
         val sellCostTwd = sellFeeTwd + sellTaxTwd
@@ -230,6 +341,7 @@ object StockValuationCalculator {
             estimatedSellTaxTwd = sellTaxTwd,
             marketValueAdjustmentTwd = appliedMarketValueAdjustmentTwd,
             pnlAdjustmentTwd = appliedAdjustmentTwd,
+            lotCount = activeLots.size,
             unrealizedPnlTwd = unrealizedPnlTwd,
             unrealizedPnlPercent = unrealizedPnlPercent,
             dailyChange = dailyChange,
