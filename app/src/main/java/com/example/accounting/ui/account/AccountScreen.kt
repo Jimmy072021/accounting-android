@@ -52,8 +52,6 @@ import com.example.accounting.data.local.entity.AccountEntity
 import com.example.accounting.data.local.entity.ManualRewardEntity
 import com.example.accounting.data.local.entity.PaymentCardEntity
 import com.example.accounting.data.local.entity.StockHoldingEntity
-import com.example.accounting.data.local.model.AccountWithBalance
-import com.example.accounting.data.local.model.PaymentCardWithStats
 import com.example.accounting.data.local.model.TransactionWithDetails
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.ui.components.TransactionListItem
@@ -78,14 +76,27 @@ fun AccountScreen(
 
     var showAddAccountDialog by remember { mutableStateOf(false) }
     var editingAccount by remember { mutableStateOf<AccountEntity?>(null) }
-    var deletingAccount by remember { mutableStateOf<AccountWithBalance?>(null) }
-    var reconcilingAccount by remember { mutableStateOf<AccountWithBalance?>(null) }
+    var deletingAccountId by remember { mutableStateOf<Long?>(null) }
+    var reconcilingAccountId by remember { mutableStateOf<Long?>(null) }
 
     var showAddCardDialog by remember { mutableStateOf(false) }
     var editingCard by remember { mutableStateOf<PaymentCardEntity?>(null) }
-    var deletingCard by remember { mutableStateOf<PaymentCardWithStats?>(null) }
-    var payingBillCard by remember { mutableStateOf<PaymentCardWithStats?>(null) }
+    var deletingCardId by remember { mutableStateOf<Long?>(null) }
+    var payingBillCardId by remember { mutableStateOf<Long?>(null) }
     var showRewardExclusionGuide by remember { mutableStateOf(false) }
+
+    val deletingAccount = remember(uiState.accounts, deletingAccountId) {
+        deletingAccountId?.let { id -> uiState.accounts.firstOrNull { it.account.id == id } }
+    }
+    val reconcilingAccount = remember(uiState.accounts, reconcilingAccountId) {
+        reconcilingAccountId?.let { id -> uiState.accounts.firstOrNull { it.account.id == id } }
+    }
+    val deletingCard = remember(uiState.cardPortfolio.cards, deletingCardId) {
+        deletingCardId?.let { id -> uiState.cardPortfolio.cards.firstOrNull { it.card.id == id } }
+    }
+    val payingBillCard = remember(uiState.cardPortfolio.cards, payingBillCardId) {
+        payingBillCardId?.let { id -> uiState.cardPortfolio.cards.firstOrNull { it.card.id == id } }
+    }
 
     var showAddManualRewardDialog by remember { mutableStateOf(false) }
     var editingManualReward by remember { mutableStateOf<ManualRewardEntity?>(null) }
@@ -103,6 +114,7 @@ fun AccountScreen(
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.syncCurrentYearMonth()
         viewModel.autoRefreshStocksIfStale()
     }
 
@@ -286,10 +298,10 @@ fun AccountScreen(
                         AccountCard(
                             item = accountItem,
                             onClick = { viewModel.selectAccount(accountItem.account.id) },
-                            onReconcile = { reconcilingAccount = accountItem },
+                            onReconcile = { reconcilingAccountId = accountItem.account.id },
                             onToggleLock = { viewModel.toggleAccountLocked(accountItem.account) },
                             onEdit = { editingAccount = accountItem.account },
-                            onDelete = { deletingAccount = accountItem }
+                            onDelete = { deletingAccountId = accountItem.account.id }
                         )
                     }
                 }
@@ -327,9 +339,9 @@ fun AccountScreen(
                                 item = cardItem,
                                 canPayBill = uiState.accounts.isNotEmpty(),
                                 onClick = { viewModel.selectCard(cardItem.card) },
-                                onPayBill = { payingBillCard = cardItem },
+                                onPayBill = { payingBillCardId = cardItem.card.id },
                                 onEdit = { editingCard = cardItem.card },
-                                onDelete = { deletingCard = cardItem }
+                                onDelete = { deletingCardId = cardItem.card.id }
                             )
                         }
                     }
@@ -569,7 +581,7 @@ fun AccountScreen(
                             }
                         )
                         .clickable(enabled = !selectedAcc.account.isLocked) {
-                            reconcilingAccount = selectedAcc
+                            reconcilingAccountId = selectedAcc.account.id
                         }
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -685,7 +697,7 @@ fun AccountScreen(
 
     deletingAccount?.let { target ->
         AlertDialog(
-            onDismissRequest = { deletingAccount = null },
+            onDismissRequest = { deletingAccountId = null },
             title = { Text("刪除帳戶「${target.account.name}」？") },
             text = {
                 Text(
@@ -703,14 +715,14 @@ fun AccountScreen(
                             account = target.account,
                             deleteRelatedTransactions = target.transactionCount > 0
                         )
-                        deletingAccount = null
+                        deletingAccountId = null
                     }
                 ) {
                     Text("確定刪除", color = ext.expense)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deletingAccount = null }) {
+                TextButton(onClick = { deletingAccountId = null }) {
                     Text("取消")
                 }
             }
@@ -856,7 +868,7 @@ fun AccountScreen(
     reconcilingAccount?.let { target ->
         ReconcileBalanceDialog(
             accountItem = target,
-            onDismiss = { reconcilingAccount = null },
+            onDismiss = { reconcilingAccountId = null },
             onConfirm = { targetBalance, mode, note ->
                 viewModel.reconcileAccountBalance(
                     account = target.account,
@@ -864,7 +876,7 @@ fun AccountScreen(
                     mode = mode,
                     note = note
                 )
-                reconcilingAccount = null
+                reconcilingAccountId = null
             }
         )
     }
@@ -947,7 +959,7 @@ fun AccountScreen(
     deletingCard?.let { target ->
         val card = target.card
         AlertDialog(
-            onDismissRequest = { deletingCard = null },
+            onDismissRequest = { deletingCardId = null },
             title = { Text("刪除卡片「${card.name}」？") },
             text = {
                 Text(
@@ -967,14 +979,14 @@ fun AccountScreen(
                             card = card,
                             deleteRelatedTransactions = card.cardType == CardType.CREDIT
                         )
-                        deletingCard = null
+                        deletingCardId = null
                     }
                 ) {
                     Text("確定刪除", color = ext.expense)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deletingCard = null }) {
+                TextButton(onClick = { deletingCardId = null }) {
                     Text("取消")
                 }
             }
@@ -985,14 +997,14 @@ fun AccountScreen(
         PayCreditCardDialog(
             cardStats = cardStats,
             regularAccounts = uiState.accounts,
-            onDismiss = { payingBillCard = null },
+            onDismiss = { payingBillCardId = null },
             onConfirm = { fromAccountId, amount ->
                 viewModel.payCreditCardBill(
                     card = cardStats.card,
                     fromAccountId = fromAccountId,
                     amount = amount
                 )
-                payingBillCard = null
+                payingBillCardId = null
             }
         )
     }

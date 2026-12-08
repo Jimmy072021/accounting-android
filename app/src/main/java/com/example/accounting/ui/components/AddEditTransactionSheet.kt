@@ -1447,7 +1447,7 @@ fun AddEditTransactionSheet(
                             isSaving = false
                             showDeleteConfirm = false
                             result.onSuccess {
-                                onSaved("已刪除該筆交易")
+                                onSaved("已刪除該筆交易，帳戶餘額已即時更新")
                             }.onFailure {
                                 errorMessage = it.message ?: "刪除失敗"
                             }

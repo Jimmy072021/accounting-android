@@ -91,7 +91,15 @@ class AccountViewModel(
     val isSyncingCardPresets: StateFlow<Boolean> = cardPresetManager.isSyncing
     val cardPresetsLastSyncedAt: StateFlow<Long> = cardPresetManager.lastSyncedAt
 
-    private val currentYearMonth = DateAndCurrencyUtils.currentYearMonth()
+    private val currentYearMonthFlow = MutableStateFlow(DateAndCurrencyUtils.currentYearMonth())
+
+    private val cardsWithStatsFlow = currentYearMonthFlow.flatMapLatest { ym ->
+        repository.observeCardsWithStats(ym.toYearMonthInt())
+    }
+
+    private val discountSavingsFlow = currentYearMonthFlow.flatMapLatest { ym ->
+        repository.observeDiscountSavings(ym.toYearMonthInt())
+    }
 
     private val selectedAccountTxFlow = selectedAccountIdFlow.flatMapLatest { id ->
         if (id == null) flowOf(emptyList()) else repository.observeTransactionsByAccount(id)
@@ -104,7 +112,7 @@ class AccountViewModel(
     private val baseAssetsFlow = combine(
         activeTabFlow,
         repository.observeAccountsWithBalance(),
-        repository.observeCardsWithStats(currentYearMonth.toYearMonthInt()),
+        cardsWithStatsFlow,
         repository.observeStockHoldings(),
         activeRefreshCountFlow.map { it > 0 }
     ) { tab, allAccounts, cards, stockEntities, refreshing ->
@@ -138,9 +146,10 @@ class AccountViewModel(
     val uiState: StateFlow<AccountUiState> = combine(
         baseAssetsFlow,
         selectionBundleFlow,
-        repository.observeDiscountSavings(currentYearMonth.toYearMonthInt()),
-        repository.observeManualRewards()
-    ) { assets, sel, discountSavings, manualRewards ->
+        discountSavingsFlow,
+        repository.observeManualRewards(),
+        currentYearMonthFlow
+    ) { assets, sel, discountSavings, manualRewards, currentYm ->
         val selectedAccount = assets.regularAccounts.firstOrNull { it.account.id == sel.selectedAccountId }
         val selectedCard = assets.cardSummary.cards.firstOrNull { it.card.id == sel.selectedCardId }
         val accountTotal = assets.regularAccounts.sumOf { it.currentBalance }
@@ -150,11 +159,11 @@ class AccountViewModel(
             cardPortfolio = assets.cardSummary,
             manualRewards = manualRewards,
             discountSavings = discountSavings,
-            currentYearMonth = currentYearMonth.toYearMonthInt()
+            currentYearMonth = currentYm.toYearMonthInt()
         )
         AccountUiState(
             activeTab = assets.tab,
-            currentMonthNumber = currentYearMonth.monthValue,
+            currentMonthNumber = currentYm.monthValue,
             accounts = assets.regularAccounts,
             accountTotalBalance = accountTotal,
             cardPortfolio = assets.cardSummary,
@@ -174,7 +183,7 @@ class AccountViewModel(
         )
     }.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
+        started = SharingStarted.Eagerly,
         initialValue = AccountUiState()
     )
 
@@ -193,6 +202,13 @@ class AccountViewModel(
         val selectedCardTx: List<TransactionWithDetails>,
         val feedbackMessage: String?
     )
+
+    fun syncCurrentYearMonth() {
+        val nowYm = DateAndCurrencyUtils.currentYearMonth()
+        if (currentYearMonthFlow.value != nowYm) {
+            currentYearMonthFlow.value = nowYm
+        }
+    }
 
     fun selectTab(tab: AssetSectionTab) {
         activeTabFlow.value = tab

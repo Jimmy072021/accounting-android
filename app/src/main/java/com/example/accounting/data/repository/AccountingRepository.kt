@@ -39,8 +39,12 @@ import com.example.accounting.domain.calculator.StockValuationCalculator
 import com.example.accounting.domain.calculator.SubcategoryAutoClassifier
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.domain.util.DateAndCurrencyUtils.toYearMonthInt
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.LocalDate
@@ -95,10 +99,17 @@ class AccountingRepository(
     private val manualRewardDao = database.manualRewardDao()
     private val stockRefreshMutex = Mutex()
     private val recurringMutex = Mutex()
+    private val ledgerRevision = MutableStateFlow(0L)
+
+    private fun notifyLedgerDataChanged() {
+        ledgerRevision.update { it + 1L }
+        onTransactionsChanged()
+    }
+
     private val backupAndExportHelper = AccountingBackupAndExportHelper(
         database = database,
         seedDefaultSubcategoriesIfEmpty = ::seedDefaultSubcategoriesIfEmpty,
-        onTransactionsChanged = onTransactionsChanged
+        onTransactionsChanged = ::notifyLedgerDataChanged
     )
 
     suspend fun ensureSeeded() {
@@ -149,8 +160,9 @@ class AccountingRepository(
 
     // ===== Accounts =====
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun observeAccountsWithBalance(): Flow<List<AccountWithBalance>> =
-        accountDao.observeAccountsWithBalance()
+        ledgerRevision.flatMapLatest { accountDao.observeAccountsWithBalance() }
 
     suspend fun addAccount(
         name: String,
@@ -176,7 +188,7 @@ class AccountingRepository(
                 sortOrder = existingCount
             )
         )
-        onTransactionsChanged()
+        notifyLedgerDataChanged()
         insertedId
     }
 
@@ -189,13 +201,13 @@ class AccountingRepository(
                 bankCode = account.bankCode?.trim()?.takeIf { it.isNotEmpty() }
             )
         )
-        onTransactionsChanged()
+        notifyLedgerDataChanged()
     }
 
     suspend fun toggleAccountLocked(account: AccountEntity): Result<Boolean> = runCatching {
         val nextLocked = !account.isLocked
         accountDao.update(account.copy(isLocked = nextLocked))
-        onTransactionsChanged()
+        notifyLedgerDataChanged()
         nextLocked
     }
 
@@ -222,7 +234,7 @@ class AccountingRepository(
                 }
                 accountDao.delete(account)
             }
-            onTransactionsChanged()
+            notifyLedgerDataChanged()
         }
 
     suspend fun reconcileAccountBalance(
@@ -299,41 +311,45 @@ class AccountingRepository(
             }
             plan
         }
-        onTransactionsChanged()
+        notifyLedgerDataChanged()
         resultPlan
     }
 
     // ===== Payment Cards (簽帳金融卡 / 信用卡) =====
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun observeCardsWithStats(currentYearMonth: Int): Flow<List<PaymentCardWithStats>> =
-        combine(
-            paymentCardDao.observeCardsRawStats(currentYearMonth),
-            paymentCardDao.observeCardExpenseRecords()
-        ) { rawCards, allCardExpenses ->
-            val expensesByCard = allCardExpenses.groupBy { it.cardId }
-            rawCards.map { raw ->
-                val cardTxs = expensesByCard[raw.card.id].orEmpty()
-                val breakdown = CardRewardCalculator.calculateForCard(
-                    card = raw.card,
-                    cardTransactions = cardTxs,
-                    currentYearMonth = currentYearMonth
-                )
-                PaymentCardWithStats(
-                    card = raw.card,
-                    linkedAccountName = raw.linkedAccountName,
-                    linkedAccountBalance = raw.linkedAccountBalance,
-                    monthlySpent = raw.monthlySpent,
-                    totalSpent = raw.totalSpent,
-                    transactionCount = raw.transactionCount,
-                    monthlyRewardEligibleSpent = raw.monthlyRewardEligibleSpent,
-                    totalRewardEligibleSpent = raw.totalRewardEligibleSpent,
-                    rewardBreakdown = breakdown
-                )
+        ledgerRevision.flatMapLatest {
+            combine(
+                paymentCardDao.observeCardsRawStats(currentYearMonth),
+                paymentCardDao.observeCardExpenseRecords()
+            ) { rawCards, allCardExpenses ->
+                val expensesByCard = allCardExpenses.groupBy { it.cardId }
+                rawCards.map { raw ->
+                    val cardTxs = expensesByCard[raw.card.id].orEmpty()
+                    val breakdown = CardRewardCalculator.calculateForCard(
+                        card = raw.card,
+                        cardTransactions = cardTxs,
+                        currentYearMonth = currentYearMonth
+                    )
+                    PaymentCardWithStats(
+                        card = raw.card,
+                        linkedAccountName = raw.linkedAccountName,
+                        linkedAccountBalance = raw.linkedAccountBalance,
+                        monthlySpent = raw.monthlySpent,
+                        totalSpent = raw.totalSpent,
+                        transactionCount = raw.transactionCount,
+                        monthlyRewardEligibleSpent = raw.monthlyRewardEligibleSpent,
+                        totalRewardEligibleSpent = raw.totalRewardEligibleSpent,
+                        rewardBreakdown = breakdown
+                    )
+                }
             }
         }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun observeDiscountSavings(currentYearMonth: Int): Flow<DiscountSavingsSummary> =
-        transactionDao.observeDiscountSavings(currentYearMonth)
+        ledgerRevision.flatMapLatest { transactionDao.observeDiscountSavings(currentYearMonth) }
 
     fun observeManualRewards(): Flow<List<ManualRewardEntity>> =
         manualRewardDao.observeAll()
@@ -374,10 +390,13 @@ class AccountingRepository(
         manualRewardDao.delete(entry)
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun observeTransactionsByCard(card: PaymentCardEntity): Flow<List<TransactionWithDetails>> =
-        when (card.cardType) {
-            CardType.DEBIT -> transactionDao.observeTransactionsByDebitCard(card.id)
-            CardType.CREDIT -> transactionDao.observeTransactionsByCreditCard(card.id, card.linkedAccountId)
+        ledgerRevision.flatMapLatest {
+            when (card.cardType) {
+                CardType.DEBIT -> transactionDao.observeTransactionsByDebitCard(card.id)
+                CardType.CREDIT -> transactionDao.observeTransactionsByCreditCard(card.id, card.linkedAccountId)
+            }
         }
 
     suspend fun addPaymentCard(
@@ -498,6 +517,8 @@ class AccountingRepository(
                     )
                 }
             }
+        }.also {
+            notifyLedgerDataChanged()
         }
     }
 
@@ -613,6 +634,7 @@ class AccountingRepository(
                 }
             }
         }
+        notifyLedgerDataChanged()
     }
 
     suspend fun deletePaymentCard(
@@ -647,7 +669,9 @@ class AccountingRepository(
             }
         }
         if (transactionsModified) {
-            onTransactionsChanged()
+            notifyLedgerDataChanged()
+        } else {
+            ledgerRevision.update { it + 1L }
         }
     }
 
@@ -736,13 +760,13 @@ class AccountingRepository(
             stockHoldingDao.update(entity)
             entity
         }
-        onTransactionsChanged()
+        notifyLedgerDataChanged()
         saved
     }
 
     suspend fun deleteStockHolding(holding: StockHoldingEntity): Result<Unit> = runCatching {
         stockHoldingDao.delete(holding)
-        onTransactionsChanged()
+        notifyLedgerDataChanged()
     }
 
     private suspend fun refreshSingleStockPriceInternal(holding: StockHoldingEntity): Result<StockHoldingEntity> =
@@ -766,7 +790,7 @@ class AccountingRepository(
     suspend fun refreshSingleStockPrice(holding: StockHoldingEntity): Result<StockHoldingEntity> =
         refreshSingleStockPriceInternal(holding).also { result ->
             if (result.isSuccess) {
-                onTransactionsChanged()
+                notifyLedgerDataChanged()
             }
         }
 
@@ -781,7 +805,7 @@ class AccountingRepository(
                 if (res.isSuccess) successCount += 1 else failCount += 1
             }
             if (successCount > 0) {
-                onTransactionsChanged()
+                notifyLedgerDataChanged()
             }
             successCount to failCount
         }
@@ -810,7 +834,7 @@ class AccountingRepository(
                 if (res.isSuccess) successCount += 1 else failCount += 1
             }
             if (successCount > 0) {
-                onTransactionsChanged()
+                notifyLedgerDataChanged()
             }
             successCount to failCount
         }
@@ -918,7 +942,7 @@ class AccountingRepository(
             }
         }
         if (updatedCount > 0) {
-            onTransactionsChanged()
+            notifyLedgerDataChanged()
         }
         updatedCount
     }
@@ -931,8 +955,9 @@ class AccountingRepository(
     ): Flow<List<TransactionWithDetails>> =
         transactionDao.observeMonthlyTransactions(yearMonth, escapeSqlLikeQuery(query.trim()))
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun observeTransactionsByAccount(accountId: Long): Flow<List<TransactionWithDetails>> =
-        transactionDao.observeTransactionsByAccount(accountId)
+        ledgerRevision.flatMapLatest { transactionDao.observeTransactionsByAccount(accountId) }
 
     fun observeMonthlyAggregate(yearMonth: Int): Flow<MonthlyAggregate> =
         transactionDao.observeMonthlyAggregate(yearMonth)
@@ -1050,7 +1075,7 @@ class AccountingRepository(
             transactionDao.update(entity)
             id
         }
-        onTransactionsChanged()
+        notifyLedgerDataChanged()
         savedId
     }
 
@@ -1087,14 +1112,17 @@ class AccountingRepository(
             }
         }
         if (updatedCount > 0) {
-            onTransactionsChanged()
+            notifyLedgerDataChanged()
         }
         updatedCount
     }
 
     suspend fun deleteTransaction(transaction: TransactionEntity): Result<Unit> = runCatching {
-        transactionDao.delete(transaction)
-        onTransactionsChanged()
+        val deletedCount = database.withTransaction {
+            transactionDao.deleteById(transaction.id)
+        }
+        require(deletedCount > 0) { "找不到該筆交易，可能已被刪除" }
+        notifyLedgerDataChanged()
     }
 
     // ===== Recurring Expenses (固定開支 / 訂閱費) =====
@@ -1182,7 +1210,7 @@ class AccountingRepository(
             targetId
         }
         if (postImmediatelyForCurrentMonth) {
-            onTransactionsChanged()
+            notifyLedgerDataChanged()
         }
         savedId
     }
@@ -1220,7 +1248,7 @@ class AccountingRepository(
                     recurringExpenseDao.updateLastPostedYearMonth(latest.id, currentYmInt)
                     insertedTxId
                 }
-                onTransactionsChanged()
+                notifyLedgerDataChanged()
                 txId
             }
         }
@@ -1258,7 +1286,7 @@ class AccountingRepository(
                     }
                 }
                 if (postedCount > 0) {
-                    onTransactionsChanged()
+                    notifyLedgerDataChanged()
                 }
                 postedCount
             }
