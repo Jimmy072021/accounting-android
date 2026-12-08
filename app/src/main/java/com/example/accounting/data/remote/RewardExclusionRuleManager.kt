@@ -3,6 +3,7 @@ package com.example.accounting.data.remote
 import android.content.Context
 import com.example.accounting.domain.calculator.CardRewardExclusionRules
 import com.example.accounting.domain.calculator.RewardExclusionRuleSet
+import com.example.accounting.domain.util.runCatchingCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -11,11 +12,17 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.net.URL
+import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 
 /**
  * 負責從 GitHub Raw HTTPS 來源自動同步「信用卡／簽帳卡不回饋規則 JSON」，
  * 並以本機快取保存，確保離線或遠端格式異常時仍可穩定使用內建或上次快取的規則。
+ *
+ * S12：
+ * - 不再將使用者提供的 40 碼 commit SHA 永久連結偷改成浮動的 `main` 分支。
+ * - 支援於網址加上 `#sha256=<64碼十六進位>` 或透過 [setExpectedSha256] 釘選雜湊值，
+ *   下載後立即驗證 SHA-256，不符時拒絕套用並保留原安全清單。
  */
 class RewardExclusionRuleManager(context: Context) {
 
@@ -28,6 +35,9 @@ class RewardExclusionRuleManager(context: Context) {
     private val _lastSyncedAt = MutableStateFlow(prefs.getLong(KEY_LAST_SYNCED_AT, 0L))
     val lastSyncedAt: StateFlow<Long> = _lastSyncedAt.asStateFlow()
 
+    private val _lastSyncedSha256 = MutableStateFlow(prefs.getString(KEY_LAST_SHA256, "").orEmpty())
+    val lastSyncedSha256: StateFlow<String> = _lastSyncedSha256.asStateFlow()
+
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
@@ -36,11 +46,24 @@ class RewardExclusionRuleManager(context: Context) {
         return if (saved.isNullOrBlank()) DEFAULT_RULES_URL else saved
     }
 
+    fun setExpectedSha256(sha256Hex: String?) {
+        val normalized = sha256Hex?.trim()?.lowercase().orEmpty()
+        require(normalized.isEmpty() || SHA256_HEX_REGEX.matches(normalized)) {
+            "SHA-256 釘選值必須為 64 碼十六進位字串"
+        }
+        prefs.edit().putString(KEY_PINNED_SHA256, normalized).apply()
+    }
+
     /**
      * 啟動時立即載入上次成功下載的本機快取（無需等網路），若快取損壞則自動退回內建清單。
      */
     fun loadCachedRules() {
         val cachedJson = prefs.getString(KEY_CACHED_JSON, null) ?: return
+        val expectedPin = resolveExpectedSha256(_configuredUrl.value)
+        if (expectedPin != null && sha256Hex(cachedJson) != expectedPin) {
+            CardRewardExclusionRules.resetToBuiltIn()
+            return
+        }
         CardRewardExclusionRules.parseRuleSetJson(cachedJson, isFromRemote = true)
             .onSuccess { CardRewardExclusionRules.applyRuleSet(it) }
             .onFailure { CardRewardExclusionRules.resetToBuiltIn() }
@@ -67,7 +90,10 @@ class RewardExclusionRuleManager(context: Context) {
     }
 
     suspend fun resetToDefaultUrlAndSync(): Result<RewardExclusionRuleSet> {
-        prefs.edit().putString(KEY_RULES_URL, DEFAULT_RULES_URL).apply()
+        prefs.edit()
+            .putString(KEY_RULES_URL, DEFAULT_RULES_URL)
+            .remove(KEY_PINNED_SHA256)
+            .apply()
         _configuredUrl.value = DEFAULT_RULES_URL
         return syncNow()
     }
@@ -78,21 +104,38 @@ class RewardExclusionRuleManager(context: Context) {
         }
         _isSyncing.value = true
         try {
-            val targetUrl = normalizeAndValidateUrl(_configuredUrl.value).getOrThrow()
-            val rawJson = fetchHttpsJson(targetUrl)
-            val parsed = CardRewardExclusionRules.parseRuleSetJson(rawJson, isFromRemote = true).getOrThrow()
-            val now = System.currentTimeMillis()
-            prefs.edit()
-                .putString(KEY_CACHED_JSON, rawJson)
-                .putLong(KEY_LAST_SYNCED_AT, now)
-                .apply()
-            _lastSyncedAt.value = now
-            CardRewardExclusionRules.applyRuleSet(parsed)
-            Result.success(parsed)
-        } catch (e: Exception) {
-            Result.failure(e)
+            runCatchingCancellable {
+                val configured = normalizeAndValidateUrl(_configuredUrl.value).getOrThrow()
+                val expectedPin = resolveExpectedSha256(configured)
+                val fetchUrl = stripHashFragment(configured)
+                val rawJson = fetchHttpsJson(fetchUrl)
+                val actualHash = sha256Hex(rawJson)
+                if (expectedPin != null) {
+                    require(actualHash.equals(expectedPin, ignoreCase = true)) {
+                        "遠端規則檔 SHA-256 驗證不符，已拒絕載入（預期 ${expectedPin.take(12)}…，實際 ${actualHash.take(12)}…）"
+                    }
+                }
+                val parsed = CardRewardExclusionRules.parseRuleSetJson(rawJson, isFromRemote = true).getOrThrow()
+                val now = System.currentTimeMillis()
+                prefs.edit()
+                    .putString(KEY_CACHED_JSON, rawJson)
+                    .putLong(KEY_LAST_SYNCED_AT, now)
+                    .putString(KEY_LAST_SHA256, actualHash)
+                    .apply()
+                _lastSyncedAt.value = now
+                _lastSyncedSha256.value = actualHash
+                CardRewardExclusionRules.applyRuleSet(parsed)
+                parsed
+            }
         } finally {
             _isSyncing.value = false
+        }
+    }
+
+    private fun resolveExpectedSha256(urlWithOptionalFragment: String): String? {
+        extractSha256PinFromUrl(urlWithOptionalFragment)?.let { return it }
+        return prefs.getString(KEY_PINNED_SHA256, null)?.trim()?.lowercase()?.takeIf {
+            SHA256_HEX_REGEX.matches(it)
         }
     }
 
@@ -144,6 +187,8 @@ class RewardExclusionRuleManager(context: Context) {
         private const val KEY_RULES_URL = "rules_url"
         private const val KEY_CACHED_JSON = "cached_json"
         private const val KEY_LAST_SYNCED_AT = "last_synced_at"
+        private const val KEY_LAST_SHA256 = "last_sha256"
+        private const val KEY_PINNED_SHA256 = "pinned_sha256"
         private const val DEFAULT_SYNC_INTERVAL_MS = 12L * 60L * 60L * 1000L // 12 小時
 
         private val ALLOWED_HOSTS = setOf(
@@ -153,29 +198,50 @@ class RewardExclusionRuleManager(context: Context) {
 
         private val GITHUB_BLOB_REGEX =
             Regex("^https://github\\.com/([^/]+)/([^/]+)/blob/([^/]+)/(.+)$", RegexOption.IGNORE_CASE)
-        private val COMMIT_SHA_REGEX = Regex("^[0-9a-fA-F]{40}$")
+        private val SHA256_FRAGMENT_REGEX =
+            Regex("^sha256=([0-9a-fA-F]{64})$", RegexOption.IGNORE_CASE)
+        internal val SHA256_HEX_REGEX = Regex("^[0-9a-fA-F]{64}$")
+
+        fun sha256Hex(content: String): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(content.toByteArray(Charsets.UTF_8))
+            return digest.joinToString("") { "%02x".format(it) }
+        }
+
+        fun extractSha256PinFromUrl(url: String): String? {
+            val fragment = runCatching { URI(url).fragment }.getOrNull()?.trim() ?: return null
+            return SHA256_FRAGMENT_REGEX.matchEntire(fragment)?.groupValues?.get(1)?.lowercase()
+        }
+
+        internal fun stripHashFragment(url: String): String = url.substringBefore('#')
 
         /**
-         * 驗證並自動轉換 GitHub 網址：
-         * - 支援直接貼 `raw.githubusercontent.com` / `gist.githubusercontent.com` 網址
-         * - 若使用者貼上一般 GitHub `blob` 網頁連結（或含 40 碼 commit 永久連結），
-         *   會自動轉為對應的 Raw 網址（並將 commit 永久連結自動指向 `main` 分支，以支援日後自動更新）。
+         * S12：驗證並自動轉換 GitHub 網址：
+         * - 支援直接貼 `raw.githubusercontent.com` / `gist.githubusercontent.com` 網址（可選附 `#sha256=<64-hex>` 釘選雜湊）
+         * - 若貼上 GitHub `blob` 連結，原樣保留 ref（包含 40 碼 commit SHA，絕不再偷改成浮動 `main` 分支）。
          */
-        fun normalizeAndValidateUrl(rawInput: String): Result<String> = runCatching {
+        fun normalizeAndValidateUrl(rawInput: String): Result<String> = runCatchingCancellable {
             val trimmed = rawInput.trim()
             require(trimmed.isNotEmpty()) { "請輸入 GitHub JSON 規則檔網址" }
 
-            val converted = GITHUB_BLOB_REGEX.matchEntire(trimmed)?.let { match ->
+            val basePart = trimmed.substringBefore('#')
+            val fragmentPart = trimmed.substringAfter('#', missingDelimiterValue = "").trim()
+            if (fragmentPart.isNotEmpty()) {
+                require(SHA256_FRAGMENT_REGEX.matches(fragmentPart)) {
+                    "網址 # 片段僅支援 #sha256=<64碼十六進位雜湊>"
+                }
+            }
+
+            val convertedBase = GITHUB_BLOB_REGEX.matchEntire(basePart)?.let { match ->
                 val owner = match.groupValues[1]
                 val repo = match.groupValues[2]
-                val rawRef = match.groupValues[3]
+                val ref = match.groupValues[3]
                 val path = match.groupValues[4]
-                // 永久連結含 40 碼 commit SHA 會鎖死在舊版，改轉 main 分支即可自動吃到後續更新
-                val branchRef = if (COMMIT_SHA_REGEX.matches(rawRef)) "main" else rawRef
-                "https://raw.githubusercontent.com/$owner/$repo/$branchRef/$path"
-            } ?: trimmed
+                // S12：完整保留原始 ref（若是 commit SHA 就釘死該 commit，不降級為 main）
+                "https://raw.githubusercontent.com/$owner/$repo/$ref/$path"
+            } ?: basePart
 
-            val uri = URI(converted)
+            val uri = URI(convertedBase)
             require(uri.scheme.equals("https", ignoreCase = true)) {
                 "安全考量僅支援 HTTPS 加密網址"
             }
@@ -186,7 +252,7 @@ class RewardExclusionRuleManager(context: Context) {
             require(!uri.path.isNullOrBlank() && uri.path.endsWith(".json", ignoreCase = true)) {
                 "網址必須指向 .json 規則檔案"
             }
-            converted
+            if (fragmentPart.isNotEmpty()) "$convertedBase#${fragmentPart.lowercase()}" else convertedBase
         }
     }
 }

@@ -201,6 +201,8 @@ object AppUpdateNotifier {
                 append("\n")
                 append(release.releaseNotesSummary)
             }
+            // N6：提醒使用者安裝前以 Release 附件 SHA256SUMS 核對安裝檔完整性
+            append("\n安裝前建議以 Release 頁面的 SHA256SUMS 核對 APK 指紋，確認未遭篡改。")
         }
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)

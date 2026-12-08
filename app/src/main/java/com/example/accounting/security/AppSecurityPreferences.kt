@@ -33,12 +33,17 @@ object AppSecurityPreferences {
     private const val UI_PREFS_NAME = "accounting_ui_prefs"
     private const val KEY_SCREEN_PRIVACY_ENABLED = "screen_privacy_enabled"
     private const val KEY_APP_LOCK_ENABLED = "app_lock_enabled"
+    private const val KEY_WIDGET_HIDE_AMOUNTS = "widget_hide_amounts"
+    private const val KEY_DARK_THEME_MODE = "dark_theme_mode"
     private const val KEY_TERMS_ACCEPTED_VERSION = "terms_accepted_version"
     private const val KEY_NOTIFICATION_PERMISSION_REQUESTED = "notification_permission_requested"
     private const val KEY_NAV_BAR_AUTO_HIDE_MS = "nav_bar_auto_hide_ms"
     private const val KEY_STOCK_OCR_BETA_ENABLED = "stock_ocr_beta_enabled"
 
     const val CURRENT_TERMS_VERSION = 2
+    const val DARK_MODE_SYSTEM = "SYSTEM"
+    const val DARK_MODE_LIGHT = "LIGHT"
+    const val DARK_MODE_DARK = "DARK"
 
     fun isScreenPrivacyEnabled(context: Context): Boolean {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -59,6 +64,38 @@ object AppSecurityPreferences {
     fun setAppLockEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
             putBoolean(KEY_APP_LOCK_ENABLED, enabled)
+        }
+    }
+
+    /**
+     * S8：隱藏桌面小工具金額。若未手動設定，開啟 App 鎖時預設亦隱藏小工具金額以防鎖定螢幕外洩。
+     */
+    fun isWidgetHideAmountsEnabled(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return if (prefs.contains(KEY_WIDGET_HIDE_AMOUNTS)) {
+            prefs.getBoolean(KEY_WIDGET_HIDE_AMOUNTS, false)
+        } else {
+            prefs.getBoolean(KEY_APP_LOCK_ENABLED, false)
+        }
+    }
+
+    fun setWidgetHideAmountsEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
+            putBoolean(KEY_WIDGET_HIDE_AMOUNTS, enabled)
+        }
+    }
+
+    /**
+     * A9：深淺色外觀模式（"SYSTEM" / "LIGHT" / "DARK"）。
+     */
+    fun getDarkThemeMode(context: Context): String {
+        return context.getSharedPreferences(UI_PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_DARK_THEME_MODE, "SYSTEM") ?: "SYSTEM"
+    }
+
+    fun setDarkThemeMode(context: Context, mode: String) {
+        context.getSharedPreferences(UI_PREFS_NAME, Context.MODE_PRIVATE).edit {
+            putString(KEY_DARK_THEME_MODE, mode)
         }
     }
 

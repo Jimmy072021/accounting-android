@@ -3,6 +3,7 @@ package com.example.accounting.data.remote
 import android.content.Context
 import com.example.accounting.domain.calculator.CardPresetCatalogSet
 import com.example.accounting.domain.calculator.CardRewardPresetsCatalog
+import com.example.accounting.domain.util.runCatchingCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,6 +17,7 @@ import javax.net.ssl.HttpsURLConnection
 /**
  * 負責從獨立 GitHub Raw HTTPS JSON（`card_presets.json`）自動同步台灣各銀行卡片回饋範本庫，
  * 離線或檔案尚未建立時自動使用內建全台灣銀行卡片庫，絕不影響離線操作。
+ * 支援透過 `#sha256=<64-hex>` 釘選內容雜湊值驗證完整性（S12）。
  */
 class CardPresetSyncManager(context: Context) {
 
@@ -38,6 +40,11 @@ class CardPresetSyncManager(context: Context) {
 
     fun loadCachedCatalog() {
         val cachedJson = prefs.getString(KEY_CACHED_JSON, null) ?: return
+        val expectedPin = RewardExclusionRuleManager.extractSha256PinFromUrl(_configuredUrl.value)
+        if (expectedPin != null && RewardExclusionRuleManager.sha256Hex(cachedJson) != expectedPin) {
+            CardRewardPresetsCatalog.resetToBuiltIn()
+            return
+        }
         CardRewardPresetsCatalog.parseCatalogJson(cachedJson, isFromRemote = true)
             .onSuccess { CardRewardPresetsCatalog.applyCatalog(it) }
             .onFailure { CardRewardPresetsCatalog.resetToBuiltIn() }
@@ -73,19 +80,26 @@ class CardPresetSyncManager(context: Context) {
         }
         _isSyncing.value = true
         try {
-            val targetUrl = RewardExclusionRuleManager.normalizeAndValidateUrl(_configuredUrl.value).getOrThrow()
-            val rawJson = fetchHttpsJson(targetUrl)
-            val parsed = CardRewardPresetsCatalog.parseCatalogJson(rawJson, isFromRemote = true).getOrThrow()
-            val now = System.currentTimeMillis()
-            prefs.edit()
-                .putString(KEY_CACHED_JSON, rawJson)
-                .putLong(KEY_LAST_SYNCED_AT, now)
-                .apply()
-            _lastSyncedAt.value = now
-            CardRewardPresetsCatalog.applyCatalog(parsed)
-            Result.success(parsed)
-        } catch (e: Exception) {
-            Result.failure(e)
+            runCatchingCancellable {
+                val configured = RewardExclusionRuleManager.normalizeAndValidateUrl(_configuredUrl.value).getOrThrow()
+                val expectedPin = RewardExclusionRuleManager.extractSha256PinFromUrl(configured)
+                val rawJson = fetchHttpsJson(RewardExclusionRuleManager.stripHashFragment(configured))
+                val actualHash = RewardExclusionRuleManager.sha256Hex(rawJson)
+                if (expectedPin != null) {
+                    require(actualHash.equals(expectedPin, ignoreCase = true)) {
+                        "遠端卡片庫 SHA-256 驗證不符，已拒絕載入"
+                    }
+                }
+                val parsed = CardRewardPresetsCatalog.parseCatalogJson(rawJson, isFromRemote = true).getOrThrow()
+                val now = System.currentTimeMillis()
+                prefs.edit()
+                    .putString(KEY_CACHED_JSON, rawJson)
+                    .putLong(KEY_LAST_SYNCED_AT, now)
+                    .apply()
+                _lastSyncedAt.value = now
+                CardRewardPresetsCatalog.applyCatalog(parsed)
+                parsed
+            }
         } finally {
             _isSyncing.value = false
         }

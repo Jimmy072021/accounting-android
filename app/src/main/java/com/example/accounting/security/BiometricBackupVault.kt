@@ -21,19 +21,22 @@ import javax.crypto.spec.GCMParameterSpec
  * 方案 A（密碼 + 指紋快捷加解密）之本機硬體安全金鑰箱。
  *
  * - 使用 Android Keystore 產生 256-bit AES/GCM 硬體保護金鑰（綁定 BIOMETRIC_STRONG，每次加解密皆須即時指紋驗證）。
+ * - S14：採雙別名（A/B）輪替寫入——重新綁定密碼時先在備用別名建立暫存金鑰，
+ *   待指紋驗證與加密寫入成功後才切換 active alias 並刪除舊金鑰；若中途取消或失敗則刪除暫存金鑰，原綁定完好無損。
  * - 僅將「經 Keystore 加密後的備份密碼密文與 IV」存放於已排除雲端備份的 `accounting_security_prefs`。
- * - 實際 JSON 備份檔仍由使用者設定的備份密碼以 AES-256-GCM + PBKDF2 加密，確保換新手機時仍可跨裝置以密碼還原。
  */
 object BiometricBackupVault {
 
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
-    private const val KEY_ALIAS = "morandi_backup_biometric_key_v1"
+    private const val KEY_ALIAS_A = "morandi_backup_biometric_key_v1"
+    private const val KEY_ALIAS_B = "morandi_backup_biometric_key_v2"
     private const val CIPHER_TRANSFORMATION = "AES/GCM/NoPadding"
     private const val GCM_TAG_BITS = 128
 
     private const val PREFS_NAME = "accounting_security_prefs"
     private const val KEY_VAULT_CIPHERTEXT = "backup_vault_ciphertext_v1"
     private const val KEY_VAULT_IV = "backup_vault_iv_v1"
+    private const val KEY_VAULT_ACTIVE_ALIAS = "backup_vault_active_alias_v1"
 
     private const val AUTHENTICATOR = BiometricManager.Authenticators.BIOMETRIC_STRONG
 
@@ -54,13 +57,13 @@ object BiometricBackupVault {
         val iv = prefs.getString(KEY_VAULT_IV, null)
         if (ciphertext.isNullOrBlank() || iv.isNullOrBlank()) return false
 
+        val activeAlias = getActiveAlias(context)
         val hasKey = runCatching {
             val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-            ks.containsAlias(KEY_ALIAS)
+            ks.containsAlias(activeAlias)
         }.getOrDefault(false)
 
         if (!hasKey) {
-            // 例如透過換機移轉複製了 prefs 但硬體 Keystore 金鑰不存在於新手機時，自動清除過期紀錄
             clearStoredCiphertextOnly(context)
             return false
         }
@@ -68,7 +71,7 @@ object BiometricBackupVault {
     }
 
     /**
-     * 透過即時指紋驗證將備份密碼加密存入本機安全金鑰箱。
+     * 透過即時指紋驗證將備份密碼加密存入本機安全金鑰箱（S14：不提前摧毀既有金鑰）。
      */
     fun savePasswordWithBiometric(
         activity: FragmentActivity,
@@ -82,12 +85,16 @@ object BiometricBackupVault {
             return
         }
 
+        val previousAlias = getActiveAlias(activity)
+        val stagingAlias = if (previousAlias == KEY_ALIAS_A) KEY_ALIAS_B else KEY_ALIAS_A
+
         val cipher = runCatching {
-            val secretKey = generateFreshBiometricKey()
+            val secretKey = generateFreshBiometricKey(stagingAlias)
             Cipher.getInstance(CIPHER_TRANSFORMATION).apply {
                 init(Cipher.ENCRYPT_MODE, secretKey)
             }
         }.getOrElse { err ->
+            deleteKeyAliasQuietly(stagingAlias)
             onError("無法初始化硬體安全金鑰：${err.message ?: "未知錯誤"}")
             return
         }
@@ -98,6 +105,7 @@ object BiometricBackupVault {
                 super.onAuthenticationSucceeded(result)
                 val authedCipher = result.cryptoObject?.cipher
                 if (authedCipher == null) {
+                    deleteKeyAliasQuietly(stagingAlias)
                     onError("指紋驗證未回傳加密通道，請重試")
                     return
                 }
@@ -108,9 +116,15 @@ object BiometricBackupVault {
                     activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
                         putString(KEY_VAULT_CIPHERTEXT, Base64.encodeToString(encryptedBytes, Base64.NO_WRAP))
                         putString(KEY_VAULT_IV, Base64.encodeToString(ivBytes, Base64.NO_WRAP))
+                        putString(KEY_VAULT_ACTIVE_ALIAS, stagingAlias)
+                    }
+                    // 新金鑰與密文皆已安全落地，才刪除舊別名金鑰
+                    if (previousAlias != stagingAlias) {
+                        deleteKeyAliasQuietly(previousAlias)
                     }
                     onSuccess()
                 } catch (e: Exception) {
+                    deleteKeyAliasQuietly(stagingAlias)
                     onError("儲存指紋備份密碼失敗：${e.message ?: "請重試"}")
                 } finally {
                     plainBytes.fill(0)
@@ -119,6 +133,8 @@ object BiometricBackupVault {
 
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                 super.onAuthenticationError(errorCode, errString)
+                // 使用者取消或驗證失敗：只清除暫存金鑰，完整保留既有綁定
+                deleteKeyAliasQuietly(stagingAlias)
                 if (isCancelError(errorCode)) {
                     onCancel()
                 } else {
@@ -171,8 +187,9 @@ object BiometricBackupVault {
             return
         }
 
+        val activeAlias = getActiveAlias(activity)
         val cipher = try {
-            val secretKey = loadExistingKey()
+            val secretKey = loadExistingKey(activeAlias)
             if (secretKey == null) {
                 clearSavedPassword(activity)
                 onInvalidated("找不到本機指紋金鑰，請手動輸入原本的備份密碼")
@@ -237,30 +254,42 @@ object BiometricBackupVault {
      */
     fun clearSavedPassword(context: Context) {
         clearStoredCiphertextOnly(context)
-        runCatching {
-            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-            if (ks.containsAlias(KEY_ALIAS)) {
-                ks.deleteEntry(KEY_ALIAS)
-            }
-        }
+        deleteKeyAliasQuietly(KEY_ALIAS_A)
+        deleteKeyAliasQuietly(KEY_ALIAS_B)
+    }
+
+    private fun getActiveAlias(context: Context): String {
+        val saved = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_VAULT_ACTIVE_ALIAS, null)
+        return if (saved == KEY_ALIAS_B) KEY_ALIAS_B else KEY_ALIAS_A
     }
 
     private fun clearStoredCiphertextOnly(context: Context) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
             remove(KEY_VAULT_CIPHERTEXT)
             remove(KEY_VAULT_IV)
+            remove(KEY_VAULT_ACTIVE_ALIAS)
         }
     }
 
-    private fun loadExistingKey(): SecretKey? {
-        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        return ks.getKey(KEY_ALIAS, null) as? SecretKey
+    private fun deleteKeyAliasQuietly(alias: String) {
+        runCatching {
+            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            if (ks.containsAlias(alias)) {
+                ks.deleteEntry(alias)
+            }
+        }
     }
 
-    private fun generateFreshBiometricKey(): SecretKey {
+    private fun loadExistingKey(alias: String): SecretKey? {
+        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        return ks.getKey(alias, null) as? SecretKey
+    }
+
+    private fun generateFreshBiometricKey(alias: String): SecretKey {
         val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         val builder = KeyGenParameterSpec.Builder(
-            KEY_ALIAS,
+            alias,
             KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
         )
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)

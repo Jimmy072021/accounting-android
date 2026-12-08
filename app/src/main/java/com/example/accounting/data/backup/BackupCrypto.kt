@@ -1,5 +1,6 @@
 package com.example.accounting.data.backup
 
+import com.example.accounting.domain.util.runCatchingCancellable
 import java.security.SecureRandom
 import java.util.Base64
 import javax.crypto.AEADBadTagException
@@ -12,11 +13,25 @@ import javax.crypto.spec.SecretKeySpec
 /**
  * 提供完整備份 JSON 的選配密碼加密與解密（AES-256-GCM + PBKDF2WithHmacSHA256）。
  * 純 JVM 標準密碼學與純 Kotlin JSON 封裝，不依賴 Android Framework，方便單元測試與跨裝置相容。
+ *
+ * S15：
+ * - v2 格式以完整 JSON 解析器讀取封裝欄位（不再用正規表示式擷取），
+ *   並將 format / cipher / kdf / iterations / salt / iv 等標頭以 AAD 綁定至 GCM 驗證標籤，
+ *   任何標頭被竄改（例如降低 iterations）都會導致解密失敗。
+ * - 仍可解密舊版 v1（無 AAD）備份，確保向下相容。
  */
 object BackupCrypto {
 
-    const val ENCRYPTED_FORMAT = "morandi-accounting-backup-enc-v1"
-    const val MIN_PASSWORD_LENGTH = 8
+    const val ENCRYPTED_FORMAT_V1 = "morandi-accounting-backup-enc-v1"
+    const val ENCRYPTED_FORMAT_V2 = "morandi-accounting-backup-enc-v2"
+
+    /** 新建立的加密備份一律使用 v2 格式 */
+    const val ENCRYPTED_FORMAT = ENCRYPTED_FORMAT_V2
+
+    /** S4：加密密碼最少 10 碼（解密端僅要求非空，以相容舊版 8 碼密碼建立的備份） */
+    const val MIN_PASSWORD_LENGTH = 10
+
+    private const val CIPHER_NAME = "AES-256-GCM"
     private const val KDF_ALGORITHM = "PBKDF2WithHmacSHA256"
     private const val CIPHER_ALGORITHM = "AES/GCM/NoPadding"
     const val DEFAULT_ITERATIONS = 600_000
@@ -27,55 +42,64 @@ object BackupCrypto {
     private const val IV_BYTES = 12
     private const val GCM_TAG_BITS = 128
 
-    private val ENCRYPTED_TRUE_REGEX = Regex(""""encrypted"\s*:\s*true\b""")
-    private val STRING_FIELD_REGEX_CACHE = mapOf(
-        "format" to Regex(""""format"\s*:\s*"([^"]*)""""),
-        "salt" to Regex(""""salt"\s*:\s*"([^"]*)""""),
-        "iv" to Regex(""""iv"\s*:\s*"([^"]*)""""),
-        "ciphertext" to Regex(""""ciphertext"\s*:\s*"([^"]*)"""")
+    private val SUPPORTED_FORMATS = setOf(ENCRYPTED_FORMAT_V1, ENCRYPTED_FORMAT_V2)
+
+    private data class Envelope(
+        val format: String,
+        val cipherName: String,
+        val kdf: String,
+        val iterations: Int,
+        val saltB64: String,
+        val ivB64: String,
+        val ciphertextB64: String
     )
-    private val ITERATIONS_REGEX = Regex(""""iterations"\s*:\s*(\d+)""")
 
     /**
-     * 快速偵測輸入的 JSON 內容是否為本 App 加密過的備份封裝檔。
+     * 快速偵測輸入的 JSON 內容是否為本 App 加密過的備份封裝檔（v1 或 v2）。
      */
-    fun isEncryptedBackup(rawText: String): Boolean {
-        val trimmed = rawText.trim()
-        if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return false
-        if (!ENCRYPTED_TRUE_REGEX.containsMatchIn(trimmed)) return false
-        val format = extractStringField(trimmed, "format") ?: return false
-        val ciphertext = extractStringField(trimmed, "ciphertext") ?: return false
-        return format == ENCRYPTED_FORMAT && ciphertext.isNotBlank()
-    }
+    fun isEncryptedBackup(rawText: String): Boolean = parseEnvelopeOrNull(rawText) != null
 
     /**
-     * 使用使用者自訂密碼將完整備份明文 JSON 加密為 AES-256-GCM JSON 封裝檔。
+     * 使用使用者自訂密碼將完整備份明文 JSON 加密為 AES-256-GCM v2 JSON 封裝檔（標頭以 AAD 綁定）。
      */
-    fun encrypt(plainJson: String, password: CharArray): Result<String> = runCatching {
+    fun encrypt(plainJson: String, password: CharArray): Result<String> = runCatchingCancellable {
         require(password.size >= MIN_PASSWORD_LENGTH) {
             "加密密碼至少需輸入 $MIN_PASSWORD_LENGTH 個字元"
         }
         val random = SecureRandom()
         val salt = ByteArray(SALT_BYTES).also { random.nextBytes(it) }
         val iv = ByteArray(IV_BYTES).also { random.nextBytes(it) }
+        val encoder = Base64.getEncoder()
+        val saltB64 = encoder.encodeToString(salt)
+        val ivB64 = encoder.encodeToString(iv)
+
+        val header = Envelope(
+            format = ENCRYPTED_FORMAT_V2,
+            cipherName = CIPHER_NAME,
+            kdf = KDF_ALGORITHM,
+            iterations = DEFAULT_ITERATIONS,
+            saltB64 = saltB64,
+            ivB64 = ivB64,
+            ciphertextB64 = ""
+        )
 
         val keyBytes = deriveKey(password, salt, DEFAULT_ITERATIONS)
         try {
-            val secretKey = SecretKeySpec(keyBytes, "AES")
             val cipher = Cipher.getInstance(CIPHER_ALGORITHM)
-            cipher.init(Cipher.ENCRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(GCM_TAG_BITS, iv))
+            cipher.updateAAD(buildAad(header))
             val ciphertext = cipher.doFinal(plainJson.toByteArray(Charsets.UTF_8))
 
-            val encoder = Base64.getEncoder()
             buildString {
                 appendLine("{")
                 appendLine("""  "encrypted": true,""")
-                appendLine("""  "format": "$ENCRYPTED_FORMAT",""")
-                appendLine("""  "cipher": "AES-256-GCM",""")
-                appendLine("""  "kdf": "$KDF_ALGORITHM",""")
-                appendLine("""  "iterations": $DEFAULT_ITERATIONS,""")
-                appendLine("""  "salt": "${encoder.encodeToString(salt)}",""")
-                appendLine("""  "iv": "${encoder.encodeToString(iv)}",""")
+                appendLine("""  "format": "${header.format}",""")
+                appendLine("""  "cipher": "${header.cipherName}",""")
+                appendLine("""  "kdf": "${header.kdf}",""")
+                appendLine("""  "iterations": ${header.iterations},""")
+                appendLine("""  "aad": "header-v2",""")
+                appendLine("""  "salt": "$saltB64",""")
+                appendLine("""  "iv": "$ivB64",""")
                 appendLine("""  "ciphertext": "${encoder.encodeToString(ciphertext)}"""")
                 append("}")
             }
@@ -85,38 +109,36 @@ object BackupCrypto {
     }
 
     /**
-     * 使用密碼解密 AES-256-GCM 備份封裝檔，還原出原始完整備份 JSON。
+     * 使用密碼解密 AES-256-GCM 備份封裝檔（自動辨識 v1／v2），還原出原始完整備份 JSON。
      */
-    fun decrypt(encryptedJson: String, password: CharArray): Result<String> = runCatching {
+    fun decrypt(encryptedJson: String, password: CharArray): Result<String> = runCatchingCancellable {
         require(password.isNotEmpty()) { "請輸入備份解密密碼" }
-        val trimmed = encryptedJson.trim()
-        require(isEncryptedBackup(trimmed)) {
-            "此檔案不是有效的加密備份格式"
-        }
+        val envelope = parseEnvelopeOrNull(encryptedJson)
+            ?: throw IllegalArgumentException("此檔案不是有效的加密備份格式")
 
-        val iterations = ITERATIONS_REGEX.find(trimmed)?.groupValues?.get(1)?.toIntOrNull()
-            ?: DEFAULT_ITERATIONS
-        require(iterations in MIN_ITERATIONS..MAX_ITERATIONS) {
+        require(envelope.iterations in MIN_ITERATIONS..MAX_ITERATIONS) {
             "備份加密參數異常，無法解密"
         }
-
-        val saltB64 = extractStringField(trimmed, "salt") ?: error("加密備份檔缺少 salt 欄位")
-        val ivB64 = extractStringField(trimmed, "iv") ?: error("加密備份檔缺少 iv 欄位")
-        val cipherB64 = extractStringField(trimmed, "ciphertext") ?: error("加密備份檔缺少 ciphertext 欄位")
+        require(envelope.kdf == KDF_ALGORITHM && envelope.cipherName == CIPHER_NAME) {
+            "不支援的備份加密演算法"
+        }
 
         val decoder = Base64.getDecoder()
-        val salt = decoder.decode(saltB64)
-        val iv = decoder.decode(ivB64)
-        val ciphertext = decoder.decode(cipherB64)
+        val salt = runCatching { decoder.decode(envelope.saltB64) }.getOrNull()
+        val iv = runCatching { decoder.decode(envelope.ivB64) }.getOrNull()
+        val ciphertext = runCatching { decoder.decode(envelope.ciphertextB64) }.getOrNull()
+        require(salt != null && iv != null && ciphertext != null) { "加密備份檔資料不完整或已損毀" }
         require(salt.size >= 8 && iv.size == IV_BYTES && ciphertext.size > 16) {
             "加密備份檔資料不完整或已損毀"
         }
 
-        val keyBytes = deriveKey(password, salt, iterations)
+        val keyBytes = deriveKey(password, salt, envelope.iterations)
         try {
-            val secretKey = SecretKeySpec(keyBytes, "AES")
             val cipher = Cipher.getInstance(CIPHER_ALGORITHM)
-            cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(GCM_TAG_BITS, iv))
+            if (envelope.format == ENCRYPTED_FORMAT_V2) {
+                cipher.updateAAD(buildAad(envelope))
+            }
             val plainBytes = cipher.doFinal(ciphertext)
             String(plainBytes, Charsets.UTF_8)
         } catch (_: AEADBadTagException) {
@@ -126,10 +148,47 @@ object BackupCrypto {
         }
     }
 
-    private fun extractStringField(json: String, field: String): String? {
-        val regex = STRING_FIELD_REGEX_CACHE[field] ?: return null
-        return regex.find(json)?.groupValues?.get(1)
+    /**
+     * 以實際 JSON 解析讀取封裝欄位；欄位型別不符、缺漏或格式不明時回傳 null。
+     */
+    private fun parseEnvelopeOrNull(rawText: String): Envelope? {
+        val trimmed = rawText.removePrefix("\uFEFF").trim()
+        if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return null
+        if (trimmed.length > FullBackupSerializer.MAX_BACKUP_BYTES * 2) return null
+        val root = runCatching { FullBackupSerializer.parseJsonObject(trimmed) }.getOrNull() ?: return null
+        if (root["encrypted"] != true) return null
+        val format = root["format"] as? String ?: return null
+        if (format !in SUPPORTED_FORMATS) return null
+        val ciphertext = (root["ciphertext"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+        val salt = root["salt"] as? String ?: return null
+        val iv = root["iv"] as? String ?: return null
+        val iterations = when (val raw = root["iterations"]) {
+            null -> DEFAULT_ITERATIONS
+            is Long -> raw.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+            is Int -> raw
+            else -> return null
+        }
+        return Envelope(
+            format = format,
+            cipherName = (root["cipher"] as? String) ?: CIPHER_NAME,
+            kdf = (root["kdf"] as? String) ?: KDF_ALGORITHM,
+            iterations = iterations,
+            saltB64 = salt,
+            ivB64 = iv,
+            ciphertextB64 = ciphertext
+        )
     }
+
+    /** v2 AAD：以固定順序與分隔字元串接所有標頭欄位 */
+    private fun buildAad(envelope: Envelope): ByteArray =
+        listOf(
+            envelope.format,
+            envelope.cipherName,
+            envelope.kdf,
+            envelope.iterations.toString(),
+            envelope.saltB64,
+            envelope.ivB64
+        ).joinToString(separator = "\n").toByteArray(Charsets.UTF_8)
 
     private fun deriveKey(password: CharArray, salt: ByteArray, iterations: Int): ByteArray {
         val spec = PBEKeySpec(password, salt, iterations, KEY_LENGTH_BITS)

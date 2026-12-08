@@ -20,6 +20,8 @@ import com.example.accounting.data.local.model.MonthlyAggregate
 import com.example.accounting.domain.calculator.RolloverBalanceCalculator
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.domain.util.DateAndCurrencyUtils.toYearMonthInt
+import com.example.accounting.domain.util.runCatchingCancellable
+import com.example.accounting.security.AppSecurityPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -143,7 +145,7 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
 
             scheduleMidnightRefreshIfNeeded(appContext)
             widgetScope.launch {
-                runCatching {
+                runCatchingCancellable {
                     updateAppWidgets(appContext, manager, ids)
                 }
             }
@@ -179,7 +181,7 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
                 .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
                 .build()
 
-            runCatching {
+            runCatchingCancellable {
                 WorkManager.getInstance(appContext).enqueueUniqueWork(
                     MIDNIGHT_REFRESH_WORK_NAME,
                     ExistingWorkPolicy.REPLACE,
@@ -189,7 +191,7 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
         }
 
         fun cancelMidnightRefresh(context: Context) {
-            runCatching {
+            runCatchingCancellable {
                 WorkManager.getInstance(context.applicationContext)
                     .cancelUniqueWork(MIDNIGHT_REFRESH_WORK_NAME)
             }
@@ -202,6 +204,7 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
         ) {
             val snapshot = loadSnapshot(context)
             val theme = WidgetThemePreferences.getSelectedTheme(context)
+            val hideAmounts = AppSecurityPreferences.isWidgetHideAmountsEnabled(context)
             val openHomePendingIntent = buildOpenHomePendingIntent(context)
             val quickAddPendingIntent = buildQuickAddPendingIntent(context)
 
@@ -215,6 +218,7 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
                         context = context,
                         data = snapshot,
                         theme = theme,
+                        hideAmounts = hideAmounts,
                         showBalanceInline = minWidthDp >= COMPACT_BAR_WIDE_MIN_WIDTH_DP,
                         openHomePendingIntent = openHomePendingIntent,
                         quickAddPendingIntent = quickAddPendingIntent,
@@ -224,6 +228,7 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
                         context = context,
                         data = snapshot,
                         theme = theme,
+                        hideAmounts = hideAmounts,
                         openHomePendingIntent = openHomePendingIntent,
                         quickAddPendingIntent = quickAddPendingIntent,
                     )
@@ -241,11 +246,11 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
             val tomorrowStart = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
 
             val txDao = AccountingDatabase.getInstance(context).transactionDao()
-            val aggregate = runCatching { txDao.getMonthlyAggregateOnce(ymInt) }
+            val aggregate = runCatchingCancellable { txDao.getMonthlyAggregateOnce(ymInt) }
                 .getOrDefault(MonthlyAggregate())
-            val carryOver = runCatching { txDao.getCarryOverBalanceBeforeOnce(ymInt) }
+            val carryOver = runCatchingCancellable { txDao.getCarryOverBalanceBeforeOnce(ymInt) }
                 .getOrDefault(0L)
-            val todayExpense = runCatching { txDao.getExpenseInRangeOnce(todayStart, tomorrowStart) }
+            val todayExpense = runCatchingCancellable { txDao.getExpenseInRangeOnce(todayStart, tomorrowStart) }
                 .getOrDefault(0L)
 
             val rollover = RolloverBalanceCalculator.calculate(
@@ -266,6 +271,7 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
             context: Context,
             data: WidgetSnapshot,
             theme: WidgetTheme,
+            hideAmounts: Boolean,
             openHomePendingIntent: PendingIntent,
             quickAddPendingIntent: PendingIntent,
         ): RemoteViews {
@@ -286,20 +292,23 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
             views.setTextColor(R.id.widget_balance_label, theme.mutedTextColor)
             views.setTextColor(R.id.widget_balance_amount, theme.primaryTextColor)
 
-            // 精簡三項核心資訊
+            // 精簡三項核心資訊（S8：若開啟隱藏金額，僅顯示遮罩符號）
             views.setTextViewText(R.id.widget_month_label, "${data.monthValue}月支出")
             views.setTextViewText(
                 R.id.widget_expense_amount,
-                DateAndCurrencyUtils.formatAmount(data.monthlyExpense),
+                formatWidgetAmount(data.monthlyExpense, hideAmounts, compact = false),
             )
-            views.setTextViewText(R.id.widget_today_amount, formatCompactDollar(data.todayExpense))
+            views.setTextViewText(
+                R.id.widget_today_amount,
+                formatWidgetAmount(data.todayExpense, hideAmounts, compact = true),
+            )
             views.setTextViewText(
                 R.id.widget_balance_label,
-                if (data.isOverdraft) "本月透支" else "可用結餘",
+                if (!hideAmounts && data.isOverdraft) "本月透支" else "可用結餘",
             )
             views.setTextViewText(
                 R.id.widget_balance_amount,
-                formatCompactDollar(data.cumulativeBalance),
+                formatWidgetAmount(data.cumulativeBalance, hideAmounts, compact = true),
             )
 
             views.setOnClickPendingIntent(R.id.widget_root, openHomePendingIntent)
@@ -311,6 +320,7 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
             context: Context,
             data: WidgetSnapshot,
             theme: WidgetTheme,
+            hideAmounts: Boolean,
             showBalanceInline: Boolean,
             openHomePendingIntent: PendingIntent,
             quickAddPendingIntent: PendingIntent,
@@ -328,21 +338,32 @@ class ExpenseWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.widget_month_label, "${data.monthValue}月支出")
             views.setTextViewText(
                 R.id.widget_expense_amount,
-                DateAndCurrencyUtils.formatAmount(data.monthlyExpense),
+                formatWidgetAmount(data.monthlyExpense, hideAmounts, compact = false),
             )
 
-            val todayPart = "本日 ${formatCompactDollar(data.todayExpense)}"
-            val subText = if (showBalanceInline) {
-                val balanceLabel = if (data.isOverdraft) "透支" else "結餘"
-                "$todayPart · $balanceLabel ${formatCompactDollar(data.cumulativeBalance)}"
+            val subText = if (hideAmounts) {
+                "金額已隱藏 · 點擊解鎖檢視"
             } else {
-                todayPart
+                val todayPart = "本日 ${formatCompactDollar(data.todayExpense)}"
+                if (showBalanceInline) {
+                    val balanceLabel = if (data.isOverdraft) "透支" else "結餘"
+                    "$todayPart · $balanceLabel ${formatCompactDollar(data.cumulativeBalance)}"
+                } else {
+                    todayPart
+                }
             }
             views.setTextViewText(R.id.widget_sub_summary, subText)
 
             views.setOnClickPendingIntent(R.id.widget_root, openHomePendingIntent)
             views.setOnClickPendingIntent(R.id.widget_add_button, quickAddPendingIntent)
             return views
+        }
+
+        internal fun formatWidgetAmount(amount: Long, hideAmounts: Boolean, compact: Boolean): String {
+            if (hideAmounts) {
+                return if (compact) "••••" else "NT$ ••••"
+            }
+            return if (compact) formatCompactDollar(amount) else DateAndCurrencyUtils.formatAmount(amount)
         }
 
         private fun formatCompactDollar(amount: Long): String {

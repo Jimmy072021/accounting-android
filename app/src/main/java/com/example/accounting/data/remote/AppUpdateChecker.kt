@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import com.example.accounting.data.backup.FullBackupSerializer
+import com.example.accounting.domain.util.runCatchingCancellable
 import com.example.accounting.notification.AppUpdateNotifier
 import com.example.accounting.notification.AppUpdatePreferences
 import kotlinx.coroutines.Dispatchers
@@ -192,7 +193,7 @@ object AppUpdateChecker {
         context: Context,
         apiUrl: String = DEFAULT_LATEST_RELEASE_API_URL
     ): Result<AppUpdateCheckResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingCancellable {
             val currentVersion = getInstalledVersionName(context)
             val rawJson = fetchHttpsReleaseJson(apiUrl)
             val release = parseLatestReleaseJson(rawJson).getOrThrow()
