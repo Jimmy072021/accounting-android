@@ -502,7 +502,7 @@ fun AddEditTransactionSheet(
                     },
                     label = {
                         Text(
-                            if (effectiveType == TransactionType.EXPENSE && useDiscount) {
+                            if (selectedType == TransactionType.EXPENSE && useDiscount) {
                                 "消費原價 (NT$)"
                             } else {
                                 "金額 (NT$)"
@@ -550,8 +550,8 @@ fun AddEditTransactionSheet(
                 }
             }
 
-            // 點數／折扣折抵區塊（僅支出顯示）
-            if (effectiveType == TransactionType.EXPENSE) {
+            // 點數／折扣折抵區塊（僅一般支出顯示，轉帳含「轉給他人」不顯示）
+            if (selectedType == TransactionType.EXPENSE) {
                 Spacer(modifier = Modifier.height(12.dp))
                 val enteredOriginal = amountText.toLongOrNull() ?: 0L
                 val enteredDiscount = discountAmountText.toLongOrNull() ?: 0L
@@ -1301,7 +1301,7 @@ fun AddEditTransactionSheet(
                 onClick = {
                     if (isSaving) return@Button
                     val enteredAmount = amountText.toLongOrNull() ?: 0L
-                    val appliedDiscount = if (effectiveType == TransactionType.EXPENSE && useDiscount) {
+                    val appliedDiscount = if (selectedType == TransactionType.EXPENSE && useDiscount) {
                         discountAmountText.toLongOrNull() ?: 0L
                     } else {
                         0L
@@ -1311,7 +1311,7 @@ fun AddEditTransactionSheet(
                         errorMessage = "請輸入大於 0 的金額"
                         return@Button
                     }
-                    if (effectiveType == TransactionType.EXPENSE && useDiscount && appliedDiscount <= 0L) {
+                    if (selectedType == TransactionType.EXPENSE && useDiscount && appliedDiscount <= 0L) {
                         errorMessage = "請輸入大於 0 的折抵金額，或關閉折扣開關"
                         return@Button
                     }
