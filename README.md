@@ -177,3 +177,9 @@ cd accounting-android
 
 ### `v1.0.9`（2026-12-08）
 - 定期定額分批股數精準估值（DB v15）與實驗性截圖辨識持股（Beta，預設關閉）；強化刪除帳戶轉帳保留、鎖定帳戶原子性、固定開支補帳與背景排程、`Asia/Taipei` 基準時區、App 鎖與防截圖、Release 簽章防線與 Room Migration／Repository 整合測試。
+
+### `v1.0.0 – v1.0.8` 版本大整理（初期建立與功能演進）
+- **核心記帳與視覺化基礎**：建立純本機 Room 記帳架構、莫蘭迪多主題介面與桌面迷你總覽小工具（Widget）；支援支出／收入圓餅圖大分類下鑽小分類、大／小分類自動歸類、底部導覽列自動縮起設定與首次啟動通知授權。
+- **帳戶、卡片回饋與台美股追蹤**：內建台灣銀行信用卡／簽帳卡回饋範本與不回饋自動排除偵測（支援 GitHub Raw HTTPS 單向同步）、優化長點數名稱自適應排版、轉帳模式移除點數折抵誤用；加入銀行帳戶即時同步與舊版帳務資料自動校正；整合台美股即時報價、未實現損益圖表與 `BigDecimal` 台股精確估值。
+- **隱私安全與自動化排程**：導入 App 生物辨識／裝置密碼鎖、防截圖（`FLAG_SECURE`）、AES-256-GCM 密碼加密 JSON 備份（含 Android Keystore 指紋快捷加解密）、CSV 匯出、鎖屏隱私通知（`VISIBILITY_PRIVATE`）、`WorkManager` 每日股票損益與免 Firebase 的 GitHub Releases 新版本更新推播，以及獨立隱私權政策與 Room Schema 匯出追蹤。
+- 詳細逐版變更紀錄請參閱 [`CHANGELOG.md`](CHANGELOG.md)。
