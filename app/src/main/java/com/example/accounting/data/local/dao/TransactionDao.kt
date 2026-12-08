@@ -164,6 +164,31 @@ interface TransactionDao {
         SELECT
             COALESCE(c.id, -1) AS categoryId,
             COALESCE(c.name, '未分類') AS categoryName,
+            COALESCE(s.id, -1) AS subcategoryId,
+            COALESCE(s.name, '一般' || COALESCE(c.name, '收入')) AS subcategoryName,
+            COALESCE(c.iconKey, 'more_horiz') AS iconKey,
+            COALESCE(c.colorHex, 4285434740) AS colorHex,
+            SUM(t.amount) AS totalAmount
+        FROM transactions t
+        LEFT JOIN categories c ON t.categoryId = c.id
+        LEFT JOIN subcategories s ON t.subcategoryId = s.id
+        WHERE t.yearMonth = :yearMonth
+          AND t.type = 'INCOME'
+          AND COALESCE(t.categoryId, -1) = :categoryId
+        GROUP BY COALESCE(s.id, -1)
+        ORDER BY totalAmount DESC
+        """
+    )
+    fun observeMonthlyIncomeBySubcategory(
+        yearMonth: Int,
+        categoryId: Long
+    ): Flow<List<SubcategoryExpenseSummary>>
+
+    @Query(
+        """
+        SELECT
+            COALESCE(c.id, -1) AS categoryId,
+            COALESCE(c.name, '未分類') AS categoryName,
             COALESCE(s.id, -COALESCE(c.id, 1)) AS subcategoryId,
             COALESCE(s.name, COALESCE(c.name, '未分類')) AS subcategoryName,
             COALESCE(c.iconKey, 'more_horiz') AS iconKey,

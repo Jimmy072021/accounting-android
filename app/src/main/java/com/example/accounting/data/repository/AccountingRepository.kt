@@ -952,6 +952,12 @@ class AccountingRepository(
     ): Flow<List<SubcategoryExpenseSummary>> =
         transactionDao.observeMonthlyExpenseBySubcategory(yearMonth, categoryId)
 
+    fun observeMonthlyIncomeBySubcategory(
+        yearMonth: Int,
+        categoryId: Long
+    ): Flow<List<SubcategoryExpenseSummary>> =
+        transactionDao.observeMonthlyIncomeBySubcategory(yearMonth, categoryId)
+
     fun observeMonthlyAllSubcategoryExpenses(yearMonth: Int): Flow<List<SubcategoryExpenseSummary>> =
         transactionDao.observeMonthlyAllSubcategoryExpenses(yearMonth)
 

@@ -123,7 +123,7 @@ object PieChartCalculator {
     }
 
     /**
-     * 「收入總表」：各收入分類佔比圓餅圖
+     * 「收入總表」：各收入大分類佔比圓餅圖（可點擊任一大分類深入檢視小分類）
      */
     fun buildIncomeCategoryChart(categories: List<CategoryExpenseSummary>): PieChartUiModel {
         val positiveItems = categories
@@ -145,7 +145,8 @@ object PieChartCalculator {
                 label = it.categoryName,
                 amount = it.totalAmount,
                 colorHex = it.colorHex,
-                iconKey = it.iconKey
+                iconKey = it.iconKey,
+                drillDownCategoryId = it.categoryId
             )
         }
 
@@ -223,21 +224,22 @@ object PieChartCalculator {
     }
 
     /**
-     * 模式二下鑽：單一大分類的「各小分類佔比」圓餅圖（例如：餐飲 → 早餐、午餐、晚餐、飲料/點心）
+     * 下鑽檢視：單一大分類的「各小分類佔比」圓餅圖（支出或收入皆適用，例如：餐飲 → 早餐／午餐／晚餐）
      */
     fun buildSubcategoryDrillDownChart(
         categoryName: String,
-        subcategories: List<SubcategoryExpenseSummary>
+        subcategories: List<SubcategoryExpenseSummary>,
+        emptyLabel: String = "尚無支出"
     ): PieChartUiModel {
         val positiveItems = subcategories
             .filter { it.totalAmount > 0L }
             .sortedByDescending { it.totalAmount }
-        val totalExpense = positiveItems.sumOf { it.totalAmount }
-        if (totalExpense <= 0L) {
+        val totalAmount = positiveItems.sumOf { it.totalAmount }
+        if (totalAmount <= 0L) {
             return PieChartUiModel(
                 slices = emptyList(),
                 isEmpty = true,
-                centerTitle = "${categoryName}尚無支出",
+                centerTitle = "${categoryName}${emptyLabel}",
                 centerAmount = 0L
             )
         }
@@ -257,7 +259,7 @@ object PieChartCalculator {
             slices = computeSlices(rawItems),
             isEmpty = false,
             centerTitle = "${categoryName}總計",
-            centerAmount = totalExpense
+            centerAmount = totalAmount
         )
     }
 

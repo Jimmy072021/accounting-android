@@ -76,14 +76,23 @@ class ChartViewModel(
 
     private val drillDownSubcategoriesFlow = combine(
         monthFlow,
+        modeFlow,
         drillDownCategoryFlow
-    ) { ym, drill -> ym to drill }.flatMapLatest { pair ->
-        val ym = pair.first
-        val drill = pair.second
+    ) { ym, mode, drill -> Triple(ym, mode, drill) }.flatMapLatest { (ym, mode, drill) ->
         if (drill == null) {
             flowOf(emptyList())
         } else {
-            repository.observeMonthlyExpenseBySubcategory(ym.toYearMonthInt(), drill.categoryId)
+            when (mode) {
+                ChartMode.EXPENSE -> repository.observeMonthlyExpenseBySubcategory(
+                    ym.toYearMonthInt(),
+                    drill.categoryId
+                )
+                ChartMode.INCOME -> repository.observeMonthlyIncomeBySubcategory(
+                    ym.toYearMonthInt(),
+                    drill.categoryId
+                )
+                ChartMode.BALANCE -> flowOf(emptyList())
+            }
         }
     }
 
@@ -108,19 +117,34 @@ class ChartViewModel(
         chartDataFlow,
         selectedSliceIdFlow
     ) { ym, mode, summary, bundle, selectedSliceId ->
-        val activeDrillDown = if (mode == ChartMode.EXPENSE) bundle.drillDown else null
+        val activeDrillDown = if (mode == ChartMode.EXPENSE || mode == ChartMode.INCOME) {
+            bundle.drillDown
+        } else {
+            null
+        }
         val pieChart = when (mode) {
             ChartMode.EXPENSE -> {
                 if (activeDrillDown != null) {
                     PieChartCalculator.buildSubcategoryDrillDownChart(
                         categoryName = activeDrillDown.categoryName,
-                        subcategories = bundle.drillSubcategories
+                        subcategories = bundle.drillSubcategories,
+                        emptyLabel = "尚無支出"
                     )
                 } else {
                     PieChartCalculator.buildExpenseCategoryChart(bundle.expenseCategories)
                 }
             }
-            ChartMode.INCOME -> PieChartCalculator.buildIncomeCategoryChart(bundle.incomeCategories)
+            ChartMode.INCOME -> {
+                if (activeDrillDown != null) {
+                    PieChartCalculator.buildSubcategoryDrillDownChart(
+                        categoryName = activeDrillDown.categoryName,
+                        subcategories = bundle.drillSubcategories,
+                        emptyLabel = "尚無收入"
+                    )
+                } else {
+                    PieChartCalculator.buildIncomeCategoryChart(bundle.incomeCategories)
+                }
+            }
             ChartMode.BALANCE -> PieChartCalculator.buildBalanceRatioChart(summary)
         }
         val validSelection = selectedSliceId?.takeIf { id -> pieChart.slices.any { it.id == id } }

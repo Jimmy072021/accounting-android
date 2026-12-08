@@ -141,7 +141,7 @@ fun MorandiDonutChart(
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(visibleSlices, donutDiameter) {
+                    .pointerInput(visibleSlices, donutDiameter, selectedSliceId, onSliceDrillDown) {
                         detectTapGestures { tapOffset ->
                             if (visibleSlices.isEmpty()) return@detectTapGestures
                             val center = Offset(size.width / 2f, size.height / 2f)
@@ -159,7 +159,11 @@ fun MorandiDonutChart(
                             visibleSlices.forEach { slice ->
                                 val end = acc + slice.sweepAngle
                                 if (angleDeg >= acc && angleDeg < end) {
-                                    onSliceClick(slice.id)
+                                    if (slice.id == selectedSliceId && slice.drillDownCategoryId != null && onSliceDrillDown != null) {
+                                        onSliceDrillDown(slice)
+                                    } else {
+                                        onSliceClick(slice.id)
+                                    }
                                     return@detectTapGestures
                                 }
                                 acc = end

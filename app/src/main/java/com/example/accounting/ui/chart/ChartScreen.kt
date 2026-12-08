@@ -217,7 +217,9 @@ fun ChartScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         val drill = uiState.drillDownCategory
-                        if (uiState.mode == ChartMode.EXPENSE && drill != null) {
+                        val supportsDrillDown = uiState.mode == ChartMode.EXPENSE || uiState.mode == ChartMode.INCOME
+                        val backLabel = if (uiState.mode == ChartMode.INCOME) "返回收入總表" else "返回支出總表"
+                        if (supportsDrillDown && drill != null) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -235,13 +237,13 @@ fun ChartScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.ChevronLeft,
-                                        contentDescription = "返回支出總表",
+                                        contentDescription = backLabel,
                                         tint = ext.sageDark,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(2.dp))
                                     Text(
-                                        text = "返回支出總表",
+                                        text = backLabel,
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                         color = ext.sageDark
                                     )
@@ -262,7 +264,7 @@ fun ChartScreen(
                                     )
                                 }
                             }
-                        } else if (uiState.mode == ChartMode.EXPENSE) {
+                        } else if (supportsDrillDown) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -342,7 +344,7 @@ fun ChartScreen(
                             chartModel = uiState.pieChart,
                             selectedSliceId = uiState.selectedSliceId,
                             onSliceClick = viewModel::toggleSliceSelection,
-                            onSliceDrillDown = if (uiState.mode == ChartMode.EXPENSE && drill == null) {
+                            onSliceDrillDown = if (supportsDrillDown && drill == null) {
                                 { slice ->
                                     slice.drillDownCategoryId?.let { catId ->
                                         viewModel.openCategoryDrillDown(
