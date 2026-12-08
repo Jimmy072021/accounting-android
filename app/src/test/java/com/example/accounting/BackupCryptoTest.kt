@@ -14,7 +14,7 @@ class BackupCryptoTest {
     fun encryptAndDecryptRoundTrip_preservesUtf8Json() {
         val sampleJson = """
             {
-              "backupVersion": 3,
+              "backupVersion": 1,
               "note": "玉山銀行薪轉 & 台灣高鐵、咖啡 NT$125",
               "transactions": [{"amount": 125, "note": "拿鐵"}]
             }
@@ -22,6 +22,7 @@ class BackupCryptoTest {
 
         val encrypted = BackupCrypto.encrypt(sampleJson, "Morandi#2026".toCharArray()).getOrThrow()
         assertTrue(BackupCrypto.isEncryptedBackup(encrypted))
+        assertTrue(encrypted.contains(BackupCrypto.ENCRYPTED_FORMAT_V2))
         assertFalse(encrypted.contains("玉山銀行薪轉"))
         assertFalse(encrypted.contains("拿鐵"))
 
@@ -31,9 +32,9 @@ class BackupCryptoTest {
 
     @Test
     fun encrypt_usesRandomSaltAndIv() {
-        val payload = """{"backupVersion":3,"accounts":[]}"""
-        val first = BackupCrypto.encrypt(payload, "secret1234".toCharArray()).getOrThrow()
-        val second = BackupCrypto.encrypt(payload, "secret1234".toCharArray()).getOrThrow()
+        val payload = """{"backupVersion":1,"accounts":[]}"""
+        val first = BackupCrypto.encrypt(payload, "secret123456".toCharArray()).getOrThrow()
+        val second = BackupCrypto.encrypt(payload, "secret123456".toCharArray()).getOrThrow()
 
         assertNotEquals(first, second)
         val saltRegex = Regex(""""salt"\s*:\s*"([^"]+)"""")
@@ -46,15 +47,17 @@ class BackupCryptoTest {
 
     @Test
     fun isEncryptedBackup_distinguishesPlaintextAndInvalidInput() {
-        assertFalse(BackupCrypto.isEncryptedBackup("""{"backupVersion": 3, "accounts": []}"""))
+        assertFalse(BackupCrypto.isEncryptedBackup("""{"backupVersion": 1, "accounts": []}"""))
         assertFalse(BackupCrypto.isEncryptedBackup("not a json"))
         assertFalse(BackupCrypto.isEncryptedBackup(""))
+        // 非法或偽造 JSON 字串應由真正的 JSON 解析器拒絕
+        assertFalse(BackupCrypto.isEncryptedBackup("""{"encrypted": true, "format": "morandi-accounting-backup-enc-v2", "ciphertext": "abc" trailing}"""))
     }
 
     @Test
     fun decrypt_failsWithFriendlyErrorWhenPasswordWrong() {
-        val encrypted = BackupCrypto.encrypt("""{"k":"v"}""", "correct-pass".toCharArray()).getOrThrow()
-        val result = BackupCrypto.decrypt(encrypted, "wrong-pass".toCharArray())
+        val encrypted = BackupCrypto.encrypt("""{"k":"v"}""", "correct-pass-1".toCharArray()).getOrThrow()
+        val result = BackupCrypto.decrypt(encrypted, "wrong-pass-1".toCharArray())
 
         assertTrue(result.isFailure)
         val message = result.exceptionOrNull()?.message.orEmpty()
@@ -63,7 +66,7 @@ class BackupCryptoTest {
 
     @Test
     fun decrypt_failsWhenCiphertextTampered() {
-        val encrypted = BackupCrypto.encrypt("""{"amount":99999}""", "good-pass".toCharArray()).getOrThrow()
+        val encrypted = BackupCrypto.encrypt("""{"amount":99999}""", "good-pass-10".toCharArray()).getOrThrow()
         val cipherRegex = Regex("""("ciphertext"\s*:\s*")([^"]+)(")""")
         val tampered = cipherRegex.replace(encrypted) { match ->
             val orig = match.groupValues[2]
@@ -71,29 +74,43 @@ class BackupCryptoTest {
             match.groupValues[1] + flipped + orig.substring(1) + match.groupValues[3]
         }
 
-        val result = BackupCrypto.decrypt(tampered, "good-pass".toCharArray())
+        val result = BackupCrypto.decrypt(tampered, "good-pass-10".toCharArray())
         assertTrue(result.isFailure)
     }
 
     @Test
-    fun encrypt_rejectsTooShortPassword() {
+    fun decrypt_v2RejectsTamperedHeaderAad() {
+        val encrypted = BackupCrypto.encrypt("""{"amount":500}""", "StrongPass#2026".toCharArray()).getOrThrow()
+        // 竄改標頭 iterations（即使密碼相同，AAD 不一致也必須解密失敗）
+        val tamperedHeader = encrypted.replace(
+            """"iterations": ${BackupCrypto.DEFAULT_ITERATIONS}""",
+            """"iterations": 100000"""
+        )
+        val result = BackupCrypto.decrypt(tamperedHeader, "StrongPass#2026".toCharArray())
+        assertTrue(result.isFailure)
+    }
+
+    @Test
+    fun encrypt_requiresAtLeastTenCharacters() {
+        assertEquals(10, BackupCrypto.MIN_PASSWORD_LENGTH)
+
         val resultShort = BackupCrypto.encrypt("""{"k":"v"}""", "123".toCharArray())
         assertTrue(resultShort.isFailure)
         assertTrue(resultShort.exceptionOrNull()?.message.orEmpty().contains("${BackupCrypto.MIN_PASSWORD_LENGTH}"))
 
-        val resultSeven = BackupCrypto.encrypt("""{"k":"v"}""", "1234567".toCharArray())
-        assertTrue(resultSeven.isFailure)
+        val resultNine = BackupCrypto.encrypt("""{"k":"v"}""", "123456789".toCharArray())
+        assertTrue(resultNine.isFailure)
 
-        val resultEight = BackupCrypto.encrypt("""{"k":"v"}""", "12345678".toCharArray())
-        assertTrue(resultEight.isSuccess)
-        assertTrue(resultEight.getOrThrow().contains(""""iterations": ${BackupCrypto.DEFAULT_ITERATIONS}"""))
+        val resultTen = BackupCrypto.encrypt("""{"k":"v"}""", "1234567890".toCharArray())
+        assertTrue(resultTen.isSuccess)
+        assertTrue(resultTen.getOrThrow().contains(""""iterations": ${BackupCrypto.DEFAULT_ITERATIONS}"""))
         assertEquals(600_000, BackupCrypto.DEFAULT_ITERATIONS)
     }
 
     @Test
-    fun decrypt_remainsBackwardCompatibleWithLegacy120kIterationsBackup() {
-        val sampleJson = """{"backupVersion":3,"note":"舊版120k加密備份"}"""
-        val password = "legacyPass#1".toCharArray()
+    fun decrypt_remainsBackwardCompatibleWithLegacyV1AndShortPassword() {
+        val sampleJson = """{"backupVersion":1,"note":"舊版v1 120k 8碼加密備份"}"""
+        val password = "legacy88".toCharArray()
         val salt = ByteArray(16) { (it + 1).toByte() }
         val iv = ByteArray(12) { (it + 10).toByte() }
         val legacyIterations = 120_000
@@ -113,7 +130,7 @@ class BackupCryptoTest {
         val legacyEnvelope = """
             {
               "encrypted": true,
-              "format": "${BackupCrypto.ENCRYPTED_FORMAT}",
+              "format": "${BackupCrypto.ENCRYPTED_FORMAT_V1}",
               "cipher": "AES-256-GCM",
               "kdf": "PBKDF2WithHmacSHA256",
               "iterations": $legacyIterations,
@@ -123,7 +140,8 @@ class BackupCryptoTest {
             }
         """.trimIndent()
 
-        val decrypted = BackupCrypto.decrypt(legacyEnvelope, "legacyPass#1".toCharArray()).getOrThrow()
+        assertTrue(BackupCrypto.isEncryptedBackup(legacyEnvelope))
+        val decrypted = BackupCrypto.decrypt(legacyEnvelope, "legacy88".toCharArray()).getOrThrow()
         assertEquals(sampleJson, decrypted)
     }
 

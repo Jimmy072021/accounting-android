@@ -22,6 +22,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.math.BigDecimal
 import java.time.LocalDate
 
 @RunWith(RobolectricTestRunner::class)
@@ -263,9 +264,9 @@ class AccountingRepositoryIntegrationTest {
 
         // 模擬背景報價抓價期間，使用者編輯了股數、分批股數與均價
         val edited = database.stockHoldingDao().getById(holdingId)!!.copy(
-            shares = 61.0,
+            shares = BigDecimal("61"),
             lotSharesSpec = "10, 20, 21, 10",
-            averageCost = 92.5
+            averageCost = BigDecimal("92.5")
         )
         database.stockHoldingDao().update(edited)
 
@@ -287,9 +288,9 @@ class AccountingRepositoryIntegrationTest {
         assertEquals(95.8, latest.lastPrice, 0.0001)
         assertEquals(91.3, latest.previousClose, 0.0001)
         // 使用者編輯的持股欄位完全保留，未被覆寫
-        assertEquals(61.0, latest.shares, 0.0001)
+        assertEquals(61.0, latest.sharesDouble, 0.0001)
         assertEquals("10, 20, 21, 10", latest.lotSharesSpec)
-        assertEquals(92.5, latest.averageCost, 0.0001)
+        assertEquals(92.5, latest.averageCostDouble, 0.0001)
     }
 
     @Test
@@ -346,7 +347,7 @@ class AccountingRepositoryIntegrationTest {
         repository.ensureSeeded()
         val maliciousJson = """
             {
-              "backupVersion": 5,
+              "backupVersion": 1,
               "accounts": [
                 {
                   "id": 1,
@@ -407,5 +408,73 @@ class AccountingRepositoryIntegrationTest {
         assertEquals(1, balances.size)
         // 每筆金額與期初皆被鉗制在 99,999,999,999 以內，SUM 不會觸發 Long/SQLite 整數溢位
         assertEquals(99_999_999_999L * 3L, balances.first().currentBalance)
+    }
+
+    @Test
+    fun d14_s10_n7_restoreReportsDroppedRowsAndSavesPreRestoreSnapshot() = runTest {
+        var savedPreRestoreContent: String? = null
+        val repoWithSnapshot = AccountingRepository(
+            database = database,
+            savePreRestoreSnapshot = { rawJson ->
+                savedPreRestoreContent = rawJson
+                "/tmp/pre_restore_test.json"
+            }
+        )
+        repoWithSnapshot.ensureSeeded()
+
+        val jsonWithOrphansAndDuplicates = """
+            {
+              "backupVersion": 1,
+              "accounts": [
+                {"id": 1, "name": "現金舊", "type": "CASH", "initialBalance": 100},
+                {"id": 1, "name": "現金新", "type": "CASH", "initialBalance": 500}
+              ],
+              "categories": [
+                {"id": 1, "name": "餐飲", "type": "EXPENSE"}
+              ],
+              "transactions": [
+                {"id": 10, "type": "EXPENSE", "amount": 100, "accountId": 1, "categoryId": 1, "timestamp": 1700000000000, "yearMonth": 202311, "note": "有效"},
+                {"id": 11, "type": "EXPENSE", "amount": 200, "accountId": 999, "categoryId": 1, "timestamp": 1700000000000, "yearMonth": 202311, "note": "孤兒帳戶"}
+              ]
+            }
+        """.trimIndent()
+
+        val snapshot = repoWithSnapshot.parseFullBackupJson(jsonWithOrphansAndDuplicates).getOrThrow()
+        val report = repoWithSnapshot.restoreFromFullBackup(snapshot).getOrThrow()
+
+        assertTrue(!savedPreRestoreContent.isNullOrBlank())
+        assertEquals("/tmp/pre_restore_test.json", report.preRestoreSnapshotPath)
+        assertEquals(1, report.duplicateIdsCollapsed)
+        assertEquals(1, report.droppedTransactions)
+        assertEquals(1, report.transactionCount)
+        assertEquals("現金新", database.accountDao().getById(1L)?.name)
+    }
+
+    @Test
+    fun n3_s5_csvExportUsesTaiwanStockValuationAndNeutralizesFormulaCells() = runTest {
+        repository.ensureSeeded()
+        val bank = database.accountDao().getAllOnce().first { it.type == AccountType.BANK }
+        database.accountDao().update(bank.copy(name = "=HYPERLINK(\"evil\")", bankCode = "+808"))
+        database.stockHoldingDao().insert(
+            StockHoldingEntity(
+                symbol = "0056",
+                resolvedSymbol = "0056.TW",
+                name = "@惡意股票",
+                shares = BigDecimal("26"),
+                averageCost = BigDecimal("55.04"),
+                lastPrice = 46.50,
+                currency = "TWD",
+                exchangeRateToTwd = 1.0,
+                lotSharesSpec = "4, 4, 4, 4, 5, 5"
+            )
+        )
+
+        val csv = repository.buildExportCsv()
+        // N3：0056 分批市值應為 1208（而非總股數四捨五入的 1209）
+        assertTrue(csv.contains(",1208"))
+        // S5：非純數字的開頭公式符號（=、+、@）皆應加上單引號中和
+        assertTrue(csv.contains("'=HYPERLINK"))
+        assertTrue(csv.contains("'+808"))
+        assertTrue(csv.contains("'@惡意股票"))
     }
 }

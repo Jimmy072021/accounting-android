@@ -1,0 +1,90 @@
+package com.example.accounting.ui.settings
+
+import android.app.Application
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.example.accounting.AppContainer
+import com.example.accounting.data.local.AccountingDatabase
+import com.example.accounting.security.AppSecurityPreferences
+import com.example.accounting.widget.WidgetTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * B2 + A9 + S8：驗證 SettingsViewModel 主題切換、深淺模式切換、小工具金額隱藏與 Beta 預設關閉。
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class SettingsViewModelTest {
+
+    private lateinit var database: AccountingDatabase
+    private lateinit var appContainer: AppContainer
+    private lateinit var viewModel: SettingsViewModel
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        database = Room.inMemoryDatabaseBuilder(app, AccountingDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        appContainer = AppContainer(app, databaseOverride = database)
+        viewModel = SettingsViewModel(appContainer)
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun themeDarkModeWidgetPrivacyAndStockOcrBeta_updateAndPersist() = runBlocking {
+        // Stock OCR Beta 預設必須為關閉
+        assertFalse(viewModel.uiState.value.stockOcrBetaEnabled)
+
+        // 主題切換
+        viewModel.selectTheme(WidgetTheme.MIST_BLUE)
+        val themeState = withTimeout(5_000L) {
+            viewModel.uiState.first { it.selectedTheme == WidgetTheme.MIST_BLUE }
+        }
+        assertEquals(WidgetTheme.MIST_BLUE, themeState.selectedTheme)
+
+        // A9：深色模式切換
+        viewModel.selectDarkThemeMode(AppSecurityPreferences.DARK_MODE_DARK)
+        val darkState = withTimeout(5_000L) {
+            viewModel.uiState.first { it.darkThemeMode == AppSecurityPreferences.DARK_MODE_DARK }
+        }
+        assertEquals(AppSecurityPreferences.DARK_MODE_DARK, darkState.darkThemeMode)
+
+        // S8：桌面小工具隱藏金額開關
+        viewModel.setWidgetHideAmountsEnabled(true)
+        val hideState = withTimeout(5_000L) {
+            viewModel.uiState.first { it.widgetHideAmountsEnabled }
+        }
+        assertTrue(hideState.widgetHideAmountsEnabled)
+
+        // Beta 開關啟用後訊息應提示不保證成功
+        viewModel.setStockOcrBetaEnabled(true)
+        val betaState = withTimeout(5_000L) {
+            viewModel.uiState.first { it.stockOcrBetaEnabled }
+        }
+        assertTrue(betaState.feedbackMessage.orEmpty().contains("不一定會成功"))
+    }
+}

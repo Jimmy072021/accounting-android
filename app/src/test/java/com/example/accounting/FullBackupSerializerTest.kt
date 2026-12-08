@@ -325,9 +325,47 @@ class FullBackupSerializerTest {
         assertEquals(24, card.rewardName.length)
 
         val stock = decoded.stockHoldings.first()
-        assertEquals(0.0, stock.shares, 0.001)
-        assertEquals(0.0, stock.averageCost, 0.001)
+        assertEquals(0.0, stock.sharesDouble, 0.001)
+        assertEquals(0.0, stock.averageCostDouble, 0.001)
         assertEquals(0.0, stock.lastPrice, 0.001)
         assertEquals(1.0, stock.exchangeRateToTwd, 0.001)
+    }
+
+    @Test
+    fun d14_fullBackup_rejectsOutOfRangeBackupVersion() {
+        val futureJson = """{"backupVersion": 999, "accounts": [], "categories": []}"""
+        val zeroJson = """{"backupVersion": 0, "accounts": [], "categories": []}"""
+        assertTrue(FullBackupSerializer.decode(futureJson).isFailure)
+        assertTrue(FullBackupSerializer.decode(zeroJson).isFailure)
+    }
+
+    @Test
+    fun d16_fullBackup_preservesHighPrecisionBigDecimalSharesAndAverageCost() {
+        val json = """
+            {
+              "backupVersion": 1,
+              "accounts": [{"id": 1, "name": "現金", "type": "CASH"}],
+              "stockHoldings": [{
+                "id": 10,
+                "symbol": "AAPL",
+                "resolvedSymbol": "AAPL",
+                "name": "Apple",
+                "shares": "0.12345678",
+                "averageCost": "185.123456",
+                "lastPrice": 200.0,
+                "currency": "USD",
+                "exchangeRateToTwd": 32.0
+              }]
+            }
+        """.trimIndent()
+        val decoded = FullBackupSerializer.decode(json).getOrThrow()
+        val stock = decoded.stockHoldings.single()
+        assertEquals("0.12345678", stock.shares.toPlainString())
+        assertEquals("185.123456", stock.averageCost.toPlainString())
+
+        val reEncoded = FullBackupSerializer.encode(decoded)
+        val reDecoded = FullBackupSerializer.decode(reEncoded).getOrThrow()
+        assertEquals("0.12345678", reDecoded.stockHoldings.single().shares.toPlainString())
+        assertEquals("185.123456", reDecoded.stockHoldings.single().averageCost.toPlainString())
     }
 }

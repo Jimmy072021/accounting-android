@@ -3,10 +3,12 @@ package com.example.accounting.data.local
 import android.app.Application
 import android.content.Context
 import androidx.room.Room
+import androidx.room.testing.MigrationTestHelper
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
 import com.example.accounting.data.local.entity.ManualRewardEntity
 import com.example.accounting.data.local.entity.StockHoldingEntity
 import kotlinx.coroutines.test.runTest
@@ -16,15 +18,23 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.math.BigDecimal
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class AccountingDatabaseMigrationTest {
+
+    @get:Rule
+    val migrationTestHelper = MigrationTestHelper(
+        InstrumentationRegistry.getInstrumentation(),
+        AccountingDatabase::class.java
+    )
 
     private val createdDbNames = mutableListOf<String>()
 
@@ -38,9 +48,9 @@ class AccountingDatabaseMigrationTest {
     }
 
     @Test
-    fun migrate1To15_preservesLegacyDataAndPassesRoomSchemaValidation() = runTest {
+    fun migrate1To16_preservesLegacyDataAndPassesRoomSchemaValidation() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val dbName = "migration_v1_to_v15_test.db"
+        val dbName = "migration_v1_to_v16_test.db"
         createdDbNames.add(dbName)
         context.deleteDatabase(dbName)
 
@@ -182,9 +192,9 @@ class AccountingDatabaseMigrationTest {
     }
 
     @Test
-    fun migrate14To15_fromExportedSchema14_addsLotSharesSpecDefaultEmpty() = runTest {
+    fun migrate14To16_fromExportedSchema14_addsLotSharesSpecAndConvertsToBigDecimalText() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val dbName = "migration_v14_to_v15_test.db"
+        val dbName = "migration_v14_to_v16_test.db"
         createdDbNames.add(dbName)
         context.deleteDatabase(dbName)
 
@@ -208,7 +218,7 @@ class AccountingDatabaseMigrationTest {
                     }
                 }
             }
-            // 插入一筆 v14 持股（尚未有 lotSharesSpec 欄位）
+            // 插入一筆 v14 持股（尚未有 lotSharesSpec 欄位，且 shares/averageCost 為 REAL）
             db.execSQL(
                 """
                 INSERT INTO `stock_holdings` (
@@ -226,17 +236,60 @@ class AccountingDatabaseMigrationTest {
 
         val migratedDb = Room.databaseBuilder(context, AccountingDatabase::class.java, dbName)
             .addMigrations(*AccountingDatabase.ALL_MIGRATIONS)
+            .setJournalMode(androidx.room.RoomDatabase.JournalMode.TRUNCATE)
             .allowMainThreadQueries()
             .build()
 
         try {
             val holding = migratedDb.stockHoldingDao().getById(7L)
             assertEquals("0056", holding?.symbol)
-            assertEquals(26.0, holding?.shares ?: 0.0, 0.0001)
+            assertEquals(26.0, holding?.sharesDouble ?: 0.0, 0.0001)
+            assertEquals(0, holding?.averageCost?.compareTo(BigDecimal("55.04")))
             assertEquals("", holding?.lotSharesSpec)
         } finally {
             migratedDb.close()
         }
+    }
+
+    @Test
+    fun b1_migrationTestHelper_validates14To15To16WithExportedSchemas() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_helper_14_to_16.db"
+        createdDbNames.add(dbName)
+        // 傳入絕對路徑避免 Room SupportSQLiteDriver 在 Windows 路徑分隔符 '\' 下誤判檔名不符
+        val dbPath = context.getDatabasePath(dbName).apply { parentFile?.mkdirs() }.absolutePath
+
+        migrationTestHelper.createDatabase(dbPath, 14).apply {
+            execSQL(
+                """
+                INSERT INTO `stock_holdings` (
+                    `id`, `symbol`, `resolvedSymbol`, `name`, `shares`, `averageCost`,
+                    `lastPrice`, `previousClose`, `currency`, `exchangeRateToTwd`,
+                    `marketValueAdjustmentTwd`, `pnlAdjustmentTwd`, `lastUpdatedAt`, `createdAt`
+                ) VALUES (
+                    9, '2330', '2330.TW', '台積電', 150.5, 920.25,
+                    1050.0, 1040.0, 'TWD', 1.0,
+                    0, 0, 1700000000000, 1700000000000
+                )
+                """.trimIndent()
+            )
+            close()
+        }
+
+        val db16 = migrationTestHelper.runMigrationsAndValidate(
+            dbPath,
+            16,
+            true,
+            *AccountingDatabase.ALL_MIGRATIONS
+        )
+        db16.query("SELECT symbol, shares, averageCost, lotSharesSpec FROM stock_holdings WHERE id = 9").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("2330", cursor.getString(0))
+            assertEquals(0, BigDecimal(cursor.getString(1)).compareTo(BigDecimal("150.5")))
+            assertEquals(0, BigDecimal(cursor.getString(2)).compareTo(BigDecimal("920.25")))
+            assertEquals("", cursor.getString(3))
+        }
+        db16.close()
     }
 
     private fun createSqliteDbAtVersion(

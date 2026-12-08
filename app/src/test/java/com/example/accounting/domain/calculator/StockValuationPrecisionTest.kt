@@ -3,6 +3,7 @@ package com.example.accounting.domain.calculator
 import com.example.accounting.data.local.entity.StockHoldingEntity
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.math.BigDecimal
 
 class StockValuationPrecisionTest {
 
@@ -102,7 +103,7 @@ class StockValuationPrecisionTest {
 
         // 若分批加總與總股數不符，安全回退為總股數公式避免異常市值
         val mismatched = StockValuationCalculator.evaluate(
-            at4650.holding.copy(shares = 30.0)
+            at4650.holding.copy(shares = BigDecimal("30"))
         )
         assertEquals(0, mismatched.lotCount)
         assertEquals(1_395L, mismatched.marketValueTwd)

@@ -879,10 +879,12 @@ class AccountingCalculatorsTest {
         // 直接輸入 Raw 網址
         assertEquals(expectedRaw, managerCompanion.normalizeAndValidateUrl(expectedRaw).getOrThrow())
 
-        // 貼入 GitHub 永久連結（含 40 碼 commit SHA）時自動轉為 main 分支 Raw 網址以支援持續更新
+        // S12：貼入 GitHub 永久連結（含 40 碼 commit SHA）時必須保留該 commit SHA 鎖定版本，不可降級改寫為可變的 main 分支
         val permalink =
             "https://github.com/Jimmy072021/accounting-rules/blob/94ed938e8e1b59a22645653cb7fed25cae944dac/reward_exclusions.json"
-        assertEquals(expectedRaw, managerCompanion.normalizeAndValidateUrl(permalink).getOrThrow())
+        val expectedPinnedRaw =
+            "https://raw.githubusercontent.com/Jimmy072021/accounting-rules/94ed938e8e1b59a22645653cb7fed25cae944dac/reward_exclusions.json"
+        assertEquals(expectedPinnedRaw, managerCompanion.normalizeAndValidateUrl(permalink).getOrThrow())
 
         // 不安全的 HTTP、非白名單網域與非 .json 檔案必須被拒絕
         assertTrue(managerCompanion.normalizeAndValidateUrl("http://raw.githubusercontent.com/a/b/main/x.json").isFailure)
@@ -1221,16 +1223,20 @@ class AccountingCalculatorsTest {
         )
         assertEquals(1.0, perTxRound.monthlyRewardExact, 0.001)
 
-        // 2. 整月計算四捨五入：(49+49+149)=247 * 1% = 2.47 -> 四捨五入 2 點
+        // 2. D12 整月計算四捨五入：(49+49+149)=247 * 1% = 2.47 -> 四捨五入 2 點；跨月亦依各月各別進位後加總
         val monthlyRound = com.example.accounting.domain.calculator.CardRewardCalculator.calculateForCard(
             card = base1PctCard.copy(
                 rewardBasis = com.example.accounting.data.local.CardRewardBasis.MONTHLY_TOTAL,
                 rewardRounding = com.example.accounting.data.local.CardRewardRounding.ROUND
             ),
-            cardTransactions = txs,
+            cardTransactions = txs + listOf(
+                com.example.accounting.domain.calculator.CardExpenseRecord(30L, 202611, 251L, true)
+            ),
             currentYearMonth = 202612
         )
-        assertEquals(2.47, monthlyRound.monthlyRewardExact, 0.001)
+        assertEquals(2.0, monthlyRound.monthlyRewardExact, 0.001)
+        // 202611: 251 * 1% = 2.51 -> 四捨五入 3 點；兩月合計 2 + 3 = 5 點
+        assertEquals(5.0, monthlyRound.totalRewardExact, 0.001)
 
         // 3. 單筆無條件捨去：99*1%=0.99->0, 199*1%=1.99->1 => 合計 1 點
         val perTxFloor = com.example.accounting.domain.calculator.CardRewardCalculator.calculateForCard(
