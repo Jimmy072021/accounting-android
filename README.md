@@ -116,7 +116,7 @@ app/src/main/java/com/example/accounting/
 
 ### 環境需求
 - **Android Studio**：支援 AGP `9.5.3` 與 Android SDK `37`（`compileSdk = 37`）之版本
-- **JDK**：JDK `25`（已配置於 `gradle/gradle-daemon-jvm.properties` 與 Gradle Foojay Toolchain）
+- **JDK**：JDK `25`（已配置於 `gradle/gradle-daemon-jvm.properties`）
 - **Gradle**：使用專案內建 Wrapper（`9.6.0`）
 
 ### 常用指令
