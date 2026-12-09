@@ -1,7 +1,7 @@
 # 第三方開源元件與服務條款聲明（Third-Party Notices）
 
 **最後核對日期**：2026-12-09  
-**對應版本**：`v1.1.2`（依 [`gradle/libs.versions.toml`](gradle/libs.versions.toml) 與 [`app/build.gradle.kts`](app/build.gradle.kts) 編製）
+**對應版本**：`v1.1.3`（依 [`gradle/libs.versions.toml`](gradle/libs.versions.toml) 與 [`app/build.gradle.kts`](app/build.gradle.kts) 編製）
 
 本文件列出「記帳app」（`io.github.jimmy072021.accounting`）打包進正式版 APK 之所有直接相依套件、精確版本號、授權類型與來源，並將**非開源之 Google ML Kit / Google Play Services 條款**獨立區隔揭露。
 

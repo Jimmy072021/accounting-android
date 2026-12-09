@@ -130,11 +130,17 @@ internal object DatabaseEncryptionHelper {
                 SQLiteDatabase.OPEN_READWRITE,
                 null
             )
-            // 先將 WAL 內容寫回主檔再匯出
+            // 先將 WAL 內容寫回主檔並讀取原始 Room schema user_version（sqlcipher_export 不會自動複製 user_version）
             plainDb.rawExecSQL("PRAGMA wal_checkpoint(TRUNCATE);")
+            val originalVersion = plainDb.version
             val safePath = tempEncrypted.absolutePath.replace("'", "''")
             plainDb.rawExecSQL("ATTACH DATABASE '$safePath' AS encrypted KEY '$passphraseHex';")
-            plainDb.rawExecSQL("SELECT sqlcipher_export('encrypted');")
+            plainDb.rawQuery("SELECT sqlcipher_export('encrypted');", null).use { cursor ->
+                cursor.moveToFirst()
+            }
+            if (originalVersion > 0) {
+                plainDb.rawExecSQL("PRAGMA encrypted.user_version = $originalVersion;")
+            }
             plainDb.rawExecSQL("DETACH DATABASE encrypted;")
         } catch (e: Throwable) {
             Log.e(TAG, "Plaintext to SQLCipher migration failed; keeping original DB intact", e)

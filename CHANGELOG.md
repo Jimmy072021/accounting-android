@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-12-09
+
+### Fixed
+- **修正關閉「防截圖與切換畫面隱藏」後仍無法截圖的問題**：[`MainActivity.kt`](app/src/main/java/com/example/accounting/MainActivity.kt) 過去在啟用「App 生物辨識／裝置密碼鎖」時會強制對主視窗套用 `FLAG_SECURE`，導致使用者即使關閉防截圖開關也無法在解鎖後截圖。現改為僅在開啟防截圖開關、上鎖畫面或切出背景遮簾期間套用 `FLAG_SECURE`，解鎖後若防截圖為關閉即立即解除限制，同時於 Android 13+ 獨立透過 `setRecentsScreenshotEnabled` 保護多工切換縮圖。
+- **修正 SQLCipher 明文轉加密遷移未保留 `PRAGMA user_version`**：[`DatabaseEncryptionHelper.kt`](app/src/main/java/com/example/accounting/data/local/DatabaseEncryptionHelper.kt) 於 `sqlcipher_export` 後顯式寫回原始 Room `user_version` 並以 `rawQuery` 確實執行匯出游標，防止從明文資料庫升級至 SQLCipher 後因版本歸零觸發 Room `onCreate` 重複建表錯誤，同步於 [`DatabaseEncryptionMigrationTest.kt`](app/src/androidTest/java/com/example/accounting/data/local/DatabaseEncryptionMigrationTest.kt) 補齊版本斷言。
+
+### Changed
+- **GitHub Actions CI 與 Release 工作流程升級與穩定化**：將 [`.github/workflows/android-ci.yml`](.github/workflows/android-ci.yml) 與 [`.github/workflows/release.yml`](.github/workflows/release.yml) 之第三方 Action 全面升級並釘選至最新 Node 24 相容 commit SHA（`actions/checkout` v7.0.1、`actions/setup-java` v6.3.0、`gradle/actions/setup-gradle` v6.4.1、`actions/upload-artifact` v7.0.2、`actions/download-artifact` v8.0.2、`softprops/action-gh-release` v3.0.5），並於模擬器測試工作補齊 Android SDK 授權同意、失敗報告上傳與排除 Dependabot 純相依更新 PR 觸發冗長模擬器測試。
+
 ## [1.1.2] - 2026-12-09
 
 ### Added

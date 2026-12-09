@@ -101,6 +101,7 @@ class DatabaseEncryptionMigrationTest {
             .openHelperFactory(factory!!)
             .build()
         try {
+            assertEquals(16, encryptedRoom.openHelper.readableDatabase.version)
             val accounts = encryptedRoom.accountDao().getAllOnce()
             val txs = encryptedRoom.transactionDao().getAllOnce()
             assertEquals(1, accounts.size)

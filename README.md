@@ -188,7 +188,12 @@ cd accounting-android
 
 完整變更紀錄維護於 [`CHANGELOG.md`](CHANGELOG.md)。
 
-### `v1.1.2`（2026-12-09，最新）
+### `v1.1.3`（2026-12-09，最新）
+- **修正關閉「防截圖」後仍無法截圖**：調整 [`MainActivity.kt`](app/src/main/java/com/example/accounting/MainActivity.kt) 之 `FLAG_SECURE` 套用邏輯，不再因同時開啟「App 生物辨識鎖」而強制鎖死截圖；當「防截圖與切換畫面隱藏」為關閉且已完成解鎖時，即可正常截圖，並於上鎖／切出背景遮簾期間與 Android 13+ 多工切換縮圖維持隱私保護。
+- **修正 SQLCipher 明文轉加密遷移保留資料庫版本號**：於 [`DatabaseEncryptionHelper.kt`](app/src/main/java/com/example/accounting/data/local/DatabaseEncryptionHelper.kt) 執行 `sqlcipher_export` 後顯式複製原始 `PRAGMA user_version`，確保舊版明文資料庫遷移至加密資料庫後與 Room Schema 版本完全一致。
+- **GitHub Actions CI／Release 工作流程升級**：全面升級並釘選最新 Node 24 相容 GitHub Actions commit SHA，補齊 Android 模擬器測試步驟之 SDK 授權與診斷報告上傳，並排除 Dependabot PR 觸發不必要的模擬器工作造成 CI 紅燈。
+
+### `v1.1.2`（2026-12-09）
 - **深色模式重新配色與圖層階層優化**：改採乾淨的中性石墨炭黑基底（`#0F1113`），讓 8 款莫蘭迪主題在深色模式下各自融入極低比例色相而不偏綠濁；校正背景、卡片、彈窗與內嵌區塊的明暗層級，補齊 Material 3 `surfaceContainer*` 消除預設紫灰底色，並拋光底部懸浮導覽列高光描邊、帳戶／圖表頁分頁標籤與圓餅圖卡片一致度。
 - **冷啟動與載入速度大幅提速**：將 SQLCipher 資料庫預熱、`ensureSeeded` 檢查與背景排程移至非同步 IO 執行，首頁改採平滑載入佔位避免開啟卡頓；次要分頁 ViewModel 改為按需建立，並最佳化交易查詢（去多餘 JOIN）與帳戶餘額群組聚合 SQL，縮短首頁與切換分頁等待時間。
 - **`gms` / `foss` 雙發行版本（純開源 GPL-3.0 合規）**：拆分 `gms`（標準版，含選配 ML Kit 截圖辨識 Beta）與 `foss`（100% 純開源、零 Google Play Services 二進位依賴），移除安裝期 ML Kit 預載標籤，並於 Release 同步發布雙版本 APK 與 `SHA256SUMS.txt`。

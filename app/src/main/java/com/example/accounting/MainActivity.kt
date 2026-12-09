@@ -49,7 +49,6 @@ class MainActivity : FragmentActivity() {
 
     private fun initLockStateFromContainer(appContainer: AppContainer, isRestoredInstance: Boolean) {
         val lockEnabled = appContainer.appLockEnabled.value
-        applyScreenPrivacyFlag(appContainer.screenPrivacyEnabled.value || lockEnabled)
 
         // N2：只在同一行程內的 Activity 重建（如旋轉）沿用解鎖狀態；行程死亡後 snapshot 為 null → 一律上鎖
         val snapshot = if (isRestoredInstance) appContainer.sessionLockSnapshot else null
@@ -67,6 +66,13 @@ class MainActivity : FragmentActivity() {
         if (lockEnabled && !isAppUnlocked && !AppLockHelper.canAuthenticate(this)) {
             recoverFromMissingDeviceCredential(appContainer)
         }
+
+        val effectiveLockEnabled = appContainer.appLockEnabled.value
+        val showLockAtInit = effectiveLockEnabled && !isAppUnlocked
+        applyScreenPrivacyFlag(
+            blockScreenshots = appContainer.screenPrivacyEnabled.value || showLockAtInit,
+            hideRecentsThumbnail = appContainer.screenPrivacyEnabled.value || effectiveLockEnabled
+        )
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -83,9 +89,12 @@ class MainActivity : FragmentActivity() {
             // 啟動效能最佳化：背景初始化完成前即先套用隱私防截圖與初始上鎖狀態，零隱私空窗
             val initialLockEnabled = AppSecurityPreferences.isAppLockEnabled(this)
             val initialPrivacyEnabled = AppSecurityPreferences.isScreenPrivacyEnabled(this)
-            applyScreenPrivacyFlag(initialPrivacyEnabled || initialLockEnabled)
             isAppUnlocked = !initialLockEnabled
             hasUnlockedOnce = !initialLockEnabled
+            applyScreenPrivacyFlag(
+                blockScreenshots = initialPrivacyEnabled || initialLockEnabled,
+                hideRecentsThumbnail = initialPrivacyEnabled || initialLockEnabled
+            )
         }
 
         setContent {
@@ -160,10 +169,6 @@ class MainActivity : FragmentActivity() {
             val screenPrivacyEnabled by appContainer.screenPrivacyEnabled.collectAsStateWithLifecycle()
             val appLockEnabled by appContainer.appLockEnabled.collectAsStateWithLifecycle()
 
-            LaunchedEffect(screenPrivacyEnabled, appLockEnabled) {
-                applyScreenPrivacyFlag(screenPrivacyEnabled || appLockEnabled)
-            }
-
             LaunchedEffect(appLockEnabled) {
                 if (!appLockEnabled) {
                     isAppUnlocked = true
@@ -175,6 +180,15 @@ class MainActivity : FragmentActivity() {
             }
 
             val showLockOverlay = appLockEnabled && (!isAppUnlocked || isPrivacyCurtainVisible)
+            // 僅在使用者開啟「防截圖與切換畫面隱藏」或目前處於鎖定／遮簾狀態時啟用 FLAG_SECURE；
+            // 已解鎖且使用者關閉防截圖時即解除 FLAG_SECURE，避免開啟 App 鎖後無法正常截圖。
+            // 多工切換預覽縮圖於 Android 13+ 仍可獨立以 setRecentsScreenshotEnabled 保護。
+            LaunchedEffect(screenPrivacyEnabled, appLockEnabled, showLockOverlay) {
+                applyScreenPrivacyFlag(
+                    blockScreenshots = screenPrivacyEnabled || showLockOverlay,
+                    hideRecentsThumbnail = screenPrivacyEnabled || appLockEnabled
+                )
+            }
             // U-01：僅在真正處於上鎖狀態（!isAppUnlocked）才掛載最上層獨立 Dialog Window 蓋過 ModalBottomSheet；
             // 暫時性 onPause 隱私遮簾（如下拉通知欄）改由 Activity 層覆蓋 + FLAG_SECURE 保護，避免無謂的 Window 震盪
             val showTopModalLockDialog = appLockEnabled && !isAppUnlocked
@@ -303,14 +317,24 @@ class MainActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         isPrivacyCurtainVisible = false
+        val appContainer = (application as AccountingApplication).getContainerOrNull() ?: return
+        val lockActive = appContainer.appLockEnabled.value && !isAppUnlocked
+        applyScreenPrivacyFlag(
+            blockScreenshots = appContainer.screenPrivacyEnabled.value || lockActive,
+            hideRecentsThumbnail = appContainer.screenPrivacyEnabled.value || appContainer.appLockEnabled.value
+        )
     }
 
     override fun onPause() {
         super.onPause()
         val appContainer = (application as AccountingApplication).getContainerOrNull() ?: return
-        // S1：離開前景時立刻以遮罩蓋住畫面，避免多工預覽縮圖外洩餘額
+        // S1：離開前景時立刻以遮罩蓋住畫面並套用 FLAG_SECURE，避免多工預覽縮圖外洩餘額
         if (appContainer.appLockEnabled.value && !isChangingConfigurations && !isFinishing && !isDestroyed) {
             isPrivacyCurtainVisible = true
+            applyScreenPrivacyFlag(
+                blockScreenshots = true,
+                hideRecentsThumbnail = true
+            )
         }
     }
 
@@ -360,8 +384,11 @@ class MainActivity : FragmentActivity() {
         lockErrorMessage = null
     }
 
-    private fun applyScreenPrivacyFlag(enabled: Boolean) {
-        if (enabled) {
+    private fun applyScreenPrivacyFlag(
+        blockScreenshots: Boolean,
+        hideRecentsThumbnail: Boolean = blockScreenshots
+    ) {
+        if (blockScreenshots) {
             window.setFlags(
                 WindowManager.LayoutParams.FLAG_SECURE,
                 WindowManager.LayoutParams.FLAG_SECURE
@@ -370,7 +397,7 @@ class MainActivity : FragmentActivity() {
             window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            setRecentsScreenshotEnabled(!enabled)
+            setRecentsScreenshotEnabled(!hideRecentsThumbnail)
         }
     }
 
