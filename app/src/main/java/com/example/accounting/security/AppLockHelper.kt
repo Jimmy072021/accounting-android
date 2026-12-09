@@ -4,36 +4,26 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.Build
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyPermanentlyInvalidatedException
-import android.security.keystore.KeyProperties
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
-import java.security.KeyStore
-import java.security.SecureRandom
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
 
 /**
- * 封裝 AndroidX BiometricPrompt（S13 加強版）：
- * - 拒絕 BIOMETRIC_WEAK（例如 2D 臉部辨識），僅接受強生物辨識（BIOMETRIC_STRONG）或系統裝置密碼（DEVICE_CREDENTIAL）。
- * - 強生物辨識時強制綁定 Android Keystore CryptoObject 驗證硬體加密挑戰，防止 Hook 直接偽造 onAuthenticationSucceeded 回呼。
- * - API 28–29 不支援同時組合 BIOMETRIC_STRONG | DEVICE_CREDENTIAL，採「先強生物辨識（含 CryptoObject），點負向按鈕切換系統裝置密碼」之安全備援流程。
+ * 封裝 AndroidX BiometricPrompt（支援指紋、臉部辨識與系統裝置密碼）：
+ * - 使用 BIOMETRIC_WEAK（涵蓋 Class 3 指紋／3D 臉部與 Class 2 臉部辨識）搭配 DEVICE_CREDENTIAL，
+ *   讓使用者在啟動與回到前景時可自由使用指紋、臉部辨識或螢幕鎖定密碼解鎖，不再受限於單一指紋感測器。
+ * - Android 11+ (API 30+) 原生組合 BIOMETRIC_WEAK | DEVICE_CREDENTIAL 並關閉額外確認按鈕，臉部辨識通過即順暢解鎖。
+ * - Android 7–10 (API 24–29) 透過 setDeviceCredentialAllowed(true) 維持指紋／臉部辨識與裝置密碼備援相容性。
+ * （註：備份密碼指紋金鑰箱 BiometricBackupVault 因綁定 Android Keystore 硬體金鑰，仍獨立維持 BIOMETRIC_STRONG。）
  */
 object AppLockHelper {
 
-    private const val ANDROID_KEYSTORE = "AndroidKeyStore"
-    private const val LOCK_KEY_ALIAS = "morandi_app_lock_strong_key_v1"
-    private const val CIPHER_TRANSFORMATION = "AES/GCM/NoPadding"
-
-    private const val STRONG_ONLY = BiometricManager.Authenticators.BIOMETRIC_STRONG
+    private const val BIOMETRIC_ANY = BiometricManager.Authenticators.BIOMETRIC_WEAK
     private const val CREDENTIAL_ONLY = BiometricManager.Authenticators.DEVICE_CREDENTIAL
 
-    fun canUseStrongBiometric(context: Context): Boolean {
-        return BiometricManager.from(context).canAuthenticate(STRONG_ONLY) ==
+    fun canUseBiometric(context: Context): Boolean {
+        return BiometricManager.from(context).canAuthenticate(BIOMETRIC_ANY) ==
             BiometricManager.BIOMETRIC_SUCCESS
     }
 
@@ -47,7 +37,7 @@ object AppLockHelper {
     }
 
     fun canAuthenticate(context: Context): Boolean =
-        canUseStrongBiometric(context) || canUseDeviceCredential(context)
+        canUseBiometric(context) || canUseDeviceCredential(context)
 
     fun findFragmentActivity(context: Context): FragmentActivity? {
         var current: Context? = context
@@ -61,117 +51,17 @@ object AppLockHelper {
     fun authenticate(
         activity: FragmentActivity,
         title: String = "解鎖記帳app",
-        subtitle: String = "請使用指紋、強生物辨識或裝置密碼驗證身分",
+        subtitle: String = "請使用指紋、臉部辨識或裝置密碼驗證身分",
         onSuccess: () -> Unit,
         onError: (String) -> Unit = {}
     ) {
-        if (!canAuthenticate(activity)) {
-            onError("此裝置尚未設定強生物辨識或螢幕鎖定密碼")
+        val hasBiometric = canUseBiometric(activity)
+        val hasCredential = canUseDeviceCredential(activity)
+        if (!hasBiometric && !hasCredential) {
+            onError("此裝置尚未設定指紋、臉部辨識或螢幕鎖定密碼")
             return
         }
 
-        val hasStrong = canUseStrongBiometric(activity)
-        val hasCredential = canUseDeviceCredential(activity)
-
-        if (hasStrong) {
-            val cryptoCipher = createStrongLockCipher()
-            if (cryptoCipher != null) {
-                authenticateWithStrongCrypto(
-                    activity = activity,
-                    cipher = cryptoCipher,
-                    title = title,
-                    subtitle = subtitle,
-                    allowCredentialFallback = hasCredential,
-                    onSuccess = onSuccess,
-                    onError = onError
-                )
-                return
-            }
-        }
-
-        if (hasCredential) {
-            authenticateWithDeviceCredential(
-                activity = activity,
-                title = title,
-                subtitle = subtitle,
-                onSuccess = onSuccess,
-                onError = onError
-            )
-        } else {
-            onError("無法初始化強生物辨識金鑰，且裝置未設定螢幕鎖定密碼")
-        }
-    }
-
-    private fun authenticateWithStrongCrypto(
-        activity: FragmentActivity,
-        cipher: Cipher,
-        title: String,
-        subtitle: String,
-        allowCredentialFallback: Boolean,
-        onSuccess: () -> Unit,
-        onError: (String) -> Unit
-    ) {
-        val executor = ContextCompat.getMainExecutor(activity)
-        val challenge = ByteArray(16).also { SecureRandom().nextBytes(it) }
-
-        val callback = object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                super.onAuthenticationSucceeded(result)
-                val authedCipher = result.cryptoObject?.cipher
-                if (authedCipher == null) {
-                    onError("生物辨識未通過硬體加密驗證，請重試")
-                    return
-                }
-                val verified = runCatching {
-                    val out = authedCipher.doFinal(challenge)
-                    out.isNotEmpty()
-                }.getOrDefault(false)
-                if (verified) {
-                    onSuccess()
-                } else {
-                    onError("硬體金鑰驗證失敗，請重試")
-                }
-            }
-
-            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                super.onAuthenticationError(errorCode, errString)
-                if (errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON && allowCredentialFallback) {
-                    authenticateWithDeviceCredential(
-                        activity = activity,
-                        title = title,
-                        subtitle = "請輸入裝置螢幕鎖定密碼／PIN 解鎖",
-                        onSuccess = onSuccess,
-                        onError = onError
-                    )
-                    return
-                }
-                val isUserCancel = errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
-                    errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
-                    errorCode == BiometricPrompt.ERROR_CANCELED
-                if (!isUserCancel) {
-                    onError(errString.toString())
-                }
-            }
-        }
-
-        val promptInfo = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(title)
-            .setSubtitle(subtitle)
-            .setAllowedAuthenticators(STRONG_ONLY)
-            .setNegativeButtonText(if (allowCredentialFallback) "改用裝置密碼" else "取消")
-            .build()
-
-        BiometricPrompt(activity, executor, callback)
-            .authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
-    }
-
-    private fun authenticateWithDeviceCredential(
-        activity: FragmentActivity,
-        title: String,
-        subtitle: String,
-        onSuccess: () -> Unit,
-        onError: (String) -> Unit
-    ) {
         val executor = ContextCompat.getMainExecutor(activity)
         val callback = object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
@@ -193,71 +83,31 @@ object AppLockHelper {
         val builder = BiometricPrompt.PromptInfo.Builder()
             .setTitle(title)
             .setSubtitle(subtitle)
+            .setConfirmationRequired(false)
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            builder.setAllowedAuthenticators(CREDENTIAL_ONLY)
+            when {
+                hasBiometric && hasCredential -> {
+                    builder.setAllowedAuthenticators(BIOMETRIC_ANY or CREDENTIAL_ONLY)
+                }
+                hasBiometric -> {
+                    builder.setAllowedAuthenticators(BIOMETRIC_ANY)
+                    builder.setNegativeButtonText("取消")
+                }
+                else -> {
+                    builder.setAllowedAuthenticators(CREDENTIAL_ONLY)
+                }
+            }
         } else {
-            @Suppress("DEPRECATION")
-            builder.setDeviceCredentialAllowed(true)
+            if (hasCredential) {
+                @Suppress("DEPRECATION")
+                builder.setDeviceCredentialAllowed(true)
+            } else {
+                builder.setAllowedAuthenticators(BIOMETRIC_ANY)
+                builder.setNegativeButtonText("取消")
+            }
         }
 
         BiometricPrompt(activity, executor, callback).authenticate(builder.build())
-    }
-
-    private fun createStrongLockCipher(): Cipher? {
-        return try {
-            val key = getOrCreateStrongLockKey()
-            Cipher.getInstance(CIPHER_TRANSFORMATION).apply {
-                init(Cipher.ENCRYPT_MODE, key)
-            }
-        } catch (_: KeyPermanentlyInvalidatedException) {
-            // 若使用者新登錄指紋導致舊挑戰金鑰失效，重新產生一把新的 App 鎖挑戰金鑰即可（App 鎖金鑰不儲存資料）
-            deleteLockKeyQuietly()
-            runCatching {
-                val freshKey = generateStrongLockKey()
-                Cipher.getInstance(CIPHER_TRANSFORMATION).apply {
-                    init(Cipher.ENCRYPT_MODE, freshKey)
-                }
-            }.getOrNull()
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
-    private fun getOrCreateStrongLockKey(): SecretKey {
-        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val existing = ks.getKey(LOCK_KEY_ALIAS, null) as? SecretKey
-        return existing ?: generateStrongLockKey()
-    }
-
-    private fun generateStrongLockKey(): SecretKey {
-        val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-        val specBuilder = KeyGenParameterSpec.Builder(
-            LOCK_KEY_ALIAS,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-        )
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .setUserAuthenticationRequired(true)
-            .setInvalidatedByBiometricEnrollment(true)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            specBuilder.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
-        } else {
-            @Suppress("DEPRECATION")
-            specBuilder.setUserAuthenticationValidityDurationSeconds(-1)
-        }
-
-        keyGenerator.init(specBuilder.build())
-        return keyGenerator.generateKey()
-    }
-
-    private fun deleteLockKeyQuietly() {
-        runCatching {
-            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-            if (ks.containsAlias(LOCK_KEY_ALIAS)) {
-                ks.deleteEntry(LOCK_KEY_ALIAS)
-            }
-        }
     }
 }

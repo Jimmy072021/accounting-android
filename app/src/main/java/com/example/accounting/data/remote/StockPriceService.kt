@@ -136,10 +136,15 @@ class StockPriceService internal constructor(
 
         if (yahooQuote != null) {
             val chineseName = twseInfo?.name?.takeIf { it.isNotBlank() }
-            // 當證交所 z 尚未成交（如盤前）改用 Yahoo 現價時，優先搭配 Yahoo 同交易日昨收，確保漲跌幅一致
-            val consistentPrevClose = yahooQuote.previousClose.takeIf { it.isFinite() && it > 0.0 }
-                ?: twseInfo?.previousClose?.takeIf { it.isFinite() && it > 0.0 }
-                ?: 0.0
+            // 優先採用 Yahoo 與現價有差異之有效昨收；若 Yahoo 1d 換日延遲導致昨收誤等於現價，
+            // 改採證交所／櫃買中心官方參考昨收價（y），避免當日漲跌誤顯示灰色 0.00 (0.00%)
+            val yahooPrev = yahooQuote.previousClose.takeIf { it.isFinite() && it > 0.0 }
+            val twsePrev = twseInfo?.previousClose?.takeIf { it.isFinite() && it > 0.0 }
+            val consistentPrevClose = when {
+                yahooPrev != null && kotlin.math.abs(yahooQuote.price - yahooPrev) > PRICE_EPSILON -> yahooPrev
+                twsePrev != null && kotlin.math.abs(yahooQuote.price - twsePrev) > PRICE_EPSILON -> twsePrev
+                else -> yahooPrev ?: twsePrev ?: 0.0
+            }
             return StockQuote(
                 inputSymbol = inputSymbol,
                 resolvedSymbol = yahooQuote.resolvedSymbol,
@@ -151,7 +156,13 @@ class StockPriceService internal constructor(
             )
         }
 
-        if (twseInfo != null && twseInfo.fallbackPrice.isFinite() && twseInfo.fallbackPrice > 0.0) {
+        // 若 Yahoo 暫時限流或伺服器錯誤，且證交所當下既無成交價也無委買委賣價（僅剩昨收價），
+        // 不得靜默以 price == previousClose 覆蓋既有持股造成灰色 0.00 (0.00%)，應回報錯誤保留原報價
+        if (twseInfo != null &&
+            twseInfo.fallbackPrice.isFinite() &&
+            twseInfo.fallbackPrice > 0.0 &&
+            (twseInfo.hasLiveQuote || (!yahooRateLimited && !yahooServerError))
+        ) {
             val suffix = if (twseInfo.exchange == "otc") "TWO" else "TW"
             return StockQuote(
                 inputSymbol = inputSymbol,
@@ -249,7 +260,8 @@ class StockPriceService internal constructor(
         val name: String,
         val latestTradePrice: Double?,
         val fallbackPrice: Double,
-        val previousClose: Double
+        val previousClose: Double,
+        val hasLiveQuote: Boolean = latestTradePrice != null
     )
 
     private data class TwseFetchOutcome(
@@ -313,7 +325,30 @@ class StockPriceService internal constructor(
 
             val parsed = parseYahooChartResponse(result.body, symbol)
             if (parsed != null) {
-                return YahooFetchOutcome(quote = parsed)
+                // 部分個股／ETF 於 range=1d 時 meta.chartPreviousClose 可能缺失或誤等於現價，
+                // 補抓一次 range=5d 歷史日線取前一個交易日收盤價還原正確漲跌幅
+                val enriched = if (
+                    parsed.previousClose <= 0.0 ||
+                    kotlin.math.abs(parsed.price - parsed.previousClose) <= PRICE_EPSILON
+                ) {
+                    val fiveDayPrev = runCatching {
+                        val url5d = "https://$host/v8/finance/chart/$encodedSymbol?interval=1d&range=5d"
+                        val res5d = httpFetcher(url5d)
+                        if (res5d.statusCode in 200..299 && !res5d.body.isNullOrBlank()) {
+                            extractPreviousTradingDayCloseFromChart(res5d.body, parsed.price)
+                        } else {
+                            null
+                        }
+                    }.getOrNull()
+                    if (fiveDayPrev != null && fiveDayPrev > 0.0) {
+                        parsed.copy(previousClose = fiveDayPrev)
+                    } else {
+                        parsed
+                    }
+                } else {
+                    parsed
+                }
+                return YahooFetchOutcome(quote = enriched)
             }
         }
         return YahooFetchOutcome(
@@ -326,6 +361,7 @@ class StockPriceService internal constructor(
     companion object {
         private const val RATE_CACHE_TTL_MS = 10 * 60 * 1000L
         private const val MAX_RESPONSE_BYTES = 512 * 1024 // 512 KB 上限，防 OOM
+        private const val PRICE_EPSILON = 1e-6
         private val ALLOWED_HOSTS = setOf(
             "mis.twse.com.tw",
             "query1.finance.yahoo.com",
@@ -346,8 +382,10 @@ class StockPriceService internal constructor(
                     val prevClose = obj.optString("y", "").toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
                     val bestBid = obj.optString("b", "").substringBefore("_").toDoubleOrNull()
                         ?.takeIf { it.isFinite() && it > 0.0 }
-                    val fallback = latest ?: bestBid ?: prevClose
-
+                    val bestAsk = obj.optString("a", "").substringBefore("_").toDoubleOrNull()
+                        ?.takeIf { it.isFinite() && it > 0.0 }
+                    val fallback = latest ?: bestBid ?: bestAsk ?: prevClose
+                    val hasLiveQuote = latest != null || bestBid != null || bestAsk != null
                     if (name.isNotEmpty() || fallback > 0.0) {
                         parsedEntries.add(
                             TwseInfo(
@@ -355,7 +393,8 @@ class StockPriceService internal constructor(
                                 name = name,
                                 latestTradePrice = latest,
                                 fallbackPrice = fallback,
-                                previousClose = prevClose
+                                previousClose = prevClose,
+                                hasLiveQuote = hasLiveQuote
                             )
                         )
                     }
@@ -373,6 +412,7 @@ class StockPriceService internal constructor(
                     .sortedWith(
                         compareByDescending<TwseInfo> { preferredExchange != null && it.exchange == preferredExchange }
                             .thenByDescending { it.latestTradePrice != null }
+                            .thenByDescending { it.hasLiveQuote }
                             .thenByDescending { it.previousClose > 0.0 }
                             .thenByDescending { it.name.isNotBlank() }
                     )
@@ -391,13 +431,30 @@ class StockPriceService internal constructor(
                 val meta = first.optJSONObject("meta") ?: return null
 
                 val price = meta.optDouble("regularMarketPrice", Double.NaN)
-                val prevClose = meta.optDouble("previousClose", Double.NaN)
+                val rawPrevClose = meta.optDouble("previousClose", Double.NaN)
                     .takeIf { it.isFinite() && it > 0.0 }
-                    ?: meta.optDouble("chartPreviousClose", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
+                    ?: meta.optDouble("regularMarketPreviousClose", Double.NaN)
+                        .takeIf { it.isFinite() && it > 0.0 }
+                    ?: meta.optDouble("chartPreviousClose", Double.NaN)
+                        .takeIf { it.isFinite() && it > 0.0 }
                     ?: 0.0
 
-                val effectivePrice = if (price.isFinite() && price > 0.0) price else prevClose
+                val effectivePrice = if (price.isFinite() && price > 0.0) price else rawPrevClose
                 if (!effectivePrice.isFinite() || effectivePrice <= 0.0) return null
+
+                // 若 previousClose / chartPreviousClose 缺失或因 Yahoo 1d 換日延遲而誤等於現價，
+                // 依序由 regularMarketChangePercent、fulldayChange 與日線收盤序列反推正確昨收價
+                val regChangePct = meta.optDouble("regularMarketChangePercent", Double.NaN)
+                    .takeIf { it.isFinite() && kotlin.math.abs(it) > PRICE_EPSILON && it > -100.0 }
+                val fullDayChange = meta.optDouble("fulldayChange", Double.NaN)
+                    .takeIf { it.isFinite() && kotlin.math.abs(it) > PRICE_EPSILON }
+
+                val prevClose = when {
+                    rawPrevClose > 0.0 && kotlin.math.abs(effectivePrice - rawPrevClose) > PRICE_EPSILON -> rawPrevClose
+                    regChangePct != null -> effectivePrice / (1.0 + regChangePct / 100.0)
+                    fullDayChange != null && (effectivePrice - fullDayChange) > 0.0 -> effectivePrice - fullDayChange
+                    else -> extractPreviousTradingDayCloseFromResult(first, effectivePrice) ?: rawPrevClose
+                }
 
                 val name = meta.optString("shortName", "")
                     .ifBlank { meta.optString("longName", "") }
@@ -412,6 +469,56 @@ class StockPriceService internal constructor(
                     currency = currency
                 )
             }.getOrNull()
+        }
+
+        internal fun extractPreviousTradingDayCloseFromChart(body: String, currentPrice: Double): Double? {
+            return runCatching {
+                val root = JSONObject(body)
+                val chart = root.optJSONObject("chart") ?: return null
+                val results = chart.optJSONArray("result") ?: return null
+                if (results.length() == 0) return null
+                val first = results.optJSONObject(0) ?: return null
+                extractPreviousTradingDayCloseFromResult(first, currentPrice)
+            }.getOrNull()
+        }
+
+        private fun extractPreviousTradingDayCloseFromResult(resultObj: JSONObject, currentPrice: Double): Double? {
+            val meta = resultObj.optJSONObject("meta")
+            val gmtoffsetSec = meta?.optLong("gmtoffset", 0L) ?: 0L
+            val timestamps = resultObj.optJSONArray("timestamp")
+            val closes = resultObj.optJSONObject("indicators")
+                ?.optJSONArray("quote")
+                ?.optJSONObject(0)
+                ?.optJSONArray("close")
+                ?: return null
+
+            val validBars = mutableListOf<Pair<Long?, Double>>()
+            for (i in 0 until closes.length()) {
+                val closeVal = closes.optDouble(i, Double.NaN)
+                if (closeVal.isFinite() && closeVal > 0.0) {
+                    val ts = if (timestamps != null && i < timestamps.length()) {
+                        timestamps.optLong(i, -1L).takeIf { it > 0L }
+                    } else {
+                        null
+                    }
+                    validBars.add(ts to closeVal)
+                }
+            }
+            if (validBars.size < 2) return null
+
+            val lastBar = validBars.last()
+            val lastDay = lastBar.first?.let { (it + gmtoffsetSec) / 86_400L }
+            // 優先取嚴格早於最新交易日之前一日收盤價
+            if (lastDay != null) {
+                for (i in validBars.lastIndex - 1 downTo 0) {
+                    val barDay = validBars[i].first?.let { (it + gmtoffsetSec) / 86_400L }
+                    if (barDay != null && barDay < lastDay) {
+                        return validBars[i].second
+                    }
+                }
+            }
+            val secondLast = validBars[validBars.lastIndex - 1].second
+            return secondLast.takeIf { kotlin.math.abs(currentPrice - it) > PRICE_EPSILON }
         }
 
         private fun defaultHttpGet(urlString: String): HttpFetchResult {

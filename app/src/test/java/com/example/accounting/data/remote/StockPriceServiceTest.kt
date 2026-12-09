@@ -121,4 +121,119 @@ class StockPriceServiceTest {
         assertNotNull(parsed)
         assertEquals(195.5, parsed!!.price, 0.0001)
     }
+
+    @Test
+    fun parseYahooChartResponse_derivesPrevCloseFromChangePercentWhenChartPrevCloseMatchesPrice() {
+        val body = """
+            {
+              "chart": {
+                "result": [{
+                  "meta": {
+                    "symbol": "NVDA",
+                    "shortName": "NVIDIA",
+                    "regularMarketPrice": 102.0,
+                    "chartPreviousClose": 102.0,
+                    "regularMarketChangePercent": 2.0,
+                    "currency": "USD"
+                  }
+                }]
+              }
+            }
+        """.trimIndent()
+
+        val parsed = StockPriceService.parseYahooChartResponse(body, "NVDA")
+        assertNotNull(parsed)
+        assertEquals(102.0, parsed!!.price, 0.0001)
+        assertEquals(100.0, parsed.previousClose, 0.0001)
+    }
+
+    @Test
+    fun fetchQuote_fallsBackTo5dPriorTradingDayCloseWhenYahoo1dReturnsFlatPrevClose() = runBlocking {
+        val service = StockPriceService { url ->
+            when {
+                url.contains("/v8/finance/chart/TSLA") && url.contains("range=1d") -> HttpFetchResult(
+                    200,
+                    """
+                    {
+                      "chart": {
+                        "result": [{
+                          "meta": {
+                            "symbol": "TSLA",
+                            "shortName": "Tesla",
+                            "regularMarketPrice": 360.0,
+                            "chartPreviousClose": 360.0,
+                            "currency": "USD"
+                          }
+                        }]
+                      }
+                    }
+                    """.trimIndent()
+                )
+                url.contains("/v8/finance/chart/TSLA") && url.contains("range=5d") -> HttpFetchResult(
+                    200,
+                    """
+                    {
+                      "chart": {
+                        "result": [{
+                          "meta": {"gmtoffset": -18000},
+                          "timestamp": [1764800000, 1764886400, 1764972800],
+                          "indicators": {
+                            "quote": [{"close": [350.0, 355.0, 360.0]}]
+                          }
+                        }]
+                      }
+                    }
+                    """.trimIndent()
+                )
+                url.contains("/v8/finance/chart/TWD%3DX") || url.contains("/v8/finance/chart/TWD=X") -> HttpFetchResult(
+                    200,
+                    """{"chart":{"result":[{"meta":{"symbol":"TWD=X","regularMarketPrice":32.5,"previousClose":32.4,"currency":"TWD"}}]}}"""
+                )
+                else -> HttpFetchResult(404, null)
+            }
+        }
+
+        val quote = service.fetchQuote("TSLA").getOrThrow()
+        assertEquals(360.0, quote.price, 0.0001)
+        assertEquals(355.0, quote.previousClose, 0.0001)
+    }
+
+    @Test
+    fun fetchTaiwanStock_usesTwseOfficialPrevCloseWhenYahooChartPrevCloseEqualsPrice() = runBlocking {
+        val service = StockPriceService { url ->
+            when {
+                url.contains("mis.twse.com.tw") -> HttpFetchResult(
+                    200,
+                    """{"msgArray":[{"ex":"tse","n":"主動統一台股增長","z":"-","y":"21.42","b":"21.20_"}]}"""
+                )
+                url.contains("/v8/finance/chart/00981A.TW") && url.contains("range=1d") -> HttpFetchResult(
+                    200,
+                    """{"chart":{"result":[{"meta":{"symbol":"00981A.TW","shortName":"00981A","regularMarketPrice":21.26,"chartPreviousClose":21.26,"currency":"TWD"}}]}}"""
+                )
+                else -> HttpFetchResult(404, null)
+            }
+        }
+
+        val quote = service.fetchQuote("00981A").getOrThrow()
+        assertEquals(21.26, quote.price, 0.0001)
+        assertEquals(21.42, quote.previousClose, 0.0001)
+    }
+
+    @Test
+    fun fetchTaiwanStock_doesNotOverwriteWithPrevCloseOnlyFallbackWhenYahooRateLimited() = runBlocking {
+        val service = StockPriceService { url ->
+            if (url.contains("mis.twse.com.tw")) {
+                HttpFetchResult(
+                    200,
+                    """{"msgArray":[{"ex":"tse","n":"元大台灣50","z":"-","y":"91.30","b":"-","a":"-"}]}"""
+                )
+            } else {
+                HttpFetchResult(429, null)
+            }
+        }
+
+        val result = service.fetchQuote("0050")
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("429"))
+    }
 }

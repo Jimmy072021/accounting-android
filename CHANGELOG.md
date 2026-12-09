@@ -6,7 +6,11 @@
 
 ## [1.1.3] - 2026-12-09
 
+### Added
+- **App 鎖定支援「臉部辨識」與指紋／裝置密碼並行解鎖**：[`AppLockHelper.kt`](app/src/main/java/com/example/accounting/security/AppLockHelper.kt) 調整為 `BIOMETRIC_WEAK or DEVICE_CREDENTIAL` 搭配 `setConfirmationRequired(false)`，解決多數 Android 裝置（Class 2 臉部辨識）在強制 `BIOMETRIC_STRONG + CryptoObject` 下無法喚起臉部辨識的問題；[`AppLockAndRecoveryScreens.kt`](app/src/main/java/com/example/accounting/ui/security/AppLockAndRecoveryScreens.kt) 同步在鎖定按鈕並排顯示指紋與臉部圖示，並更新 [`LegalClauses.kt`](app/src/main/java/com/example/accounting/security/LegalClauses.kt) 與 [`SECURITY.md`](SECURITY.md) 說明（[`BiometricBackupVault.kt`](app/src/main/java/com/example/accounting/security/BiometricBackupVault.kt) 加密備份快捷金鑰維持 `BIOMETRIC_STRONG + CryptoObject`）。
+
 ### Fixed
+- **修正股票卡片當日漲跌偶發顯示灰色 `0.00 (0.00%)` 問題**：[`StockPriceService.kt`](app/src/main/java/com/example/accounting/data/remote/StockPriceService.kt) 新增多層 `previousClose` 補救邏輯（當 Yahoo `range=1d` 回傳之 `chartPreviousClose` 缺漏或等於現價時，依序由 `regularMarketChangePercent`、`fulldayChange`、`range=5d` 前一交易日收盤價與台股 TWSE 官方 `y` 昨收價補齊；TWSE MIS 補齊最佳賣價 `a` 並標記 `hasLiveQuote`，防止 Yahoo 429/5xx 限流時誤用昨收價覆寫現價造成假性 `0.00%`）；[`StockHoldingDao.kt`](app/src/main/java/com/example/accounting/data/local/dao/StockHoldingDao.kt) 僅在 `previousClose > 0` 時覆寫昨收價，並於 [`StockPriceServiceTest.kt`](app/src/test/java/com/example/accounting/data/remote/StockPriceServiceTest.kt) 新增 4 項回歸測試（總計 147 項單元測試）。
 - **修正關閉「防截圖與切換畫面隱藏」後仍無法截圖的問題**：[`MainActivity.kt`](app/src/main/java/com/example/accounting/MainActivity.kt) 過去在啟用「App 生物辨識／裝置密碼鎖」時會強制對主視窗套用 `FLAG_SECURE`，導致使用者即使關閉防截圖開關也無法在解鎖後截圖。現改為僅在開啟防截圖開關、上鎖畫面或切出背景遮簾期間套用 `FLAG_SECURE`，解鎖後若防截圖為關閉即立即解除限制，同時於 Android 13+ 獨立透過 `setRecentsScreenshotEnabled` 保護多工切換縮圖。
 - **修正 SQLCipher 明文轉加密遷移未保留 `PRAGMA user_version`**：[`DatabaseEncryptionHelper.kt`](app/src/main/java/com/example/accounting/data/local/DatabaseEncryptionHelper.kt) 於 `sqlcipher_export` 後顯式寫回原始 Room `user_version` 並以 `rawQuery` 確實執行匯出游標，防止從明文資料庫升級至 SQLCipher 後因版本歸零觸發 Room `onCreate` 重複建表錯誤，同步於 [`DatabaseEncryptionMigrationTest.kt`](app/src/androidTest/java/com/example/accounting/data/local/DatabaseEncryptionMigrationTest.kt) 補齊版本斷言。
 

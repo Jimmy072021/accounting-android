@@ -39,7 +39,7 @@
 
 - **純本機隱私與多層加密架構（Local-First & Defense-in-Depth）**
   - **SQLCipher 資料庫靜態加密**：本機 Room 資料庫（`accounting.db`）採用 SQLCipher 256-bit 全庫加密，主金鑰透過 Android Keystore AES-GCM 硬體保護，且已停用 Android 自動雲端資料庫備份。
-  - **App 生物辨識／裝置密碼鎖**：支援 `BIOMETRIC_STRONG`（綁定 Keystore `CryptoObject` 防 hook 繞過）與裝置密碼解鎖，解鎖狀態僅存於行程記憶體，離開前景即時啟用隱私遮罩與 `FLAG_SECURE` 防截圖。
+  - **App 生物辨識／裝置密碼鎖**：支援指紋、臉部辨識（涵蓋 Android Class 2／Class 3 臉部解鎖）與裝置密碼快速進入 App；解鎖狀態僅存於行程記憶體，離開前景即時啟用隱私遮罩，並可獨立開關 `FLAG_SECURE` 防截圖。
   - **AES-256-GCM 加密 JSON 備份（v2 + AAD）與 CSV 匯出**：支援 10 碼以上密碼加密（PBKDF2-HMAC-SHA256 600,000 次迭代 + GCM AAD 防降級防竄改）、Android Keystore 指紋快捷加解密（A/B 雙槽安全金鑰輪換），以及還原前自動本機快照備份保護。
   - **桌面小工具隱私遮罩**：可於設定頁開啟「隱藏小工具金額」，開啟後桌面小工具僅顯示 `NT$ ••••`，保護鎖屏或主畫面隱私。
 - **台灣銀行信用卡／簽帳卡回饋引擎**
@@ -189,6 +189,8 @@ cd accounting-android
 完整變更紀錄維護於 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ### `v1.1.3`（2026-12-09，最新）
+- **App 鎖定新增支援「臉部辨識」與指紋並行解鎖**：調整 [`AppLockHelper.kt`](app/src/main/java/com/example/accounting/security/AppLockHelper.kt) 改採 `BIOMETRIC_WEAK or DEVICE_CREDENTIAL`（搭配 `setConfirmationRequired(false)`）並更新 [`AppLockAndRecoveryScreens.kt`](app/src/main/java/com/example/accounting/ui/security/AppLockAndRecoveryScreens.kt) 解鎖按鈕同時呈現指紋與臉部圖示，讓支援臉部辨識的 Android 裝置不再只限指紋解鎖（加密備份快捷金鑰 [`BiometricBackupVault.kt`](app/src/main/java/com/example/accounting/security/BiometricBackupVault.kt) 仍維持 `BIOMETRIC_STRONG + CryptoObject` 最高等級保護）。
+- **修正股票卡片 `NT$` 下方當日漲跌偶發顯示灰色 `0.00 (0.00%)` 問題**：強化 [`StockPriceService.kt`](app/src/main/java/com/example/accounting/data/remote/StockPriceService.kt) 昨收價（`previousClose`）多層補救機制——Yahoo `range=1d` 若回傳 `chartPreviousClose == 現價` 或缺漏，依序從 `regularMarketChangePercent`、`fulldayChange`、`range=5d` 前一交易日收盤價與台股 TWSE 官方昨收價 `y` 還原，同時避免 Yahoo 429/5xx 限流時誤將 TWSE 昨收價當作現價覆寫；[`StockHoldingDao.kt`](app/src/main/java/com/example/accounting/data/local/dao/StockHoldingDao.kt) 亦改為僅在 `previousClose > 0` 時更新昨收價，避免部分報價清空既有漲跌基準（單元測試擴充至 **147 項**）。
 - **修正關閉「防截圖」後仍無法截圖**：調整 [`MainActivity.kt`](app/src/main/java/com/example/accounting/MainActivity.kt) 之 `FLAG_SECURE` 套用邏輯，不再因同時開啟「App 生物辨識鎖」而強制鎖死截圖；當「防截圖與切換畫面隱藏」為關閉且已完成解鎖時，即可正常截圖，並於上鎖／切出背景遮簾期間與 Android 13+ 多工切換縮圖維持隱私保護。
 - **修正 SQLCipher 明文轉加密遷移保留資料庫版本號**：於 [`DatabaseEncryptionHelper.kt`](app/src/main/java/com/example/accounting/data/local/DatabaseEncryptionHelper.kt) 執行 `sqlcipher_export` 後顯式複製原始 `PRAGMA user_version`，確保舊版明文資料庫遷移至加密資料庫後與 Room Schema 版本完全一致。
 - **GitHub Actions CI／Release 工作流程升級**：全面升級並釘選最新 Node 24 相容 GitHub Actions commit SHA，補齊 Android 模擬器測試步驟之 SDK 授權與診斷報告上傳，並排除 Dependabot PR 觸發不必要的模擬器工作造成 CI 紅燈。

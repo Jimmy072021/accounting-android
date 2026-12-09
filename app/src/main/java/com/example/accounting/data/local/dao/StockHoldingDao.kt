@@ -38,7 +38,7 @@ interface StockHoldingDao {
             resolvedSymbol = :resolvedSymbol,
             name = CASE WHEN TRIM(name) = '' OR name = symbol THEN :quoteName ELSE name END,
             lastPrice = :lastPrice,
-            previousClose = :previousClose,
+            previousClose = CASE WHEN :previousClose > 0.0 THEN :previousClose ELSE previousClose END,
             currency = :currency,
             exchangeRateToTwd = :exchangeRateToTwd,
             lastUpdatedAt = :lastUpdatedAt
