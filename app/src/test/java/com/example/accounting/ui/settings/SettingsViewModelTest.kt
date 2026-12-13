@@ -80,6 +80,15 @@ class SettingsViewModelTest {
         }
         assertTrue(hideState.widgetHideAmountsEnabled)
 
+        // MASVS-PRIVACY：背景自動更新預設開啟，並可由使用者關閉與持久化
+        assertTrue(viewModel.uiState.value.backgroundSyncEnabled)
+        viewModel.setBackgroundSyncEnabled(false)
+        val syncOffState = withTimeout(5_000L) {
+            viewModel.uiState.first { !it.backgroundSyncEnabled }
+        }
+        assertFalse(syncOffState.backgroundSyncEnabled)
+        assertFalse(AppSecurityPreferences.isBackgroundSyncEnabled(ApplicationProvider.getApplicationContext()))
+
         // Beta 開關行為依建置變體區分（gms 啟用後提示不保證成功；foss 維持關閉）
         viewModel.setStockOcrBetaEnabled(true)
         if (com.example.accounting.data.ocr.StockScreenshotOcrEngine.isOcrAvailableInBuild) {

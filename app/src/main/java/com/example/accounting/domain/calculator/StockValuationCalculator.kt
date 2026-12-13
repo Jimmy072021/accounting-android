@@ -3,6 +3,7 @@ package com.example.accounting.domain.calculator
 import com.example.accounting.data.local.entity.StockHoldingEntity
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.abs
 
@@ -134,8 +135,6 @@ object StockValuationCalculator {
     private const val LOT_SUM_TOLERANCE = 0.001
 
     private val TAIWAN_BROKER_FEE_RATE_BD = BigDecimal("0.001425")
-    private val TAIWAN_ETF_TAX_RATE_BD = BigDecimal("0.001")
-    private val TAIWAN_STOCK_TAX_RATE_BD = BigDecimal("0.003")
     private val LOT_DELIMITER_REGEX = Regex("[,，、;；+\\s]+")
 
     /**
@@ -173,45 +172,37 @@ object StockValuationCalculator {
     /**
      * 判斷是否為台股 ETF（代碼以 00 開頭，如 0050、0056、00878、00981A、00679B）。
      */
-    fun isTaiwanEtf(symbol: String): Boolean {
-        val base = symbol.trim().uppercase().substringBefore(".")
-        return base.startsWith("00") && base.length >= 4
-    }
+    fun isTaiwanEtf(symbol: String): Boolean = TaiwanStockTaxRules.isTaiwanEtf(symbol)
 
     /**
      * 判斷是否為台股 ETN（代碼以 02 開頭之 5–6 碼數字，如 020000、020038，證交稅 0.1%）。
      */
-    fun isTaiwanEtn(symbol: String): Boolean {
-        val base = symbol.trim().uppercase().substringBefore(".")
-        return base.startsWith("02") && base.length >= 5 && base.all { it.isDigit() }
-    }
+    fun isTaiwanEtn(symbol: String): Boolean = TaiwanStockTaxRules.isTaiwanEtn(symbol)
 
     /**
      * 判斷是否為台灣存託憑證 TDR（代碼以 91 開頭之 4–6 碼數字，如 9103、910322，證交稅 0.1%）。
      */
-    fun isTaiwanTdr(symbol: String): Boolean {
-        val base = symbol.trim().uppercase().substringBefore(".")
-        return base.startsWith("91") && base.length in 4..6 && base.all { it.isDigit() }
-    }
+    fun isTaiwanTdr(symbol: String): Boolean = TaiwanStockTaxRules.isTaiwanTdr(symbol)
 
     /**
      * 判斷是否適用 0.1% 優惠證交稅（ETF／ETN／TDR）。
      */
     fun isTaiwanReducedTaxSecurity(symbol: String): Boolean =
-        isTaiwanEtf(symbol) || isTaiwanEtn(symbol) || isTaiwanTdr(symbol)
+        TaiwanStockTaxRules.isTaiwanReducedTaxSecurity(symbol)
 
     /**
-     * 判斷是否為台股債券 ETF（以 00 開頭且尾碼為 B，如 00679B、00687B，依現行法規免徵證交稅）。
+     * F3：判斷該標的於 [asOfDate] 是否符合債券 ETF 免徵證交稅（已納入生效日期、主動式債券 ETF 與槓桿／反向排除）。
      */
-    fun isTaiwanBondEtf(symbol: String): Boolean {
-        val base = symbol.trim().uppercase().substringBefore(".")
-        return isTaiwanEtf(base) && base.endsWith("B")
-    }
+    fun isTaiwanBondEtf(
+        symbol: String,
+        asOfDate: LocalDate = TaiwanStockTaxRules.todayTaipei()
+    ): Boolean = TaiwanStockTaxRules.isBondEtfTaxExempt(symbol, asOfDate)
 
     /**
      * 對齊台灣券商 App 的未實現損益算法：預估賣出時會扣除的「賣出手續費」與「證券交易稅」。
      * 採十進位 BigDecimal 無條件捨去，避免二進位浮點數誤差導致稅費少計 1 元。
-     * 支援自訂台股券商手續費折數（[feeDiscountZhe] = 10.0 表原價、2.8 表 2.8 折）。
+     * 支援自訂台股券商手續費折數（[feeDiscountZhe] = 10.0 表原價、2.8 表 2.8 折）
+     * 與帶生效日之資料驅動證交稅規則（[TaiwanStockTaxRules]）。
      * 整股（[shares] >= 1000）採用法定最低手續費 NT$20，零股採用 NT$1。
      * 非台幣持股（例如美股）回傳 (0L, 0L)。
      */
@@ -220,7 +211,8 @@ object StockValuationCalculator {
         currency: String,
         marketValueTwd: Long,
         shares: Double = 0.0,
-        feeDiscountZhe: Double = StockValuationConfig.DEFAULT_TAIWAN_FEE_DISCOUNT_ZHE
+        feeDiscountZhe: Double = StockValuationConfig.DEFAULT_TAIWAN_FEE_DISCOUNT_ZHE,
+        asOfDate: LocalDate = TaiwanStockTaxRules.todayTaipei()
     ): Pair<Long, Long> {
         if (!currency.equals("TWD", ignoreCase = true) || marketValueTwd <= 0L) {
             return 0L to 0L
@@ -246,11 +238,7 @@ object StockValuationCalculator {
                 .setScale(0, RoundingMode.FLOOR)
                 .toLong()
         )
-        val taxRateBd = when {
-            isTaiwanBondEtf(symbol) -> BigDecimal.ZERO
-            isTaiwanReducedTaxSecurity(symbol) -> TAIWAN_ETF_TAX_RATE_BD
-            else -> TAIWAN_STOCK_TAX_RATE_BD
-        }
+        val taxRateBd = TaiwanStockTaxRules.resolveTaxRate(symbol, asOfDate)
         val sellTax = marketValueBd.multiply(taxRateBd)
             .setScale(0, RoundingMode.FLOOR)
             .toLong()

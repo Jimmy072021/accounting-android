@@ -469,7 +469,7 @@ internal fun StockPnlReminderCard(
 
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "受系統省電模式影響，實際推播時間可能略有誤差；鎖定畫面預設隱藏損益金額與個股明細。",
+                text = "若目前持股僅含台股，週六、週日休市期間將自動略過查價與推播；受系統省電模式影響，實際推播時間可能略有誤差；鎖定畫面預設隱藏損益金額與個股明細。",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

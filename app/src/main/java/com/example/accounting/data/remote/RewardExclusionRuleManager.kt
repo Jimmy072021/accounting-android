@@ -44,7 +44,12 @@ class RewardExclusionRuleManager(context: Context) {
 
     private fun loadConfiguredUrl(): String {
         val saved = prefs.getString(KEY_RULES_URL, null)?.trim()
-        return if (saved.isNullOrBlank()) DEFAULT_RULES_URL else saved
+        // F4：自動將舊版未釘選的 main 預設網址升級為釘選 commit SHA 與 #sha256= 的安全預設網址
+        return if (saved.isNullOrBlank() || saved == LEGACY_UNPINNED_RULES_URL) {
+            DEFAULT_RULES_URL
+        } else {
+            saved
+        }
     }
 
     fun setExpectedSha256(sha256Hex: String?) {
@@ -181,8 +186,16 @@ class RewardExclusionRuleManager(context: Context) {
     }
 
     companion object {
-        const val DEFAULT_RULES_URL =
+        internal const val LEGACY_UNPINNED_RULES_URL =
             "https://raw.githubusercontent.com/Jimmy072021/accounting-rules/main/reward_exclusions.json"
+
+        const val DEFAULT_RULES_COMMIT_SHA = "9a0ef3778c18292408470857c2599292311e431e"
+        const val DEFAULT_RULES_SHA256 =
+            "279d8e8194330557fa4de00ad2e23ac80f60e9581ac140e14dee03c51902f30f"
+
+        // F4：預設規則檔以完整 40 碼 commit SHA 與 #sha256= 內容雜湊雙重釘選，避免可變分支遭未預期替換
+        const val DEFAULT_RULES_URL =
+            "https://raw.githubusercontent.com/Jimmy072021/accounting-rules/$DEFAULT_RULES_COMMIT_SHA/reward_exclusions.json#sha256=$DEFAULT_RULES_SHA256"
 
         private const val PREFS_NAME = "reward_exclusion_rules_prefs"
         private const val KEY_RULES_URL = "rules_url"

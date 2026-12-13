@@ -639,6 +639,8 @@ fun SettingsScreen(
                     onToggleScreenPrivacy = viewModel::setScreenPrivacyEnabled,
                     widgetHideAmountsEnabled = uiState.widgetHideAmountsEnabled,
                     onToggleWidgetHideAmounts = viewModel::setWidgetHideAmountsEnabled,
+                    backgroundSyncEnabled = uiState.backgroundSyncEnabled,
+                    onToggleBackgroundSync = viewModel::setBackgroundSyncEnabled,
                     onOpenPrivacyPolicy = { activeLegalDialog = "privacy" },
                     onOpenDisclaimer = { activeLegalDialog = "disclaimer" },
                     onOpenOpenSourceLicense = { activeLegalDialog = "license" }

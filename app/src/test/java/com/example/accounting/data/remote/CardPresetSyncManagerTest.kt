@@ -88,9 +88,12 @@ class CardPresetSyncManagerTest {
     fun syncNow_rejectsEmptyPresetsWithoutOverwritingBuiltIn() = runBlocking {
         val builtInCount = CardRewardPresetsCatalog.activeCatalog.value.presets.size
         val emptyJson = """{"schemaVersion": 1, "updatedAt": "2026-12-08", "cardPresets": []}"""
+        val emptyHash = RewardExclusionRuleManager.sha256Hex(emptyJson)
         val manager = CardPresetSyncManager(context) { emptyJson }
 
-        val res = manager.syncNow()
+        val res = manager.updateUrlAndSync(
+            "https://raw.githubusercontent.com/Jimmy072021/accounting-rules/0123456789abcdef0123456789abcdef01234567/card_presets.json#sha256=$emptyHash"
+        )
         assertTrue(res.isFailure)
         assertEquals(builtInCount, CardRewardPresetsCatalog.activeCatalog.value.presets.size)
     }
@@ -100,18 +103,27 @@ class CardPresetSyncManagerTest {
         val fetchCount = AtomicInteger(0)
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
+        val goodHash = RewardExclusionRuleManager.sha256Hex(validCatalogJson)
 
-        val manager = CardPresetSyncManager(context) {
+        // 設定與測試資料吻合的釘選網址再測試並發 syncNow
+        context.getSharedPreferences("card_reward_presets_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString(
+                "presets_url",
+                "https://raw.githubusercontent.com/Jimmy072021/accounting-rules/0123456789abcdef0123456789abcdef01234567/card_presets.json#sha256=$goodHash"
+            )
+            .commit()
+        val pinnedManager = CardPresetSyncManager(context) {
             fetchCount.incrementAndGet()
             entered.countDown()
             release.await(3, TimeUnit.SECONDS)
             validCatalogJson
         }
 
-        val first = async(Dispatchers.Default) { manager.syncNow() }
+        val first = async(Dispatchers.Default) { pinnedManager.syncNow() }
         assertTrue(entered.await(2, TimeUnit.SECONDS))
-        val second = async(Dispatchers.Default) { manager.syncNow() }
-        val third = async(Dispatchers.Default) { manager.syncNow() }
+        val second = async(Dispatchers.Default) { pinnedManager.syncNow() }
+        val third = async(Dispatchers.Default) { pinnedManager.syncNow() }
         // 等待 second / third 碰到 compareAndSet 立即返回後再釋放 first
         assertTrue(second.await().isSuccess)
         assertTrue(third.await().isSuccess)
@@ -120,5 +132,22 @@ class CardPresetSyncManagerTest {
         val firstResult = first.await()
         assertTrue(firstResult.isSuccess)
         assertEquals("並發同步期間僅應發起一次實際網路下載", 1, fetchCount.get())
+    }
+
+    @Test
+    fun f4_defaultPresetsUrl_isPinnedToCommitShaAndSha256AndUpgradesLegacyMainUrl() {
+        assertTrue(CardPresetSyncManager.DEFAULT_PRESETS_URL.contains("/${CardPresetSyncManager.DEFAULT_RULES_COMMIT_SHA}/"))
+        assertEquals(
+            CardPresetSyncManager.DEFAULT_PRESETS_SHA256,
+            RewardExclusionRuleManager.extractSha256PinFromUrl(CardPresetSyncManager.DEFAULT_PRESETS_URL)
+        )
+
+        context.getSharedPreferences("card_reward_presets_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString("presets_url", CardPresetSyncManager.LEGACY_UNPINNED_PRESETS_URL)
+            .commit()
+
+        val upgradedManager = CardPresetSyncManager(context) { validCatalogJson }
+        assertEquals(CardPresetSyncManager.DEFAULT_PRESETS_URL, upgradedManager.configuredUrl.value)
     }
 }

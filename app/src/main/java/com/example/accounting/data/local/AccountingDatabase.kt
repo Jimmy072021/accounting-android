@@ -406,13 +406,17 @@ abstract class AccountingDatabase : RoomDatabase() {
                         DATABASE_NAME
                     ).addMigrations(*ALL_MIGRATIONS)
 
-                    // S13：在 Android 裝置上使用 SQLCipher 靜態加密資料庫並自動升級既有明文檔
+                    // S13 + MASVS-STORAGE：在 Android 裝置上使用 SQLCipher 靜態加密資料庫；Release 建置嚴格要求非空加密工廠
                     val encryptedFactory = DatabaseEncryptionHelper.createOpenHelperFactoryOrNull(
                         context = appContext,
                         dbName = DATABASE_NAME
                     )
                     if (encryptedFactory != null) {
                         builder.openHelperFactory(encryptedFactory)
+                    } else if (!com.example.accounting.BuildConfig.DEBUG) {
+                        throw com.example.accounting.security.DatabaseKeyUnwrapException(
+                            "正式版本必須啟用 SQLCipher 資料庫加密，已中止開啟資料庫。"
+                        )
                     }
                     builder.build()
                 }.also { INSTANCE = it }

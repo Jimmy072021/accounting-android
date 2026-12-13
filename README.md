@@ -22,7 +22,7 @@
 | **本機資料庫儲存** | 明文 Room SQLite（Schema v15，`REAL` 浮點持股） | **SQLCipher 256-bit 全庫加密**（Schema v16，`TEXT` / `BigDecimal` 持股精度） | **無法降版還原 `.db` 檔**，外部工具亦無法直接讀取加密資料庫；跨版本移轉請一律使用內建 JSON 備份還原。 |
 | **加密備份格式（JSON）** | 明文 JSON 或 `v1` 加密格式（最低 8 碼密碼） | 明文 JSON 或 **`v2` 加密格式（含 GCM AAD，最低 10 碼密碼）** | **單向相容**：新版**可以**正常還原舊版的明文與 `v1` 加密備份；但新版匯出的 **`v2` 加密備份無法被舊版（`v1.0.9` 及以前）解密還原**。 |
 | **本機偏好設定與桌面小工具** | 綁定舊版套件空間 | 獨立於新版套件空間，新增深色模式與「隱藏小工具金額」 | **不會自動繼承**：安裝新版後需重新設定 App 鎖、防截圖、每日提醒時間、深色模式、股票 OCR Beta 開關，並**從桌面小工具清單重新加入小工具**。 |
-| **App 鎖定生物辨識** | `BiometricPrompt` 一般驗證、解鎖狀態寫入 Bundle | **`BIOMETRIC_STRONG` + Keystore `CryptoObject`**、解鎖狀態僅存行程記憶體 | 安全性大幅提升；App 被系統背景回收後將重新要求解鎖，裝置未設螢幕鎖時會自動關閉 App 鎖防止反鎖。 |
+| **App 鎖定生物辨識** | `BiometricPrompt` 一般驗證、解鎖狀態寫入 Bundle | 支援指紋、臉部辨識與裝置密碼（`BIOMETRIC_WEAK or DEVICE_CREDENTIAL` 前景介面閘門），解鎖狀態僅存行程記憶體；備份快捷金鑰箱獨立採 `BIOMETRIC_STRONG + CryptoObject` | App 被系統背景回收後將重新要求解鎖，裝置未設螢幕鎖時會自動關閉 App 鎖防止反鎖（威脅邊界詳見 [`SECURITY.md`](SECURITY.md)）。 |
 | **信用卡整月回饋四捨五入** | `ROUND` 模式整月試算採進位 | 改為 `BigDecimal` `HALF_UP` 四捨五入 | 若有設定「整月計算 + 四捨五入」的卡片，新版試算金額可能與舊版相差 1 元；實際取整與捨去規則仍請以各發卡銀行最新官方公告為準。 |
 
 ### 從舊版安全移轉至 `v1.1.0` 的標準步驟
@@ -38,7 +38,7 @@
 ## 核心特色
 
 - **純本機隱私與多層加密架構（Local-First & Defense-in-Depth）**
-  - **SQLCipher 資料庫靜態加密**：本機 Room 資料庫（`accounting.db`）採用 SQLCipher 256-bit 全庫加密，主金鑰透過 Android Keystore AES-GCM 硬體保護，且已停用 Android 自動雲端資料庫備份。
+  - **SQLCipher 資料庫靜態加密（嚴格 Fail-Closed）**：本機 Room 資料庫（`morandi_accounting.db`）採用 SQLCipher 256-bit 全庫加密，主金鑰透過 Android Keystore AES-GCM 硬體保護；正式建置若原生加密元件載入失敗一律中止開啟，絕不靜默退回明文 SQLite，且已停用 Android 自動雲端資料庫備份。
   - **App 生物辨識／裝置密碼鎖**：支援指紋、臉部辨識（涵蓋 Android Class 2／Class 3 臉部解鎖）與裝置密碼快速進入 App；解鎖狀態僅存於行程記憶體，離開前景即時啟用隱私遮罩，並可獨立開關 `FLAG_SECURE` 防截圖。
   - **AES-256-GCM 加密 JSON 備份（v2 + AAD）與 CSV 匯出**：支援 10 碼以上密碼加密（PBKDF2-HMAC-SHA256 600,000 次迭代 + GCM AAD 防降級防竄改）、Android Keystore 指紋快捷加解密（A/B 雙槽安全金鑰輪換），以及還原前自動本機快照備份保護。
   - **桌面小工具隱私遮罩**：可於設定頁開啟「隱藏小工具金額」，開啟後桌面小工具僅顯示 `NT$ ••••`，保護鎖屏或主畫面隱私。
@@ -105,7 +105,7 @@ app/src/main/java/com/example/accounting/
 │   ├── ocr/             # 券商庫存截圖解析與分批零股演算法
 │   └── util/            # 固定 Asia/Taipei 日期格式化與 runCatchingCancellable 工具
 ├── notification/        # 每日記帳提醒、固定開支、背景同步與股票損益 WorkManager 排程
-├── security/            # Keystore CryptoObject App 鎖、SQLCipher 密鑰管理、指紋金鑰箱與法律條款
+├── security/            # 生物辨識／裝置密碼 App 鎖、SQLCipher 密鑰管理、BIOMETRIC_STRONG 指紋金鑰箱與法律條款
 ├── ui/                  # Home、Chart、Account、Recurring、Settings Compose 畫面與莫蘭迪深淺主題
 └── widget/              # 莫蘭迪桌面小工具（AppWidgetProvider + 午夜換日 Worker）
 ```
@@ -142,19 +142,29 @@ cd accounting-android
 ./gradlew assembleGmsRelease assembleFossRelease -PallowDebugReleaseSigning=true
 ```
 
-> **測試覆蓋範圍透明說明**：
-> - **JVM 單元測試與 Robolectric 本機整合測試**（`./gradlew testDebugUnitTest`）於每次 CI 自動執行，涵蓋核心計算引擎（卡片回饋、股票估值、圓餅圖、定期開支）、`BackupCrypto` 加解密、`FullBackupSerializer`、Room `MigrationTestHelper`（v1 → v16 與 schema 升級）、DAO 餘額 SQL、ViewModel 狀態流與安全規則驗證。
-> - **真機／模擬器 Instrumentation 測試**（`app/src/androidTest/`）包含正式 `applicationId`、裝置端 JCE 加解密與股票估值冒煙測試，需連接 Android 裝置或模擬器執行 `./gradlew connectedDebugAndroidTest`；CI 預設未啟動模擬器，完整 UI 互動回歸以人工與發行前檢核表（[`RELEASING.md`](RELEASING.md)）執行。
+> **測試覆蓋範圍與專案成熟度透明說明**：
+> - **JVM 單元測試與 Robolectric 本機整合測試**（`./gradlew testGmsDebugUnitTest testFossDebugUnitTest`）於每次 CI 自動執行，涵蓋核心計算引擎（卡片回饋、帶生效日之台股證交稅規則、股票估值、圓餅圖、定期開支）、`BackupCrypto` 加解密、`FullBackupSerializer`、Room `MigrationTestHelper`（v1 → v16 與 schema 升級）、DAO 餘額 SQL、ViewModel 狀態流與安全規則驗證。
+> - **真機／模擬器 Instrumentation 與 Compose UI 測試**（`app/src/androidTest/`）涵蓋正式 `applicationId`、真實 SQLCipher WAL 遷移／中斷恢復／Fail-Closed、加密備份還原往返及核心 Compose UI 互動測試，於非 Dependabot PR、每週排程與手動 CI 自動於 Android 模擬器執行；完整跨廠牌真機回歸與公開測試版穩定化流程請見 [`RELEASING.md`](RELEASING.md)。
+> - **成熟度與備份建議**：本專案目前為單人維護之積極演進階段，雖已建立自動化測試與還原前加密快照保護，仍強烈建議日常使用時定期透過「設定 → 匯出完整備份檔 (JSON)」留存外部備份。
 
 ---
 
-## 遠端規則檔格式與發行流程
+## 遠端規則檔格式、簽章驗證與發行流程
 
-- 卡片回饋範本與不回饋排除清單範例：
+- 卡片回饋範本、不回饋排除清單與台股證交稅規則範例：
   - [`samples/card_presets.sample.json`](samples/card_presets.sample.json)
   - [`samples/reward_exclusions.sample.json`](samples/reward_exclusions.sample.json)
-- 支援在規則檔 URL 結尾附加 `#sha256=<64碼十六進位雜湊>` 進行下載內容完整性釘選，並保留 40 碼 commit SHA 連結不降級。
-- 正式版本打包、簽章驗證、SHA-256 校驗碼與上架前檢核請參閱 [`RELEASING.md`](RELEASING.md)。
+  - [`samples/stock_tax_rules.sample.json`](samples/stock_tax_rules.sample.json)
+- 預設遠端規則檔網址均以 **40 碼 commit SHA 與 `#sha256=` 內容雜湊雙重釘選**，並支援自訂來源延續相同完整性驗證。
+- **官方 APK 簽章憑證指紋與建置來源驗證（Build Provenance）**：
+  - 官方簽章憑證 SHA-256 指紋：
+    `B5:F7:AE:C1:A8:4E:E8:57:4B:29:29:96:79:A6:40:46:41:FC:FD:62:51:71:ED:B9:8C:38:4F:AD:01:9E:48:1E`
+  - 驗證 APK 簽章與 GitHub Actions 建置來源證明：
+    ```bash
+    apksigner verify --print-certs Accounting-<version>.apk
+    gh attestation verify Accounting-<version>.apk --repo Jimmy072021/accounting-android
+    ```
+- 正式版本打包、Gradle 依賴雜湊驗證（`gradle/verification-metadata.xml`）、公開測試版（Pre-release）與跨廠牌真機遷移測試矩陣請參閱 [`RELEASING.md`](RELEASING.md)。
 
 ---
 
@@ -188,7 +198,14 @@ cd accounting-android
 
 完整變更紀錄維護於 [`CHANGELOG.md`](CHANGELOG.md)。
 
-### `v1.1.3`（2026-12-09，最新）
+### `v1.1.4-beta.1`（2026-12-14，Beta 測試版）
+- **每日股票損益通知：僅持台股時六日自動免打擾**：於 [`StockPnlReportWorker.kt`](app/src/main/java/com/example/accounting/notification/StockPnlReportWorker.kt) 新增 `StockPnlNotificationPolicy`，若目前持股全為台股（`TWD` 或 `.TW` / `.TWO`），台北時間週六、週日休市期間不發送通知也不查價（持有美股／海外股者週末仍照常通知；設定頁手動測試通知不受限制）。
+- **資料庫加密強化為正式版強制條件（Fail-Closed / MASVS-STORAGE）**：所有測試覆寫與明文測試開關改以 `BuildConfig.DEBUG` 編譯期鎖定（Release 版完全移除），並於 `onOpen` 驗證磁碟檔頭不得為明文 SQLite；正式版無法取得 SQLCipher 工廠時一律中止寫入。
+- **背景定期同步新增使用者開關與完整揭露（MASVS-PRIVACY）**：設定頁安全區塊新增「背景自動更新股價與公開規則」開關，關閉即取消 12 小時 WorkManager 週期排程並不發送任何背景網路請求；同步於 [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md) 與 App 內法務條款揭露背景觸發條件、傳輸欄位與停用方式。
+- **App 解鎖與加密備份金鑰箱分層說明（MASVS-AUTH）**：明確區分 App 前景鎖（`BIOMETRIC_WEAK or DEVICE_CREDENTIAL`，Class 2+）與加密備份生物辨識快捷金鑰箱（`BIOMETRIC_STRONG + CryptoObject`，Class 3），並於 [`SECURITY.md`](SECURITY.md) 補齊正式威脅模型。
+- **台股證交稅生效日期規則引擎、供應鏈防竄改與測試擴充**：導入區分主動／被動／槓反債券 ETF 與停徵期限的 [`TaiwanStockTaxRules.kt`](app/src/main/java/com/example/accounting/domain/calculator/TaiwanStockTaxRules.kt)、啟用 Gradle SHA-256 依賴驗證（[`verification-metadata.xml`](gradle/verification-metadata.xml)）與 GitHub Build Provenance Attestation、遠端規則檔全面釘選 commit SHA + `#sha256=`，單元測試擴充至 **159 項**並新增 Compose UI 儀器化測試。
+
+### `v1.1.3`（2026-12-09，穩定版）
 - **App 鎖定新增支援「臉部辨識」與指紋並行解鎖**：調整 [`AppLockHelper.kt`](app/src/main/java/com/example/accounting/security/AppLockHelper.kt) 改採 `BIOMETRIC_WEAK or DEVICE_CREDENTIAL`（搭配 `setConfirmationRequired(false)`）並更新 [`AppLockAndRecoveryScreens.kt`](app/src/main/java/com/example/accounting/ui/security/AppLockAndRecoveryScreens.kt) 解鎖按鈕同時呈現指紋與臉部圖示，讓支援臉部辨識的 Android 裝置不再只限指紋解鎖（加密備份快捷金鑰 [`BiometricBackupVault.kt`](app/src/main/java/com/example/accounting/security/BiometricBackupVault.kt) 仍維持 `BIOMETRIC_STRONG + CryptoObject` 最高等級保護）。
 - **修正股票卡片 `NT$` 下方當日漲跌偶發顯示灰色 `0.00 (0.00%)` 問題**：強化 [`StockPriceService.kt`](app/src/main/java/com/example/accounting/data/remote/StockPriceService.kt) 昨收價（`previousClose`）多層補救機制——Yahoo `range=1d` 若回傳 `chartPreviousClose == 現價` 或缺漏，依序從 `regularMarketChangePercent`、`fulldayChange`、`range=5d` 前一交易日收盤價與台股 TWSE 官方昨收價 `y` 還原，同時避免 Yahoo 429/5xx 限流時誤將 TWSE 昨收價當作現價覆寫；[`StockHoldingDao.kt`](app/src/main/java/com/example/accounting/data/local/dao/StockHoldingDao.kt) 亦改為僅在 `previousClose > 0` 時更新昨收價，避免部分報價清空既有漲跌基準（單元測試擴充至 **147 項**）。
 - **修正關閉「防截圖」後仍無法截圖**：調整 [`MainActivity.kt`](app/src/main/java/com/example/accounting/MainActivity.kt) 之 `FLAG_SECURE` 套用邏輯，不再因同時開啟「App 生物辨識鎖」而強制鎖死截圖；當「防截圖與切換畫面隱藏」為關閉且已完成解鎖時，即可正常截圖，並於上鎖／切出背景遮簾期間與 Android 13+ 多工切換縮圖維持隱私保護。

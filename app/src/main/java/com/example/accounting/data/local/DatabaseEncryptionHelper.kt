@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
+import com.example.accounting.BuildConfig
 import com.example.accounting.security.DatabaseKeyUnwrapException
 import com.example.accounting.security.DatabasePassphraseManager
 import net.zetetic.database.sqlcipher.SQLiteDatabase
@@ -30,11 +31,18 @@ internal object DatabaseEncryptionHelper {
     @Volatile
     private var nativeLoaded: Boolean? = null
 
-    /** 僅供測試注入；正式環境恆為預設實作 */
+    /** 僅供 Debug／單元測試注入；Release 建置中由 BuildConfig.DEBUG 編譯期常數強制停用 */
     @Volatile
     internal var nativeLibraryLoaderOverride: (() -> Boolean)? = null
 
-    /** 僅供測試注入；正式環境恆委派至 [DatabasePassphraseManager.getOrCreatePassphraseHex] */
+    /**
+     * F2 + MASVS-STORAGE：僅供 Debug / JVM Robolectric 單元測試在無 Android 原生 `.so` 環境開啟明文測試庫；
+     * Release 建置由 `BuildConfig.DEBUG` 編譯期常數強制鎖死為 `false`（嚴格 Fail-Closed，絕不退回明文 SQLite）。
+     */
+    @Volatile
+    internal var allowPlaintextFallbackForTesting: Boolean = false
+
+    /** 僅供 Debug／單元測試注入；Release 建置恆委派至 [DatabasePassphraseManager.getOrCreatePassphraseHex] */
     @Volatile
     internal var passphraseProviderOverride: ((Context, Boolean) -> String)? = null
 
@@ -48,17 +56,21 @@ internal object DatabaseEncryptionHelper {
         val existingEncryptedDbPresent = isExistingEncryptedDatabaseFile(dbFile)
 
         if (!ensureNativeLoaded()) {
-            // S2：若磁碟已存在加密資料庫，絕不允許靜默退回明文 SQLite（否則會觸發 onCorruption 刪除資料庫）
-            if (existingEncryptedDbPresent) {
-                throw DatabaseKeyUnwrapException(
-                    "找不到 SQLCipher 原生加密元件，無法開啟已加密的帳本資料庫，已中止開啟以保護資料。"
-                )
+            // S2 + F2 + MASVS-STORAGE：Release 建置嚴格失敗即關閉（Fail-Closed）；僅 Debug 測試明確開啟旗標且無加密庫時允許 JVM 回退
+            if (BuildConfig.DEBUG && allowPlaintextFallbackForTesting && !existingEncryptedDbPresent) {
+                return null
             }
-            return null
+            val message = if (existingEncryptedDbPresent) {
+                "找不到 SQLCipher 原生加密元件，無法開啟已加密的帳本資料庫，已中止開啟以保護資料。"
+            } else {
+                "無法載入 SQLCipher 原生加密元件，已中止開啟資料庫以防止建立未加密帳本。"
+            }
+            throw DatabaseKeyUnwrapException(message)
         }
 
         // S1 + S2：正式環境嚴格失敗即關閉，不可吞掉 Keystore 異常改用明文 SQLite
-        val provider = passphraseProviderOverride ?: DatabasePassphraseManager::getOrCreatePassphraseHex
+        val provider = (if (BuildConfig.DEBUG) passphraseProviderOverride else null)
+            ?: DatabasePassphraseManager::getOrCreatePassphraseHex
         val passphraseHex = provider(context, existingEncryptedDbPresent)
 
         migratePlaintextDatabaseIfNeeded(dbFile, passphraseHex)
@@ -68,14 +80,15 @@ internal object DatabaseEncryptionHelper {
     }
 
     private fun ensureNativeLoaded(): Boolean {
-        nativeLibraryLoaderOverride?.let { return it() }
+        if (BuildConfig.DEBUG) {
+            nativeLibraryLoaderOverride?.let { return it() }
+        }
         nativeLoaded?.let { return it }
         return synchronized(this) {
             nativeLoaded ?: try {
                 System.loadLibrary("sqlcipher")
                 true
             } catch (_: UnsatisfiedLinkError) {
-                // 例如 JVM Robolectric 單元測試環境無 Android 原生 .so，退回標準 SQLite Factory
                 false
             }.also { nativeLoaded = it }
         }
@@ -215,7 +228,17 @@ internal object DatabaseEncryptionHelper {
             delegate.onUpgrade(db, oldVersion, newVersion)
         override fun onDowngrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) =
             delegate.onDowngrade(db, oldVersion, newVersion)
-        override fun onOpen(db: SupportSQLiteDatabase) = delegate.onOpen(db)
+        override fun onOpen(db: SupportSQLiteDatabase) {
+            val dbPath = db.path
+            if (!dbPath.isNullOrBlank() && dbPath != ":memory:") {
+                val file = File(dbPath)
+                if (isPlaintextSqliteFile(file)) {
+                    Log.e(TAG, "Encryption verification failed: plaintext SQLite header detected at $dbPath")
+                    throw DatabaseKeyUnwrapException("資料庫加密驗證失敗：偵測到未加密檔頭，已中止寫入以保護帳本資料。")
+                }
+            }
+            delegate.onOpen(db)
+        }
         override fun onCorruption(db: SupportSQLiteDatabase) {
             Log.e(TAG, "Non-destructive corruption handler invoked for ${db.path}; preserving DB file intact")
         }

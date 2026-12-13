@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Widgets
@@ -78,6 +79,8 @@ internal fun SecurityAndLegalCard(
     onToggleScreenPrivacy: (Boolean) -> Unit,
     widgetHideAmountsEnabled: Boolean,
     onToggleWidgetHideAmounts: (Boolean) -> Unit,
+    backgroundSyncEnabled: Boolean,
+    onToggleBackgroundSync: (Boolean) -> Unit,
     onOpenPrivacyPolicy: () -> Unit,
     onOpenDisclaimer: () -> Unit,
     onOpenOpenSourceLicense: () -> Unit
@@ -136,7 +139,7 @@ internal fun SecurityAndLegalCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "啟動 App 或切換至背景超過 5 秒後，需使用指紋、臉部辨識或系統密碼解鎖",
+                        text = "前景介面保護：啟動 App 或切換至背景超過 5 秒後，以指紋、臉部辨識（Class 2 以上）或裝置密碼解鎖（與備份密碼強生物辨識獨立運作）",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -244,6 +247,56 @@ internal fun SecurityAndLegalCard(
                 Switch(
                     checked = widgetHideAmountsEnabled,
                     onCheckedChange = onToggleWidgetHideAmounts,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = ext.headerBackground
+                    )
+                )
+            }
+
+            HorizontalDivider(color = ext.subtleDivider, modifier = Modifier.padding(vertical = 4.dp))
+
+            // MASVS-PRIVACY：背景自動更新股價與公開規則開關
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(role = Role.Switch) { onToggleBackgroundSync(!backgroundSyncEnabled) }
+                    .padding(vertical = 10.dp, horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(ext.headerBackground.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Sync,
+                        contentDescription = "背景自動更新股價與公開規則",
+                        tint = ext.sageDark,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "背景自動更新股價與公開規則",
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "每 12 小時於連網且快取過期時檢查持股報價與公開規則；關閉後僅於手動刷新或啟用股票推播時連線",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = backgroundSyncEnabled,
+                    onCheckedChange = onToggleBackgroundSync,
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = Color.White,
                         checkedTrackColor = ext.headerBackground
@@ -528,7 +581,7 @@ internal fun BackupExportOptionDialog(
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
-                                            text = "AES-256-GCM + Android Keystore 硬體保護",
+                                            text = "強生物辨識（BIOMETRIC_STRONG + CryptoObject）搭配 Android Keystore 保護",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = ext.sageDark
                                         )

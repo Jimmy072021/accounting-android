@@ -15,6 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      id-token: write
+      attestations: write
 
     steps:
       - name: Checkout repository
@@ -87,6 +89,14 @@ jobs:
           sha256sum *.apk > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      - name: Generate Build Provenance Attestation
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            app/build/outputs/release-bundle/*.apk
+            app/build/outputs/release-bundle/SHA256SUMS.txt
+
       - name: Upload signed release artifacts for publish job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -122,12 +132,17 @@ jobs:
           - `Accounting-x.y.z.apk`：標準版（含選配 Google ML Kit 股票截圖辨識 Beta，預設關閉）。
           - `Accounting-x.y.z-foss.apk`：100% 純開源 FOSS 版（不含任何 Google Play Services 專有二進位）。
 
+          🔐 完整性與來源驗證：
+          - 官方 APK 簽章憑證 SHA-256 指紋：`B5:F7:AE:C1:A8:4E:E8:57:4B:29:29:96:79:A6:40:46:41:FC:FD:62:51:71:ED:B9:8C:38:4F:AD:01:9E:48:1E`
+          - 可使用 `gh attestation verify Accounting-*.apk --repo Jimmy072021/accounting-android` 驗證 GitHub Actions 建置來源證明（Build Provenance）。
+
           ---
           EOF
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
           body_path: release-assets/RELEASE_NOTES.md
           generate_release_notes: true
           files: |

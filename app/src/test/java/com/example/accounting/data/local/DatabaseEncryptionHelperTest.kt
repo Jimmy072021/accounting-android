@@ -34,6 +34,7 @@ class DatabaseEncryptionHelperTest {
         tempDir = File(context.cacheDir, "db_enc_test_${System.nanoTime()}").apply { mkdirs() }
         DatabaseEncryptionHelper.nativeLibraryLoaderOverride = null
         DatabaseEncryptionHelper.passphraseProviderOverride = null
+        DatabaseEncryptionHelper.allowPlaintextFallbackForTesting = false
         context.getSharedPreferences(DatabasePassphraseManager.PREFS_NAME, Context.MODE_PRIVATE)
             .edit().clear().commit()
     }
@@ -42,6 +43,7 @@ class DatabaseEncryptionHelperTest {
     fun tearDown() {
         DatabaseEncryptionHelper.nativeLibraryLoaderOverride = null
         DatabaseEncryptionHelper.passphraseProviderOverride = null
+        DatabaseEncryptionHelper.allowPlaintextFallbackForTesting = false
         tempDir.deleteRecursively()
     }
 
@@ -102,26 +104,37 @@ class DatabaseEncryptionHelperTest {
     }
 
     @Test
-    fun s2_createOpenHelperFactoryOrNull_failsClosedWhenEncryptedDbExistsWithoutNativeLib() {
+    fun s2_f2_createOpenHelperFactoryOrNull_failsClosedWhenNativeLibMissingInProductionEvenOnFreshInstall() {
         val dbName = "encrypted_without_native.db"
         val dbFile = context.getDatabasePath(dbName)
         dbFile.parentFile?.mkdirs()
         dbFile.writeBytes(ByteArray(128) { (it * 17 + 3).toByte() })
 
         DatabaseEncryptionHelper.nativeLibraryLoaderOverride = { false }
-        var thrown: Throwable? = null
+        DatabaseEncryptionHelper.allowPlaintextFallbackForTesting = false
+        var thrownExisting: Throwable? = null
         try {
             DatabaseEncryptionHelper.createOpenHelperFactoryOrNull(context, dbName)
         } catch (t: Throwable) {
-            thrown = t
+            thrownExisting = t
         } finally {
             dbFile.delete()
         }
-        assertTrue("應拋出 DatabaseKeyUnwrapException，實際為 $thrown", thrown is DatabaseKeyUnwrapException)
+        assertTrue("應拋出 DatabaseKeyUnwrapException，實際為 $thrownExisting", thrownExisting is DatabaseKeyUnwrapException)
 
-        // 若尚無加密資料庫且無原生函式庫（例如 JVM 測試），可回傳 null 使用標準 SQLite
-        val freshDbName = "fresh_jvm_test.db"
+        // F2：正式建置預設（allowPlaintextFallbackForTesting = false）即使為全新安裝亦嚴格 Fail-Closed，絕不靜默退回明文
+        val freshDbName = "fresh_prod_fail_closed.db"
         context.getDatabasePath(freshDbName).delete()
+        var thrownFresh: Throwable? = null
+        try {
+            DatabaseEncryptionHelper.createOpenHelperFactoryOrNull(context, freshDbName)
+        } catch (t: Throwable) {
+            thrownFresh = t
+        }
+        assertTrue("正式建置載入原生函式庫失敗不得退回明文 SQLite，應拋出 DatabaseKeyUnwrapException", thrownFresh is DatabaseKeyUnwrapException)
+
+        // 僅於明確開啟測試旗標 allowPlaintextFallbackForTesting = true 且尚無加密資料庫時才允許退回標準 SQLite
+        DatabaseEncryptionHelper.allowPlaintextFallbackForTesting = true
         assertNull(DatabaseEncryptionHelper.createOpenHelperFactoryOrNull(context, freshDbName))
     }
 

@@ -37,6 +37,7 @@ object AppSecurityPreferences {
     private const val KEY_SCREEN_PRIVACY_ENABLED = "screen_privacy_enabled"
     private const val KEY_APP_LOCK_ENABLED = "app_lock_enabled"
     private const val KEY_WIDGET_HIDE_AMOUNTS = "widget_hide_amounts"
+    private const val KEY_BACKGROUND_SYNC_ENABLED = "background_sync_enabled"
     private const val KEY_DARK_THEME_MODE = "dark_theme_mode"
     private const val KEY_TERMS_ACCEPTED_VERSION = "terms_accepted_version"
     private const val KEY_TERMS_ACCEPTED_AT = "terms_accepted_at_ms"
@@ -89,6 +90,20 @@ object AppSecurityPreferences {
     fun setWidgetHideAmountsEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
             putBoolean(KEY_WIDGET_HIDE_AMOUNTS, enabled)
+        }
+    }
+
+    /**
+     * MASVS-PRIVACY：每 12 小時背景自動更新股價與公開規則開關（預設開啟；關閉後取消 WorkManager 排程且背景不發起連線）。
+     */
+    fun isBackgroundSyncEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_BACKGROUND_SYNC_ENABLED, true)
+    }
+
+    fun setBackgroundSyncEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
+            putBoolean(KEY_BACKGROUND_SYNC_ENABLED, enabled)
         }
     }
 

@@ -73,4 +73,17 @@ class RewardExclusionRuleManagerTest {
             RewardExclusionRuleManager.sha256Hex("")
         )
     }
+
+    @Test
+    fun f4_defaultRulesUrl_isPinnedToCommitShaAndSha256() {
+        assertTrue(
+            RewardExclusionRuleManager.DEFAULT_RULES_URL.contains(
+                "/${RewardExclusionRuleManager.DEFAULT_RULES_COMMIT_SHA}/"
+            )
+        )
+        assertEquals(
+            RewardExclusionRuleManager.DEFAULT_RULES_SHA256,
+            RewardExclusionRuleManager.extractSha256PinFromUrl(RewardExclusionRuleManager.DEFAULT_RULES_URL)
+        )
+    }
 }

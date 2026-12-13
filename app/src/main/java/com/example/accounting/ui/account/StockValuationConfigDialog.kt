@@ -27,6 +27,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import com.example.accounting.domain.calculator.StockValuationCalculator
 import com.example.accounting.domain.calculator.StockValuationConfig
 import com.example.accounting.domain.calculator.TaiwanStockMarketValueRounding
+import com.example.accounting.domain.calculator.TaiwanStockTaxRules
 import com.example.accounting.ui.theme.AccountingTheme
 import java.util.Locale
 import kotlin.math.abs
@@ -207,6 +209,36 @@ internal fun StockValuationConfigDialog(
                     modifier = Modifier.fillMaxWidth(),
                     colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = ext.headerBackground)
                 )
+
+                val activeTaxRules by TaiwanStockTaxRules.activeRuleSet.collectAsState()
+                val passiveUntil = activeTaxRules.passiveBondEtfExemption.effectiveUntil?.toString() ?: "無明文期限"
+                val activeBondSummary = activeTaxRules.activeBondEtfExemption?.let { win ->
+                    "主動式債券 ETF（D 結尾）自 ${win.effectiveFrom} 起適用免稅。"
+                } ?: "主動式債券 ETF（D 結尾）目前預設 0.1%（依立法院修法公告後可雲端更新）。"
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = ext.contentCard,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "台股證交稅規則（更新日：${activeTaxRules.updatedAt}）",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "• 一般股票 0.3%，一般 ETF／ETN／TDR 0.1%。\n" +
+                                "• 被動式債券 ETF（B 結尾）免稅期限至 $passiveUntil，屆期未延長自動恢復 0.1%。\n" +
+                                "• 槓桿型（L）與反向型（R）債券 ETF 一律 0.1%；$activeBondSummary",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
 
                 Surface(
                     shape = RoundedCornerShape(12.dp),

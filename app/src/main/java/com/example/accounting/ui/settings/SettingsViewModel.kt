@@ -42,6 +42,7 @@ data class SettingsUiState(
     val screenPrivacyEnabled: Boolean = false,
     val appLockEnabled: Boolean = false,
     val widgetHideAmountsEnabled: Boolean = false,
+    val backgroundSyncEnabled: Boolean = true,
     val navBarAutoHideOption: NavBarAutoHideOption = NavBarAutoHideOption.DEFAULT,
     val stockOcrBetaEnabled: Boolean = false,
     val selectedCategoryType: CategoryType = CategoryType.EXPENSE,
@@ -107,15 +108,17 @@ class SettingsViewModel(
 
     private val prefsFlow = combine(
         primaryPrefsFlow,
+        appContainer.backgroundSyncEnabled,
         appContainer.navBarAutoHideOption,
         appContainer.stockOcrBetaEnabled
-    ) { primary, navBarAutoHide, stockOcrBeta ->
+    ) { primary, backgroundSync, navBarAutoHide, stockOcrBeta ->
         SettingsPrefsSnapshot(
             selectedTheme = primary.selectedTheme,
             darkThemeMode = primary.darkThemeMode,
             screenPrivacyEnabled = primary.screenPrivacyEnabled,
             appLockEnabled = primary.appLockEnabled,
             widgetHideAmountsEnabled = primary.widgetHideAmountsEnabled,
+            backgroundSyncEnabled = backgroundSync,
             navBarAutoHideOption = navBarAutoHide,
             stockOcrBetaEnabled = stockOcrBeta
         )
@@ -133,6 +136,7 @@ class SettingsViewModel(
             screenPrivacyEnabled = prefs.screenPrivacyEnabled,
             appLockEnabled = prefs.appLockEnabled,
             widgetHideAmountsEnabled = prefs.widgetHideAmountsEnabled,
+            backgroundSyncEnabled = prefs.backgroundSyncEnabled,
             navBarAutoHideOption = prefs.navBarAutoHideOption,
             stockOcrBetaEnabled = prefs.stockOcrBetaEnabled,
             selectedCategoryType = selectedType,
@@ -150,6 +154,7 @@ class SettingsViewModel(
             screenPrivacyEnabled = appContainer.screenPrivacyEnabled.value,
             appLockEnabled = appContainer.appLockEnabled.value,
             widgetHideAmountsEnabled = appContainer.widgetHideAmountsEnabled.value,
+            backgroundSyncEnabled = appContainer.backgroundSyncEnabled.value,
             navBarAutoHideOption = appContainer.navBarAutoHideOption.value,
             stockOcrBetaEnabled = appContainer.stockOcrBetaEnabled.value
         )
@@ -194,6 +199,15 @@ class SettingsViewModel(
             "已開啟桌面小工具金額隱藏，桌面僅顯示遮蔽符號"
         } else {
             "已關閉桌面小工具金額隱藏，桌面將顯示實際金額"
+        }
+    }
+
+    fun setBackgroundSyncEnabled(enabled: Boolean) {
+        appContainer.setBackgroundSyncEnabled(enabled)
+        feedbackMessageFlow.value = if (enabled) {
+            "已開啟背景自動更新（每 12 小時檢查過期股價與公開規則）"
+        } else {
+            "已關閉背景自動更新，未開啟畫面時將不再主動連線查價或同步規則"
         }
     }
 
@@ -422,6 +436,7 @@ class SettingsViewModel(
         val screenPrivacyEnabled: Boolean,
         val appLockEnabled: Boolean,
         val widgetHideAmountsEnabled: Boolean,
+        val backgroundSyncEnabled: Boolean,
         val navBarAutoHideOption: NavBarAutoHideOption,
         val stockOcrBetaEnabled: Boolean
     )

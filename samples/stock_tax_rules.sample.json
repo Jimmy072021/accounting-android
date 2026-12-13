@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-09",
+  "updatedLabel": "台股證券交易稅規則範例（含生效日、被動／主動式債券 ETF 與槓桿反向排除）",
+  "standardStockTaxRate": 0.003,
+  "reducedSecurityTaxRate": 0.001,
+  "passiveBondEtfExemption": {
+    "id": "tw_passive_bond_etf_exemption",
+    "label": "被動式債券 ETF 停徵證交稅（立法院三讀延長後可更新 effectiveUntil 至 2036-12-31）",
+    "effectiveFrom": "2017-01-01",
+    "effectiveUntil": "2026-12-31",
+    "taxRate": 0.0
+  },
+  "activeBondEtfExemption": {
+    "enabled": false,
+    "id": "tw_active_bond_etf_exemption",
+    "label": "主動式債券 ETF 停徵證交稅（立法院三讀生效後改為 enabled: true）",
+    "effectiveFrom": "2027-01-01",
+    "effectiveUntil": "2036-12-31",
+    "taxRate": 0.0
+  },
+  "passiveBondEtfSuffixes": ["B"],
+  "activeBondEtfSuffixes": ["D"],
+  "leveragedOrInverseSuffixes": ["L", "R"],
+  "passiveBondEtfSymbols": [],
+  "activeBondEtfSymbols": [],
+  "taxableOverrideSymbols": [
+    "00680L",
+    "00681R",
+    "00688L",
+    "00689R"
+  ],
+  "legalNotes": [
+    "本檔案為遠端同步格式範例，建議搭配 40 碼 commit SHA 與 #sha256= 雜湊釘選。",
+    "一般上市櫃股票 0.3%，ETF／ETN／TDR 0.1%，槓桿型（L）與反向型（R）債券 ETF 不適用停徵仍課徵 0.1%。",
+    "實際稅率與免稅期間一律以中華民國財政部與主管機關最新公告為準。"
+  ]
+}

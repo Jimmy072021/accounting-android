@@ -33,6 +33,7 @@ class DatabaseEncryptionMigrationTest {
     fun setUp() {
         DatabaseEncryptionHelper.nativeLibraryLoaderOverride = null
         DatabaseEncryptionHelper.passphraseProviderOverride = null
+        DatabaseEncryptionHelper.allowPlaintextFallbackForTesting = false
         cleanupDatabaseFiles()
     }
 
@@ -40,6 +41,7 @@ class DatabaseEncryptionMigrationTest {
     fun tearDown() {
         DatabaseEncryptionHelper.nativeLibraryLoaderOverride = null
         DatabaseEncryptionHelper.passphraseProviderOverride = null
+        DatabaseEncryptionHelper.allowPlaintextFallbackForTesting = false
         cleanupDatabaseFiles()
     }
 
@@ -140,6 +142,111 @@ class DatabaseEncryptionMigrationTest {
         assertTrue(thrown is DatabaseKeyUnwrapException)
         assertTrue("加密資料庫絕不可在金鑰異常時被刪除", dbFile.exists())
         assertEquals(sizeBeforeError, dbFile.length())
+    }
+
+    @Test
+    fun t1_f5_interruptedMigrationPlainBakRecoversAndMigratesCleanlyOnDevice() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val dbFile = context.getDatabasePath(dbName)
+        val plainBak = File(dbFile.parentFile, "$dbName.plain_bak")
+        val staleTmp = File(dbFile.parentFile, "$dbName.sqlcipher_tmp")
+
+        val plainRoom = Room.databaseBuilder(context, AccountingDatabase::class.java, dbName)
+            .setJournalMode(RoomDatabase.JournalMode.TRUNCATE)
+            .build()
+        try {
+            plainRoom.accountDao().insert(
+                AccountEntity(
+                    name = "中斷復原帳戶",
+                    type = AccountType.CASH,
+                    initialBalance = 8_888L,
+                    iconKey = "cash",
+                    colorHex = 0xFF8A9A86
+                )
+            )
+        } finally {
+            plainRoom.close()
+        }
+
+        // 模擬 renameTo 階段中斷：主檔消失，只剩 .plain_bak 與半成品 .sqlcipher_tmp
+        assertTrue(dbFile.renameTo(plainBak))
+        staleTmp.writeBytes(ByteArray(64) { 7 })
+        assertFalse(dbFile.exists())
+
+        val testHexPassphrase = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+        DatabaseEncryptionHelper.passphraseProviderOverride = { _, _ -> testHexPassphrase }
+
+        val factory = DatabaseEncryptionHelper.createOpenHelperFactoryOrNull(context, dbName)
+        assertNotNull(factory)
+        assertTrue(dbFile.exists())
+        assertFalse(DatabaseEncryptionHelper.isPlaintextSqliteFile(dbFile))
+        assertFalse(plainBak.exists())
+        assertFalse(staleTmp.exists())
+
+        val recoveredRoom = Room.databaseBuilder(context, AccountingDatabase::class.java, dbName)
+            .openHelperFactory(factory!!)
+            .build()
+        try {
+            val accounts = recoveredRoom.accountDao().getAllOnce()
+            assertEquals(1, accounts.size)
+            assertEquals("中斷復原帳戶", accounts.single().name)
+            assertEquals(8_888L, accounts.single().initialBalance)
+        } finally {
+            recoveredRoom.close()
+        }
+    }
+
+    @Test
+    fun t1_freshEncryptedDatabaseCreation_writesCiphertextAndVerifiesOnOpen() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val dbFile = context.getDatabasePath(dbName)
+        assertFalse(dbFile.exists())
+
+        val testHexPassphrase = "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff"
+        DatabaseEncryptionHelper.passphraseProviderOverride = { _, existingEncrypted ->
+            assertFalse("首次建庫不應視為既有加密資料庫", existingEncrypted)
+            testHexPassphrase
+        }
+
+        val factory = DatabaseEncryptionHelper.createOpenHelperFactoryOrNull(context, dbName)
+        assertNotNull(factory)
+
+        val freshRoom = Room.databaseBuilder(context, AccountingDatabase::class.java, dbName)
+            .openHelperFactory(factory!!)
+            .build()
+        try {
+            freshRoom.accountDao().insert(
+                AccountEntity(
+                    name = "合成首次建庫帳戶",
+                    type = AccountType.CASH,
+                    initialBalance = 12_345L,
+                    iconKey = "cash",
+                    colorHex = 0xFF8A9A86
+                )
+            )
+            assertEquals(1, freshRoom.accountDao().getAllOnce().size)
+        } finally {
+            freshRoom.close()
+        }
+
+        assertTrue("首次建庫後檔案應已寫入磁碟", dbFile.exists() && dbFile.length() > 0L)
+        assertFalse("首次建庫磁碟檔案絕不可為明文 SQLite 檔頭", DatabaseEncryptionHelper.isPlaintextSqliteFile(dbFile))
+        assertTrue("應被辨識為加密資料庫檔", DatabaseEncryptionHelper.isExistingEncryptedDatabaseFile(dbFile))
+    }
+
+    @Test
+    fun f2_nativeLibraryUnavailable_failsClosedEvenOnFreshDeviceDatabase() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        DatabaseEncryptionHelper.allowPlaintextFallbackForTesting = false
+        DatabaseEncryptionHelper.nativeLibraryLoaderOverride = { false }
+
+        var thrown: Throwable? = null
+        try {
+            DatabaseEncryptionHelper.createOpenHelperFactoryOrNull(context, dbName)
+        } catch (t: Throwable) {
+            thrown = t
+        }
+        assertTrue("真機載入 SQLCipher 失敗時必須 Fail-Closed", thrown is DatabaseKeyUnwrapException)
     }
 
     private fun cleanupDatabaseFiles() {

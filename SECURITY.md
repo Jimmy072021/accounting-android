@@ -11,11 +11,43 @@
 
 ## 本專案的安全設計原則
 
-1. **本機靜態加密與備份排除**：本機 Room 資料庫（`accounting.db`）採用 SQLCipher 256-bit 全庫加密（主金鑰由 Android Keystore 硬體保護），並透過 `data_extraction_rules.xml` 與 `backup_rules.xml` 排除資料庫及安全偏好設定參與系統自動雲端備份與裝置間明文移轉。
-2. **生物辨識鎖與備份加密**：App 鎖透過系統 `BiometricPrompt` 支援指紋、臉部辨識與裝置密碼解鎖且解鎖狀態僅保存於行程記憶體；備份密碼指紋金鑰箱獨立採 `BIOMETRIC_STRONG` + Android Keystore `CryptoObject`；JSON 加密備份採 AES-256-GCM（`v2` 格式附帶 AAD、PBKDF2-HMAC-SHA256 600,000 次迭代、最低 10 碼密碼）。
-3. **嚴格的網路邊界與完整性驗證**：停用明文 HTTP（`usesCleartextTraffic="false"`），僅透過 HTTPS 查詢公開股價／匯率與單向下載白名單網域（`raw.githubusercontent.com`、`gist.githubusercontent.com`）的公開 JSON 規則檔（單檔上限 256 KB、停用重新導向，支援 commit SHA 釘選與 `#sha256=` 驗證）及 GitHub Releases 公開版本資訊（上限 512 KB）。
-4. **輸入與備份防護**：JSON 備份匯入具 50 MB 明文（70 MB 加密檔）大小上限、巢狀深度上限與金額防溢位鉗制，還原前自動以 Keystore AES-256-GCM 加密保留本機安全快照並可於設定頁一鍵回復；CSV 匯出自動中和公式注入字元。
+1. **本機靜態加密與嚴格 Fail-Closed 原則**：本機 Room 資料庫（`morandi_accounting.db`）採用 SQLCipher 256-bit 全庫加密（主金鑰由 Android Keystore AES-GCM 包裝保護）。正式建置下若原生加密函式庫載入失敗或 Keystore 無法解包金鑰，系統一律拋出 `DatabaseKeyUnwrapException` 並中止開啟，**絕不靜默退回明文 SQLite 或覆寫既有金鑰**；並透過 `data_extraction_rules.xml` 與 `backup_rules.xml` 白名單排除資料庫及安全偏好設定參與系統自動雲端備份與裝置間明文移轉。
+2. **App 鎖定與備份快捷金鑰箱之差異定位**：
+   - **App 鎖（`AppLockHelper`）**：定位為前景介面閘門（UI Gate），透過系統 `BiometricPrompt` 採 `BIOMETRIC_WEAK or DEVICE_CREDENTIAL`（不綁定 `CryptoObject`），讓支援指紋、Class 2／Class 3 臉部辨識或裝置密碼的 Android 裝置皆可流暢解鎖；解鎖狀態僅保存於行程記憶體。因背景排程（固定開支、每日提醒）與桌面小工具需在鎖屏期間讀取帳本，資料庫主金鑰未設定 `setUserAuthenticationRequired`。
+   - **備份密碼指紋金鑰箱（`BiometricBackupVault`）**：獨立採 `BIOMETRIC_STRONG` + Android Keystore `CryptoObject` 硬體加密保護，並採 A/B 雙槽安全輪換。
+   - **JSON 加密備份（`BackupCrypto`）**：採 AES-256-GCM（`v2` 格式含 GZIP 壓縮、標頭綁定 GCM AAD、PBKDF2-HMAC-SHA256 600,000 次迭代、最低 10 碼密碼）。
+3. **嚴格的網路邊界與規則完整性釘選**：停用明文 HTTP（`usesCleartextTraffic="false"`），僅透過 HTTPS 查詢公開股價／匯率與單向下載白名單網域（`raw.githubusercontent.com`、`gist.githubusercontent.com`）的公開 JSON 規則檔（單檔上限 256 KB、停用重新導向）；內建預設卡片庫與不回饋規則網址均以 **40 碼 commit SHA 與 `#sha256=` 內容雜湊雙重釘選**，並對 GitHub Releases 版本檢查套用 512 KB 上限與停用重新導向。
+4. **輸入、備份與供應鏈防護**：JSON 備份匯入具 50 MB 明文（70 MB 加密檔）上限、解壓防 zip-bomb 上限與巢狀深度限制，還原前自動以 Keystore AES-256-GCM 加密保留本機安全快照並可於設定頁一鍵回復；CSV 匯出自動中和公式注入字元；Gradle 建置啟用依賴雜湊驗證（`gradle/verification-metadata.xml`），CI／Release Actions 全面釘選 commit SHA 並產出 GitHub Build Provenance Attestation。
 5. **透明度聲明**：本專案為社群維護之開源軟體，尚未接受第三方付費滲透測試或商業資安認證；完整資料流與第三方服務揭露請參閱 [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md)。
+
+## 威脅模型（Threat Model）
+
+### 防範範圍（In Scope）
+- **離線實體／檔案系統提取**：未解鎖裝置或透過未授權方式取得本機資料庫檔案（`morandi_accounting.db`）時，無法在無 Keystore 主金鑰下直接讀取明文帳務資料。
+- **系統雲端備份與明文換機外洩**：透過白名單規則阻斷資料庫、加密金鑰與還原前快照自動上傳雲端。
+- **短暫借出裝置與旁窺**：透過 App 鎖介面閘門、切出背景隱私遮簾、獨立可控之 `FLAG_SECURE` 防截圖、Android 13+ 多工縮圖遮蔽與「隱藏小工具金額」降低視覺外洩風險。
+- **備份檔竄改、降級與惡意輸入**：以 GCM AAD 驗證備份格式標頭、zip-bomb 解壓上限、JSON 深度限制與金額邊界檢查防禦惡意備份檔。
+- **遠端規則檔與發行產物竄改**：以 HTTPS 主機白名單、停用重新導向、commit SHA + `#sha256=` 雜湊釘選、Gradle 依賴雜湊驗證與 Build Provenance Attestation 確保來源完整性。
+
+### 不防範範圍（Out of Scope）
+- **已 Root／越獄或作業系統遭入侵之裝置**：若攻擊者具備系統最高權限（root）或可透過 Frida 等工具於執行期注入行程，因 App 鎖為 UI 閘門且資料庫主金鑰未要求每次解密均重新通過生物辨識硬體驗證，攻擊者可能繞過 App 鎖或於 App 解鎖運行期間自記憶體讀取資料。
+- **實體快閃記憶體鑑識還原**：檔案系統刪除動作（如舊檔清除或解除安裝）受 Android 儲存媒體 wear-leveling 特性影響，不保證達鑑識層級不可復原。
+- **使用者主動匯出之明文檔案或弱密碼**：明文 JSON、CSV 報表或使用者自行設定之易猜測密碼，請使用者自行妥善保管。
+
+## 驗證官方發行 APK（簽章指紋與建置來源證明）
+
+正式發布之 `Accounting-<version>.apk` 與 `Accounting-<version>-foss.apk` 皆由官方簽章金鑰簽署，並隨 GitHub Actions 產出 SLSA Build Provenance Attestation：
+
+- **官方簽章憑證 SHA-256 指紋**：
+  `B5:F7:AE:C1:A8:4E:E8:57:4B:29:29:96:79:A6:40:46:41:FC:FD:62:51:71:ED:B9:8C:38:4F:AD:01:9E:48:1E`
+- **核對 APK 簽章憑證**：
+  ```bash
+  apksigner verify --print-certs Accounting-<version>.apk
+  ```
+- **驗證 GitHub Build Provenance 建置來源證明**：
+  ```bash
+  gh attestation verify Accounting-<version>.apk --repo Jimmy072021/accounting-android
+  ```
 
 ## 回報安全性漏洞
 

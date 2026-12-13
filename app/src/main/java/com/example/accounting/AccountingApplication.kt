@@ -5,6 +5,7 @@ import androidx.core.content.edit
 import com.example.accounting.data.local.AccountingDatabase
 import com.example.accounting.data.remote.CardPresetSyncManager
 import com.example.accounting.data.remote.RewardExclusionRuleManager
+import com.example.accounting.data.remote.StockTaxRuleSyncManager
 import com.example.accounting.data.repository.AccountingRepository
 import com.example.accounting.domain.calculator.StockValuationConfig
 import com.example.accounting.domain.util.DateAndCurrencyUtils
@@ -63,6 +64,7 @@ class AppContainer(
     )
     val rewardExclusionRuleManager: RewardExclusionRuleManager = RewardExclusionRuleManager(application)
     val cardPresetSyncManager: CardPresetSyncManager = CardPresetSyncManager(application)
+    val stockTaxRuleSyncManager: StockTaxRuleSyncManager = StockTaxRuleSyncManager(application)
 
     private val _selectedYearMonth = MutableStateFlow(DateAndCurrencyUtils.currentYearMonth())
     val selectedYearMonth: StateFlow<YearMonth> = _selectedYearMonth.asStateFlow()
@@ -78,6 +80,9 @@ class AppContainer(
 
     private val _widgetHideAmountsEnabled = MutableStateFlow(AppSecurityPreferences.isWidgetHideAmountsEnabled(application))
     val widgetHideAmountsEnabled: StateFlow<Boolean> = _widgetHideAmountsEnabled.asStateFlow()
+
+    private val _backgroundSyncEnabled = MutableStateFlow(AppSecurityPreferences.isBackgroundSyncEnabled(application))
+    val backgroundSyncEnabled: StateFlow<Boolean> = _backgroundSyncEnabled.asStateFlow()
 
     private val _darkThemeMode = MutableStateFlow(AppSecurityPreferences.getDarkThemeMode(application))
     val darkThemeMode: StateFlow<String> = _darkThemeMode.asStateFlow()
@@ -131,6 +136,12 @@ class AppContainer(
         _widgetHideAmountsEnabled.value = enabled
         AppSecurityPreferences.setWidgetHideAmountsEnabled(application, enabled)
         ExpenseWidgetProvider.requestUpdate(application)
+    }
+
+    fun setBackgroundSyncEnabled(enabled: Boolean) {
+        _backgroundSyncEnabled.value = enabled
+        AppSecurityPreferences.setBackgroundSyncEnabled(application, enabled)
+        BackgroundSyncScheduler.syncScheduleWithPreference(application, enabled)
     }
 
     fun setDarkThemeMode(mode: String) {
@@ -413,6 +424,7 @@ class AccountingApplication : Application() {
 
             runCatchingCancellable { container.rewardExclusionRuleManager.loadCachedRules() }
             runCatchingCancellable { container.cardPresetSyncManager.loadCachedCatalog() }
+            runCatchingCancellable { container.stockTaxRuleSyncManager.loadCachedRules() }
             runCatchingCancellable { runInitialSubcategoryNoteBackfillIfNeeded() }
             runCatchingCancellable { runOneTimeLegacyDataRepairIfNeeded() }
             val posted = runCatchingCancellable {

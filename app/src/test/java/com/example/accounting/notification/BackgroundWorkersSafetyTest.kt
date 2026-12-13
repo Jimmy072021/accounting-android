@@ -7,6 +7,7 @@ import androidx.work.WorkerParameters
 import androidx.work.testing.TestListenableWorkerBuilder
 import com.example.accounting.AccountingApplication
 import com.example.accounting.data.local.DatabaseEncryptionHelper
+import com.example.accounting.security.AppSecurityPreferences
 import com.example.accounting.security.DatabaseKeyUnwrapException
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -75,6 +76,20 @@ class BackgroundWorkersSafetyTest {
         } finally {
             errorField.set(app, originalError)
             StockPnlReminderPreferences.saveConfig(app, StockPnlReminderConfig(enabled = false, hour = 13, minute = 30))
+        }
+    }
+
+    @Test
+    fun backgroundSyncWorker_returnsSuccessImmediatelyWhenDisabledByUser() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<AccountingApplication>()
+        AppSecurityPreferences.setBackgroundSyncEnabled(app, false)
+        try {
+            val result = buildWorker(app) { ctx, params ->
+                BackgroundSyncWorker(ctx, params)
+            }.doWork()
+            assertEquals("關閉背景自動更新時應直接成功返回且不啟動同步", ListenableWorker.Result.success(), result)
+        } finally {
+            AppSecurityPreferences.setBackgroundSyncEnabled(app, true)
         }
     }
 

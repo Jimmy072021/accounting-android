@@ -44,7 +44,12 @@ class CardPresetSyncManager internal constructor(
 
     private fun loadConfiguredUrl(): String {
         val saved = prefs.getString(KEY_PRESETS_URL, null)?.trim()
-        return if (saved.isNullOrBlank()) DEFAULT_PRESETS_URL else saved
+        // F4：自動將舊版未釘選的 main 預設網址升級為釘選 commit SHA 與 #sha256= 的安全預設網址
+        return if (saved.isNullOrBlank() || saved == LEGACY_UNPINNED_PRESETS_URL) {
+            DEFAULT_PRESETS_URL
+        } else {
+            saved
+        }
     }
 
     fun setExpectedSha256(sha256Hex: String?) {
@@ -138,8 +143,16 @@ class CardPresetSyncManager internal constructor(
     }
 
     companion object {
-        const val DEFAULT_PRESETS_URL =
+        internal const val LEGACY_UNPINNED_PRESETS_URL =
             "https://raw.githubusercontent.com/Jimmy072021/accounting-rules/main/card_presets.json"
+
+        const val DEFAULT_RULES_COMMIT_SHA = "9a0ef3778c18292408470857c2599292311e431e"
+        const val DEFAULT_PRESETS_SHA256 =
+            "0848e2fb12ab37fde27ea1dc3a62b8ef28260ec72daf798f62374ef643242c29"
+
+        // F4：預設規則檔以完整 40 碼 commit SHA 與 #sha256= 內容雜湊雙重釘選，避免可變分支遭未預期替換
+        const val DEFAULT_PRESETS_URL =
+            "https://raw.githubusercontent.com/Jimmy072021/accounting-rules/$DEFAULT_RULES_COMMIT_SHA/card_presets.json#sha256=$DEFAULT_PRESETS_SHA256"
 
         private const val PREFS_NAME = "card_reward_presets_prefs"
         private const val KEY_PRESETS_URL = "presets_url"
