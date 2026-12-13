@@ -22,7 +22,7 @@
 | **本機資料庫儲存** | 明文 Room SQLite（Schema v15，`REAL` 浮點持股） | **SQLCipher 256-bit 全庫加密**（Schema v16，`TEXT` / `BigDecimal` 持股精度） | **無法降版還原 `.db` 檔**，外部工具亦無法直接讀取加密資料庫；跨版本移轉請一律使用內建 JSON 備份還原。 |
 | **加密備份格式（JSON）** | 明文 JSON 或 `v1` 加密格式（最低 8 碼密碼） | 明文 JSON 或 **`v2` 加密格式（含 GCM AAD，最低 10 碼密碼）** | **單向相容**：新版**可以**正常還原舊版的明文與 `v1` 加密備份；但新版匯出的 **`v2` 加密備份無法被舊版（`v1.0.9` 及以前）解密還原**。 |
 | **本機偏好設定與桌面小工具** | 綁定舊版套件空間 | 獨立於新版套件空間，新增深色模式與「隱藏小工具金額」 | **不會自動繼承**：安裝新版後需重新設定 App 鎖、防截圖、每日提醒時間、深色模式、股票 OCR Beta 開關，並**從桌面小工具清單重新加入小工具**。 |
-| **App 鎖定生物辨識** | `BiometricPrompt` 一般驗證、解鎖狀態寫入 Bundle | 支援指紋、臉部辨識與裝置密碼（`BIOMETRIC_WEAK or DEVICE_CREDENTIAL` 前景介面閘門），解鎖狀態僅存行程記憶體；備份快捷金鑰箱獨立採 `BIOMETRIC_STRONG + CryptoObject` | App 被系統背景回收後將重新要求解鎖，裝置未設螢幕鎖時會自動關閉 App 鎖防止反鎖（威脅邊界詳見 [`SECURITY.md`](SECURITY.md)）。 |
+| **App 鎖定生物辨識** | `BiometricPrompt` 一般驗證、解鎖狀態寫入 Bundle | 預設採 **`BIOMETRIC_STRONG + CryptoObject`**（Class 3 指紋／硬體臉部辨識）或裝置密碼；設定頁可選配開啟「允許 2D 臉部辨識（較低安全性）」，解鎖狀態僅存行程記憶體；備份快捷金鑰箱獨立採 `BIOMETRIC_STRONG + CryptoObject` | App 被系統背景回收後將重新要求解鎖，裝置未設螢幕鎖時會自動關閉 App 鎖防止反鎖（威脅邊界詳見 [`SECURITY.md`](SECURITY.md)）。 |
 | **信用卡整月回饋四捨五入** | `ROUND` 模式整月試算採進位 | 改為 `BigDecimal` `HALF_UP` 四捨五入 | 若有設定「整月計算 + 四捨五入」的卡片，新版試算金額可能與舊版相差 1 元；實際取整與捨去規則仍請以各發卡銀行最新官方公告為準。 |
 
 ### 從舊版安全移轉至 `v1.1.0` 的標準步驟
@@ -39,9 +39,9 @@
 
 - **純本機隱私與多層加密架構（Local-First & Defense-in-Depth）**
   - **SQLCipher 資料庫靜態加密（嚴格 Fail-Closed）**：本機 Room 資料庫（`morandi_accounting.db`）採用 SQLCipher 256-bit 全庫加密，主金鑰透過 Android Keystore AES-GCM 硬體保護；正式建置若原生加密元件載入失敗一律中止開啟，絕不靜默退回明文 SQLite，且已停用 Android 自動雲端資料庫備份。
-  - **App 生物辨識／裝置密碼鎖**：支援指紋、臉部辨識（涵蓋 Android Class 2／Class 3 臉部解鎖）與裝置密碼快速進入 App；解鎖狀態僅存於行程記憶體，離開前景即時啟用隱私遮罩，並可獨立開關 `FLAG_SECURE` 防截圖。
-  - **AES-256-GCM 加密 JSON 備份（v2 + AAD）與 CSV 匯出**：支援 10 碼以上密碼加密（PBKDF2-HMAC-SHA256 600,000 次迭代 + GCM AAD 防降級防竄改）、Android Keystore 指紋快捷加解密（A/B 雙槽安全金鑰輪換），以及還原前自動本機快照備份保護。
-  - **桌面小工具隱私遮罩**：可於設定頁開啟「隱藏小工具金額」，開啟後桌面小工具僅顯示 `NT$ ••••`，保護鎖屏或主畫面隱私。
+  - **App 生物辨識／裝置密碼鎖**：預設採 **`BIOMETRIC_STRONG + Android Keystore CryptoObject`**（Class 3 指紋／硬體臉部辨識或裝置密碼）驗證每次解鎖，並於設定頁提供需確認風險的「允許 2D 臉部辨識（較低安全性）」相容開關；解鎖狀態僅存於行程記憶體，離開前景即時啟用隱私遮罩，並可獨立開關 `FLAG_SECURE` 防截圖。
+  - **AES-256-GCM 加密 JSON 備份（v2 + AAD）與 CSV 匯出**：支援 10 碼以上密碼加密（PBKDF2-HMAC-SHA256 600,000 次迭代 + GCM AAD 防降級防竄改）、Android Keystore 指紋快捷加解密（A/B 雙槽安全金鑰輪換），以及還原前自動本機快照備份保護；改選明文 JSON 時需通過二次風險確認。
+  - **桌面小工具隱私遮罩**：設定頁「隱藏小工具金額」**預設開啟**，桌面小工具預設顯示 `NT$ ••••`，保護鎖屏或主畫面隱私。
 - **台灣銀行信用卡／簽帳卡回饋引擎**
   - 內建全台灣主要發卡銀行（民營、公股、外商、純網銀、郵局）卡片回饋範本。
   - 支援百分比回饋、滿額給點、單筆／整月計算、`BigDecimal` 精確四捨五入／無條件捨去、門檻條件與點數折抵實付試算。
@@ -197,6 +197,12 @@ cd accounting-android
 ## 版本更新紀錄（Release History）
 
 完整變更紀錄維護於 [`CHANGELOG.md`](CHANGELOG.md)。
+
+### `v1.1.4-beta.2`（2026-12-14，Beta 測試版）
+- **App 鎖預設恢復 `BIOMETRIC_STRONG + CryptoObject` 強生物辨識並提供 opt-in 2D 臉部辨識開關（F-01）**：[`AppLockHelper.kt`](app/src/main/java/com/example/accounting/security/AppLockHelper.kt) 預設透過 Android Keystore `CryptoObject` 驗證每次解鎖（無強生物辨識時退回裝置密碼），僅支援 Class 2 2D 臉部辨識的使用者可於設定頁確認風險提示後主動開啟「允許 2D 臉部辨識（較低安全性）」。
+- **桌面小工具金額預設遮蔽與明文匯出二次確認（F-03 / F-05）**：桌面小工具預設顯示 `NT$ ••••`；備份對話框改選「明文 JSON」時強化風險警示並要求二次確認。
+- **Keystore 硬體保護層級揭露與可清零 `ByteArray` 資料庫密鑰（F-04 / F-06）**：設定頁即時顯示本機資料庫主金鑰之實際保護層級（StrongBox／TEE／軟體模擬）；SQLCipher 密鑰改以可清零 `ByteArray` 全程傳遞，避免正常開庫流程殘留不可變 `String`。
+- **Manifest 與 CI/CD 防護強化（F-07 / F-09 / F-10 / F-11）**：為開機廣播接收器補上 `RECEIVE_BOOT_COMPLETED` 權限、Release 工作流程限定僅由 `v*` 標籤觸發簽章、Debug CI 產物上傳改為手動限定並保留 1 天；單元測試擴充至 **163 項**。
 
 ### `v1.1.4-beta.1`（2026-12-14，Beta 測試版）
 - **每日股票損益通知：僅持台股時六日自動免打擾**：於 [`StockPnlReportWorker.kt`](app/src/main/java/com/example/accounting/notification/StockPnlReportWorker.kt) 新增 `StockPnlNotificationPolicy`，若目前持股全為台股（`TWD` 或 `.TW` / `.TWO`），台北時間週六、週日休市期間不發送通知也不查價（持有美股／海外股者週末仍照常通知；設定頁手動測試通知不受限制）。

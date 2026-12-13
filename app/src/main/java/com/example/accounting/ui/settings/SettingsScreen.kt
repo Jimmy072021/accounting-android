@@ -620,7 +620,13 @@ fun SettingsScreen(
                         if (activity == null) {
                             viewModel.notifyMessage("目前畫面無法啟動生物辨識驗證，請重新開啟 App 再試")
                         } else if (!AppLockHelper.canAuthenticate(context)) {
-                            viewModel.notifyMessage("請先於手機系統設定指紋、臉部辨識或螢幕鎖定密碼後再開啟")
+                            viewModel.notifyMessage(
+                                if (uiState.appLockAllowWeakBiometricEnabled) {
+                                    "請先於手機系統設定指紋、臉部辨識或螢幕鎖定密碼後再開啟"
+                                } else {
+                                    "請先於手機系統設定強生物辨識（如指紋）或螢幕鎖定密碼後再開啟"
+                                }
+                            )
                         } else {
                             AppLockHelper.authenticate(
                                 activity = activity,
@@ -635,6 +641,8 @@ fun SettingsScreen(
                             )
                         }
                     },
+                    appLockAllowWeakBiometricEnabled = uiState.appLockAllowWeakBiometricEnabled,
+                    onToggleAppLockAllowWeakBiometric = viewModel::setAppLockAllowWeakBiometricEnabled,
                     screenPrivacyEnabled = uiState.screenPrivacyEnabled,
                     onToggleScreenPrivacy = viewModel::setScreenPrivacyEnabled,
                     widgetHideAmountsEnabled = uiState.widgetHideAmountsEnabled,

@@ -36,6 +36,7 @@ object AppSecurityPreferences {
     private const val UI_PREFS_NAME = "accounting_ui_prefs"
     private const val KEY_SCREEN_PRIVACY_ENABLED = "screen_privacy_enabled"
     private const val KEY_APP_LOCK_ENABLED = "app_lock_enabled"
+    private const val KEY_APP_LOCK_ALLOW_WEAK_BIOMETRIC = "app_lock_allow_weak_biometric"
     private const val KEY_WIDGET_HIDE_AMOUNTS = "widget_hide_amounts"
     private const val KEY_BACKGROUND_SYNC_ENABLED = "background_sync_enabled"
     private const val KEY_DARK_THEME_MODE = "dark_theme_mode"
@@ -76,15 +77,27 @@ object AppSecurityPreferences {
     }
 
     /**
-     * S8：隱藏桌面小工具金額。若未手動設定，開啟 App 鎖時預設亦隱藏小工具金額以防鎖定螢幕外洩。
+     * F-01：是否允許 App 鎖定使用 Class 2 弱生物辨識（如 2D 臉部辨識）。
+     * 預設關閉（false），僅允許 BIOMETRIC_STRONG + Android Keystore CryptoObject 或裝置密碼。
+     */
+    fun isAppLockAllowWeakBiometricEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_APP_LOCK_ALLOW_WEAK_BIOMETRIC, false)
+    }
+
+    fun setAppLockAllowWeakBiometricEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
+            putBoolean(KEY_APP_LOCK_ALLOW_WEAK_BIOMETRIC, enabled)
+        }
+    }
+
+    /**
+     * S8 + F-03：隱藏桌面小工具金額。預設開啟（true），避免未開 App 鎖時在桌面或鎖定螢幕直接外洩支出金額；
+     * 使用者可依個人需求於設定頁手動關閉。
      */
     fun isWidgetHideAmountsEnabled(context: Context): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return if (prefs.contains(KEY_WIDGET_HIDE_AMOUNTS)) {
-            prefs.getBoolean(KEY_WIDGET_HIDE_AMOUNTS, false)
-        } else {
-            prefs.getBoolean(KEY_APP_LOCK_ENABLED, false)
-        }
+        return prefs.getBoolean(KEY_WIDGET_HIDE_AMOUNTS, true)
     }
 
     fun setWidgetHideAmountsEnabled(context: Context, enabled: Boolean) {

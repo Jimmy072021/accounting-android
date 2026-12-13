@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Lock
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -67,6 +69,8 @@ import androidx.compose.ui.unit.dp
 import com.example.accounting.data.backup.BackupCrypto
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.security.AppSecurityPreferences
+import com.example.accounting.security.DatabasePassphraseManager
+import com.example.accounting.security.KeystoreHardwareLevel
 import com.example.accounting.security.LegalClauseSection
 import com.example.accounting.security.LegalClauses
 import com.example.accounting.ui.theme.AccountingTheme
@@ -75,6 +79,8 @@ import com.example.accounting.ui.theme.AccountingTheme
 internal fun SecurityAndLegalCard(
     appLockEnabled: Boolean,
     onToggleAppLock: (Boolean) -> Unit,
+    appLockAllowWeakBiometricEnabled: Boolean,
+    onToggleAppLockAllowWeakBiometric: (Boolean) -> Unit,
     screenPrivacyEnabled: Boolean,
     onToggleScreenPrivacy: (Boolean) -> Unit,
     widgetHideAmountsEnabled: Boolean,
@@ -86,6 +92,7 @@ internal fun SecurityAndLegalCard(
     onOpenOpenSourceLicense: () -> Unit
 ) {
     val ext = AccountingTheme.extendedColors
+    var showWeakBiometricConfirmDialog by remember { mutableStateOf(false) }
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = ext.contentCard,
@@ -139,7 +146,11 @@ internal fun SecurityAndLegalCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "前景介面保護：啟動 App 或切換至背景超過 5 秒後，以指紋、臉部辨識（Class 2 以上）或裝置密碼解鎖（與備份密碼強生物辨識獨立運作）",
+                        text = if (appLockAllowWeakBiometricEnabled) {
+                            "前景介面保護（已放寬支援 2D 臉部辨識）：啟動 App 或切換至背景超過 5 秒後，以指紋、臉部辨識或裝置密碼解鎖"
+                        } else {
+                            "前景介面保護（嚴格模式）：預設僅接受強生物辨識（BIOMETRIC_STRONG + CryptoObject）或裝置密碼，與備份密碼強生物辨識獨立運作"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -153,6 +164,60 @@ internal fun SecurityAndLegalCard(
                         checkedTrackColor = ext.headerBackground
                     )
                 )
+            }
+
+            if (appLockEnabled) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, top = 2.dp, bottom = 4.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ext.sageLight.copy(alpha = 0.45f))
+                        .clickable {
+                            if (appLockAllowWeakBiometricEnabled) {
+                                onToggleAppLockAllowWeakBiometric(false)
+                            } else {
+                                showWeakBiometricConfirmDialog = true
+                            }
+                        }
+                        .padding(vertical = 8.dp, horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Face,
+                        contentDescription = "允許 2D 臉部辨識",
+                        tint = if (appLockAllowWeakBiometricEnabled) ext.expense else ext.sageDark,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "允許 2D 臉部辨識（較低安全性）",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "改用 BIOMETRIC_WEAK（無硬體 CryptoObject）；部分裝置可能遭照片或影片繞過，不影響加密備份金鑰箱",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = appLockAllowWeakBiometricEnabled,
+                        onCheckedChange = { turnOn ->
+                            if (turnOn) {
+                                showWeakBiometricConfirmDialog = true
+                            } else {
+                                onToggleAppLockAllowWeakBiometric(false)
+                            }
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = ext.expense
+                        )
+                    )
+                }
             }
 
             HorizontalDivider(color = ext.subtleDivider, modifier = Modifier.padding(vertical = 4.dp))
@@ -238,7 +303,7 @@ internal fun SecurityAndLegalCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "開啟後桌面小工具將以 •••• 遮蔽花費與餘額，避免在主畫面外洩帳務（啟用 App 鎖時預設自動開啟）",
+                        text = "預設開啟，桌面小工具以 •••• 遮蔽花費與餘額，避免在主畫面或鎖定螢幕外洩帳務；可依需求手動關閉",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -444,6 +509,9 @@ internal fun SecurityAndLegalCard(
 
             Spacer(modifier = Modifier.height(8.dp))
             val context = LocalContext.current
+            val hardwareLevel = remember {
+                DatabasePassphraseManager.inspectMasterKeyHardwareLevel()
+            }
             val acceptedAtMs = remember(context) {
                 AppSecurityPreferences.getTermsAcceptedAtMillis(context)
             }
@@ -453,12 +521,75 @@ internal fun SecurityAndLegalCard(
                 ""
             }
             Text(
+                text = "本機資料庫主金鑰保護：${hardwareLevel.displayLabel}",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = if (hardwareLevel == KeystoreHardwareLevel.SOFTWARE) FontWeight.SemiBold else FontWeight.Normal
+                ),
+                color = if (hardwareLevel == KeystoreHardwareLevel.SOFTWARE) {
+                    ext.expense
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.padding(horizontal = 8.dp)
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
                 text = "條款版本 v${AppSecurityPreferences.CURRENT_TERMS_VERSION} · 更新日期：${LegalClauses.LAST_UPDATED}$acceptedSuffix · 本 App 圖示由 Gemini 生成",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 8.dp)
             )
         }
+    }
+
+    if (showWeakBiometricConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showWeakBiometricConfirmDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(24.dp),
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.WarningAmber,
+                    contentDescription = null,
+                    tint = ext.expense,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "允許 2D 臉部辨識（降低安全性）？",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                )
+            },
+            text = {
+                Text(
+                    text = "預設 App 鎖採用 Class 3 強生物辨識（BIOMETRIC_STRONG + Android Keystore CryptoObject）與裝置密碼，可防止照片繞過與部分 Hook 攻擊。\n\n" +
+                        "開啟此選項後，App 鎖將改用 BIOMETRIC_WEAK（無 CryptoObject）以支援 Class 2 2D 臉部辨識，部分裝置上可能被照片或影片騙過。\n\n" +
+                        "（加密備份的指紋快捷金鑰箱仍獨立維持最高等級 BIOMETRIC_STRONG + CryptoObject。）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showWeakBiometricConfirmDialog = false
+                        onToggleAppLockAllowWeakBiometric(true)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ext.expense,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Text("了解風險並開啟")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showWeakBiometricConfirmDialog = false }) {
+                    Text("維持嚴格模式")
+                }
+            }
+        )
     }
 }
 
@@ -481,6 +612,7 @@ internal fun BackupExportOptionDialog(
     var confirmPassword by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var saveWithBiometric by remember(biometricAvailable) { mutableStateOf(biometricAvailable) }
+    var showPlaintextRiskConfirm by remember { mutableStateOf(false) }
 
     val useQuickBiometric = useEncryption && biometricAvailable && hasSavedBiometricPassword && !useManualPasswordMode
     val passwordValid = password.length >= BackupCrypto.MIN_PASSWORD_LENGTH
@@ -731,11 +863,17 @@ internal fun BackupExportOptionDialog(
                         }
                     }
                 } else {
-                    Text(
-                        text = "以標準可讀 JSON 格式匯出，方便日後檢視或相容舊版還原。請妥善保管檔案，避免存放在公開空間。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = ext.expense.copy(alpha = 0.09f)
+                    ) {
+                        Text(
+                            text = "安全提醒：未加密明文 JSON 包含完整帳戶餘額、所有交易紀錄、信用卡末四碼與股票持股；若存放於下載資料夾或雲端空間而遭外流，任何人皆可直接閱讀。建議優先使用「密碼加密」匯出。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ext.expense,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        )
+                    }
                 }
             }
         },
@@ -743,20 +881,20 @@ internal fun BackupExportOptionDialog(
             Button(
                 onClick = {
                     when {
-                        !useEncryption -> onExportPlaintext()
+                        !useEncryption -> showPlaintextRiskConfirm = true
                         useQuickBiometric -> onExportWithSavedBiometric()
                         else -> onExportEncrypted(password, biometricAvailable && saveWithBiometric)
                     }
                 },
                 enabled = canConfirm,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ext.headerBackground,
+                    containerColor = if (!useEncryption) ext.expense else ext.headerBackground,
                     contentColor = Color.White
                 )
             ) {
                 Text(
                     when {
-                        !useEncryption -> "匯出明文備份"
+                        !useEncryption -> "下一步：確認明文匯出"
                         useQuickBiometric -> "指紋驗證並加密"
                         biometricAvailable && saveWithBiometric -> "綁定指紋並加密"
                         else -> "加密並選擇儲存位置"
@@ -770,6 +908,59 @@ internal fun BackupExportOptionDialog(
             }
         }
     )
+
+    if (showPlaintextRiskConfirm) {
+        AlertDialog(
+            onDismissRequest = { showPlaintextRiskConfirm = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(24.dp),
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.WarningAmber,
+                    contentDescription = null,
+                    tint = ext.expense,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "確認以未加密明文匯出？",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                )
+            },
+            text = {
+                Text(
+                    text = "此 JSON 檔案不具任何密碼保護，任何可存取該檔案的 App 或雲端同步服務皆可直接檢視您的完整帳務、卡片末四碼與持股明細。\n\n確認了解風險並繼續匯出未加密檔案嗎？",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showPlaintextRiskConfirm = false
+                        onExportPlaintext()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ext.expense,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Text("確認匯出明文 JSON")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showPlaintextRiskConfirm = false
+                        useEncryption = true
+                    }
+                ) {
+                    Text("改用密碼加密")
+                }
+            }
+        )
+    }
 }
 
 @Composable

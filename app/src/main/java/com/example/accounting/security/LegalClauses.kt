@@ -22,7 +22,7 @@ object LegalClauses {
                 "本程式採用「本機優先（Local-First）」架構：您的交易明細、銀行／現金餘額、信用卡設定、手動回饋紀錄、固定開支、股票持股與分類資料皆僅儲存於您的手機本機資料庫。",
                 "開發者不營運使用者帳號系統或自有後端伺服器，亦未內嵌第三方廣告、跨站追蹤或行為分析 SDK；開發者不會接收、存取、儲存或出售您的帳務明細、帳戶餘額或持股成本。",
                 "當您使用外部公開資料查詢功能（或開啟背景自動更新、每日股票損益推播與新版檢查）時，裝置會直接與第三方服務連線，第三方可能依網際網路通訊特性接收裝置 IP 位址、連線標頭及您查詢之股票／幣別代碼等必要連線資訊（詳見第 2 節），並依各該第三方隱私權政策處理。",
-                "本程式已透過 Android 系統設定排除本機資料庫（morandi_accounting.db）與安全偏好設定（accounting_security_prefs.xml）參與系統自動雲端備份與裝置間明文移轉；本機資料庫採用 SQLCipher（主金鑰由 Android Keystore 管理，硬體支援依裝置而定）進行靜態加密，正式建置嚴格採 Fail-Closed 原則。換機時請透過 App 內「匯出完整備份檔 (JSON)」自行移轉。"
+                "本程式已透過 Android 系統設定排除本機資料庫（morandi_accounting.db）與安全偏好設定（accounting_security_prefs.xml）參與系統自動雲端備份與裝置間明文移轉；本機資料庫採用 SQLCipher（主金鑰由 Android Keystore 管理，設定頁即時揭露本機實際硬體保護層級：StrongBox／TEE／軟體模擬）進行靜態加密，密鑰於記憶體中以可清零 ByteArray 傳遞，正式建置嚴格採 Fail-Closed 原則。換機時請透過 App 內「匯出完整備份檔 (JSON)」自行移轉。"
             )
         ),
         LegalClauseSection(
@@ -39,10 +39,10 @@ object LegalClauses {
         LegalClauseSection(
             title = "3. 驗證強度區分、備份檔與敏感資訊安全須知",
             bullets = listOf(
-                "App 生物辨識／裝置密碼鎖（前景介面閘門）：採 BIOMETRIC_WEAK or DEVICE_CREDENTIAL，允許指紋、Class 2 以上臉部辨識及依系統版本提供之裝置密碼解鎖；此功能未綁定 CryptoObject，解鎖狀態僅存於行程記憶體，與資料庫靜態加密及備份金鑰箱獨立運作。",
-                "加密備份與快捷金鑰箱（強生物辨識綁定加密操作）：匯出 JSON 完整備份預設採用 AES-256-GCM 密碼加密（v2 + AAD，最低 10 碼密碼），亦可選明文 JSON 或 CSV。若啟用選配之「指紋快捷記憶備份密碼」，強制採 BIOMETRIC_STRONG（Class 3）並綁定 Android Keystore CryptoObject 加解密（硬體支援依裝置而定、已排除雲端備份），換機仍須使用原密碼（開發者無法代為找回）。",
+                "App 生物辨識／裝置密碼鎖：預設採嚴格模式，透過 BIOMETRIC_STRONG（Class 3）搭配 Android Keystore CryptoObject 驗證每次解鎖（未註冊強生物辨識時退回裝置密碼）；僅於使用者在設定頁確認風險並主動開啟「允許 2D 臉部辨識（較低安全性）」時，才改用 BIOMETRIC_WEAK or DEVICE_CREDENTIAL（不綁定 CryptoObject）。解鎖狀態僅存於行程記憶體，與資料庫靜態加密及備份金鑰箱獨立運作。",
+                "加密備份與快捷金鑰箱（強生物辨識綁定加密操作）：匯出 JSON 完整備份預設採用 AES-256-GCM 密碼加密（v2 + AAD，最低 10 碼密碼），亦可選明文 JSON（需經風險提示二次確認）或 CSV。若啟用選配之「指紋快捷記憶備份密碼」，一律強制採 BIOMETRIC_STRONG（Class 3）並綁定 Android Keystore CryptoObject 加解密（硬體支援依裝置而定、已排除雲端備份），換機仍須使用原密碼（開發者無法代為找回）。",
                 "請勿在交易備註、帳戶名稱、卡片名稱或任何文字欄位輸入網銀帳密、完整 16 碼卡號、有效期限、安全碼（CVV）或簡訊驗證碼（OTP）；卡片欄位僅建議填寫末四碼供辨識。",
-                "本程式另提供「防截圖與切換畫面隱藏（FLAG_SECURE）」及「隱藏桌面小工具金額」保護；帳務與股票推播通知預設套用鎖定畫面隱私模式（VISIBILITY_PRIVATE），未解鎖前隱藏金額與個股明細。"
+                "本程式另提供「防截圖與切換畫面隱藏（FLAG_SECURE）」及預設開啟之「隱藏桌面小工具金額」保護；帳務與股票推播通知預設套用鎖定畫面隱私模式（VISIBILITY_PRIVATE），未解鎖前隱藏金額與個股明細。"
             )
         ),
         LegalClauseSection(

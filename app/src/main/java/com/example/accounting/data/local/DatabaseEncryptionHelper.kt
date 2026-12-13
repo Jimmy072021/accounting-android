@@ -42,13 +42,13 @@ internal object DatabaseEncryptionHelper {
     @Volatile
     internal var allowPlaintextFallbackForTesting: Boolean = false
 
-    /** 僅供 Debug／單元測試注入；Release 建置恆委派至 [DatabasePassphraseManager.getOrCreatePassphraseHex] */
+    /** 僅供 Debug／單元測試注入；Release 建置恆委派至 [DatabasePassphraseManager.getOrCreatePassphraseUtf8Bytes] */
     @Volatile
-    internal var passphraseProviderOverride: ((Context, Boolean) -> String)? = null
+    internal var passphraseProviderOverride: ((Context, Boolean) -> ByteArray)? = null
 
     fun createOpenHelperFactoryOrNull(
         context: Context,
-        dbName: String
+        dbName: String,
     ): SupportSQLiteOpenHelper.Factory? {
         val dbFile = context.getDatabasePath(dbName)
         recoverInterruptedMigrationIfNeeded(dbFile)
@@ -68,14 +68,18 @@ internal object DatabaseEncryptionHelper {
             throw DatabaseKeyUnwrapException(message)
         }
 
-        // S1 + S2：正式環境嚴格失敗即關閉，不可吞掉 Keystore 異常改用明文 SQLite
+        // S1 + S2 + F-06：正式環境嚴格失敗即關閉，全程以可清除 ByteArray 傳遞金鑰，避免不可清除 String 殘留於記憶體
         val provider = (if (BuildConfig.DEBUG) passphraseProviderOverride else null)
-            ?: DatabasePassphraseManager::getOrCreatePassphraseHex
-        val passphraseHex = provider(context, existingEncryptedDbPresent)
+            ?: DatabasePassphraseManager::getOrCreatePassphraseUtf8Bytes
+        val passphraseBytes = provider(context, existingEncryptedDbPresent)
 
-        migratePlaintextDatabaseIfNeeded(dbFile, passphraseHex)
+        try {
+            migratePlaintextDatabaseIfNeeded(dbFile, passphraseBytes)
+        } catch (t: Throwable) {
+            passphraseBytes.fill(0)
+            throw t
+        }
 
-        val passphraseBytes = passphraseHex.toByteArray(Charsets.UTF_8)
         return NonDestructiveFactoryWrapper(SupportOpenHelperFactory(passphraseBytes))
     }
 
@@ -125,8 +129,8 @@ internal object DatabaseEncryptionHelper {
     /**
      * 偵測既有未加密資料庫（檔頭為 `SQLite format 3\0`），以 `sqlcipher_export` 原地安全轉換為加密資料庫。
      */
-    internal fun migratePlaintextDatabaseIfNeeded(dbFile: File, passphraseHex: String) {
-        if (!dbFile.exists() || dbFile.length() < SQLITE_PLAIN_HEADER.size) return
+    internal fun migratePlaintextDatabaseIfNeeded(dbFile: File, passphraseBytes: ByteArray) {
+        if ((!dbFile.exists()) || (dbFile.length() < SQLITE_PLAIN_HEADER.size)) return
         if (!isPlaintextSqliteFile(dbFile)) return
 
         val parentDir = dbFile.parentFile ?: return
@@ -147,7 +151,8 @@ internal object DatabaseEncryptionHelper {
             plainDb.rawExecSQL("PRAGMA wal_checkpoint(TRUNCATE);")
             val originalVersion = plainDb.version
             val safePath = tempEncrypted.absolutePath.replace("'", "''")
-            plainDb.rawExecSQL("ATTACH DATABASE '$safePath' AS encrypted KEY '$passphraseHex';")
+            val keyLiteral = String(passphraseBytes, Charsets.US_ASCII)
+            plainDb.rawExecSQL("ATTACH DATABASE '$safePath' AS encrypted KEY '$keyLiteral';")
             plainDb.rawQuery("SELECT sqlcipher_export('encrypted');", null).use { cursor ->
                 cursor.moveToFirst()
             }

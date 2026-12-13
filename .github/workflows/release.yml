@@ -4,7 +4,6 @@ on:
   push:
     tags:
       - 'v*'
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -12,6 +11,7 @@ permissions:
 jobs:
   build-release:
     name: Test, Lint & Build Signed Release APKs (GMS + FOSS)
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: read

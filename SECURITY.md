@@ -11,13 +11,13 @@
 
 ## 本專案的安全設計原則
 
-1. **本機靜態加密與嚴格 Fail-Closed 原則**：本機 Room 資料庫（`morandi_accounting.db`）採用 SQLCipher 256-bit 全庫加密（主金鑰由 Android Keystore AES-GCM 包裝保護）。正式建置下若原生加密函式庫載入失敗或 Keystore 無法解包金鑰，系統一律拋出 `DatabaseKeyUnwrapException` 並中止開啟，**絕不靜默退回明文 SQLite 或覆寫既有金鑰**；並透過 `data_extraction_rules.xml` 與 `backup_rules.xml` 白名單排除資料庫及安全偏好設定參與系統自動雲端備份與裝置間明文移轉。
-2. **App 鎖定與備份快捷金鑰箱之差異定位**：
-   - **App 鎖（`AppLockHelper`）**：定位為前景介面閘門（UI Gate），透過系統 `BiometricPrompt` 採 `BIOMETRIC_WEAK or DEVICE_CREDENTIAL`（不綁定 `CryptoObject`），讓支援指紋、Class 2／Class 3 臉部辨識或裝置密碼的 Android 裝置皆可流暢解鎖；解鎖狀態僅保存於行程記憶體。因背景排程（固定開支、每日提醒）與桌面小工具需在鎖屏期間讀取帳本，資料庫主金鑰未設定 `setUserAuthenticationRequired`。
-   - **備份密碼指紋金鑰箱（`BiometricBackupVault`）**：獨立採 `BIOMETRIC_STRONG` + Android Keystore `CryptoObject` 硬體加密保護，並採 A/B 雙槽安全輪換。
-   - **JSON 加密備份（`BackupCrypto`）**：採 AES-256-GCM（`v2` 格式含 GZIP 壓縮、標頭綁定 GCM AAD、PBKDF2-HMAC-SHA256 600,000 次迭代、最低 10 碼密碼）。
+1. **本機靜態加密與嚴格 Fail-Closed 原則**：本機 Room 資料庫（`morandi_accounting.db`）採用 SQLCipher 256-bit 全庫加密（主金鑰由 Android Keystore AES-GCM 包裝保護，設定頁即時揭露本機實際硬體保護層級：StrongBox／TEE／純軟體模擬），資料庫密鑰於記憶體中全程以可清零之 `ByteArray` 傳遞予 SQLCipher，避免在正常建庫／開庫路徑產生不可變 `String` 殘留。正式建置下若原生加密函式庫載入失敗或 Keystore 無法解包金鑰，系統一律拋出 `DatabaseKeyUnwrapException` 並中止開啟，**絕不靜默退回明文 SQLite 或覆寫既有金鑰**；並透過 `data_extraction_rules.xml` 與 `backup_rules.xml` 白名單排除資料庫及安全偏好設定參與系統自動雲端備份與裝置間明文移轉。
+2. **App 鎖定與備份快捷金鑰箱之驗證設計**：
+   - **App 鎖（`AppLockHelper`）**：預設採**嚴格模式**（`BIOMETRIC_STRONG` 搭配 Android Keystore `CryptoObject` 每次解鎖驗證一次加密挑戰，硬體支援 Class 3 生物辨識且新增生物特徵時自動失效；無強生物辨識時退回系統裝置密碼），解鎖狀態僅保存於行程記憶體。若使用者的裝置僅提供 2D（Class 2）臉部辨識，可於設定頁確認風險提示後，**主動選擇開啟「允許 2D 臉部辨識（較低安全性）」**切換為 `BIOMETRIC_WEAK or DEVICE_CREDENTIAL`（不綁定 `CryptoObject`）。因背景排程（固定開支、每日提醒）與桌面小工具需在鎖屏期間讀取帳本，資料庫主金鑰未設定 `setUserAuthenticationRequired`。
+   - **備份密碼指紋金鑰箱（`BiometricBackupVault`）**：獨立採 `BIOMETRIC_STRONG` + Android Keystore `CryptoObject` 硬體加密保護（不受 App 鎖弱生物辨識開關影響），並採 A/B 雙槽安全輪換。
+   - **JSON 加密備份（`BackupCrypto`）**：預設選取 AES-256-GCM（`v2` 格式含 GZIP 壓縮、標頭綁定 GCM AAD、PBKDF2-HMAC-SHA256 600,000 次迭代、最低 10 碼密碼）；若改選明文 JSON 匯出，系統會顯示風險警示並要求二次確認。
 3. **嚴格的網路邊界與規則完整性釘選**：停用明文 HTTP（`usesCleartextTraffic="false"`），僅透過 HTTPS 查詢公開股價／匯率與單向下載白名單網域（`raw.githubusercontent.com`、`gist.githubusercontent.com`）的公開 JSON 規則檔（單檔上限 256 KB、停用重新導向）；內建預設卡片庫與不回饋規則網址均以 **40 碼 commit SHA 與 `#sha256=` 內容雜湊雙重釘選**，並對 GitHub Releases 版本檢查套用 512 KB 上限與停用重新導向。
-4. **輸入、備份與供應鏈防護**：JSON 備份匯入具 50 MB 明文（70 MB 加密檔）上限、解壓防 zip-bomb 上限與巢狀深度限制，還原前自動以 Keystore AES-256-GCM 加密保留本機安全快照並可於設定頁一鍵回復；CSV 匯出自動中和公式注入字元；Gradle 建置啟用依賴雜湊驗證（`gradle/verification-metadata.xml`），CI／Release Actions 全面釘選 commit SHA 並產出 GitHub Build Provenance Attestation。
+4. **輸入、備份與供應鏈防護**：JSON 備份匯入具 50 MB 明文（70 MB 加密檔）上限、解壓防 zip-bomb 上限與巢狀深度限制，還原前自動以 Keystore AES-256-GCM 加密保留本機安全快照並可於設定頁一鍵回復；CSV 匯出自動中和公式注入字元；開機廣播接收器（`DailyReminderBootReceiver`）限定由具 `RECEIVE_BOOT_COMPLETED` 權限之系統廣播觸發；Gradle 建置啟用依賴雜湊驗證（`gradle/verification-metadata.xml`），CI／Release Actions 全面釘選 commit SHA、Release 簽章工作僅允許由 `v*` 標籤觸發並產出 GitHub Build Provenance Attestation。
 5. **透明度聲明**：本專案為社群維護之開源軟體，尚未接受第三方付費滲透測試或商業資安認證；完整資料流與第三方服務揭露請參閱 [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md)。
 
 ## 威脅模型（Threat Model）
@@ -25,12 +25,12 @@
 ### 防範範圍（In Scope）
 - **離線實體／檔案系統提取**：未解鎖裝置或透過未授權方式取得本機資料庫檔案（`morandi_accounting.db`）時，無法在無 Keystore 主金鑰下直接讀取明文帳務資料。
 - **系統雲端備份與明文換機外洩**：透過白名單規則阻斷資料庫、加密金鑰與還原前快照自動上傳雲端。
-- **短暫借出裝置與旁窺**：透過 App 鎖介面閘門、切出背景隱私遮簾、獨立可控之 `FLAG_SECURE` 防截圖、Android 13+ 多工縮圖遮蔽與「隱藏小工具金額」降低視覺外洩風險。
+- **短暫借出裝置與旁窺**：透過 App 鎖（預設 `BIOMETRIC_STRONG + CryptoObject`）、切出背景隱私遮簾、獨立可控之 `FLAG_SECURE` 防截圖、Android 13+ 多工縮圖遮蔽與**預設啟用**之「隱藏小工具金額」降低視覺外洩風險。
 - **備份檔竄改、降級與惡意輸入**：以 GCM AAD 驗證備份格式標頭、zip-bomb 解壓上限、JSON 深度限制與金額邊界檢查防禦惡意備份檔。
 - **遠端規則檔與發行產物竄改**：以 HTTPS 主機白名單、停用重新導向、commit SHA + `#sha256=` 雜湊釘選、Gradle 依賴雜湊驗證與 Build Provenance Attestation 確保來源完整性。
 
 ### 不防範範圍（Out of Scope）
-- **已 Root／越獄或作業系統遭入侵之裝置**：若攻擊者具備系統最高權限（root）或可透過 Frida 等工具於執行期注入行程，因 App 鎖為 UI 閘門且資料庫主金鑰未要求每次解密均重新通過生物辨識硬體驗證，攻擊者可能繞過 App 鎖或於 App 解鎖運行期間自記憶體讀取資料。
+- **已 Root／越獄或作業系統遭入侵之裝置**：若攻擊者具備系統最高權限（root）或可透過 Frida 等工具於執行期注入行程，因資料庫主金鑰未要求每次 SQLCipher 存取均重新通過生物辨識硬體驗證，攻擊者可能於 App 運行期間自記憶體讀取資料或繞過行程內解鎖狀態。
 - **實體快閃記憶體鑑識還原**：檔案系統刪除動作（如舊檔清除或解除安裝）受 Android 儲存媒體 wear-leveling 特性影響，不保證達鑑識層級不可復原。
 - **使用者主動匯出之明文檔案或弱密碼**：明文 JSON、CSV 報表或使用者自行設定之易猜測密碼，請使用者自行妥善保管。
 

@@ -78,6 +78,11 @@ class AppContainer(
     private val _appLockEnabled = MutableStateFlow(AppSecurityPreferences.isAppLockEnabled(application))
     val appLockEnabled: StateFlow<Boolean> = _appLockEnabled.asStateFlow()
 
+    private val _appLockAllowWeakBiometricEnabled = MutableStateFlow(
+        AppSecurityPreferences.isAppLockAllowWeakBiometricEnabled(application)
+    )
+    val appLockAllowWeakBiometricEnabled: StateFlow<Boolean> = _appLockAllowWeakBiometricEnabled.asStateFlow()
+
     private val _widgetHideAmountsEnabled = MutableStateFlow(AppSecurityPreferences.isWidgetHideAmountsEnabled(application))
     val widgetHideAmountsEnabled: StateFlow<Boolean> = _widgetHideAmountsEnabled.asStateFlow()
 
@@ -127,9 +132,13 @@ class AppContainer(
     fun setAppLockEnabled(enabled: Boolean) {
         _appLockEnabled.value = enabled
         AppSecurityPreferences.setAppLockEnabled(application, enabled)
-        // S8：同步更新小工具隱私顯示（若使用者未手動鎖定小工具選項，開鎖即自動隱藏金額）
         _widgetHideAmountsEnabled.value = AppSecurityPreferences.isWidgetHideAmountsEnabled(application)
         ExpenseWidgetProvider.requestUpdate(application)
+    }
+
+    fun setAppLockAllowWeakBiometricEnabled(enabled: Boolean) {
+        _appLockAllowWeakBiometricEnabled.value = enabled
+        AppSecurityPreferences.setAppLockAllowWeakBiometricEnabled(application, enabled)
     }
 
     fun setWidgetHideAmountsEnabled(enabled: Boolean) {

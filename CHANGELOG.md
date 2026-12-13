@@ -2,6 +2,21 @@
 
 本專案依循 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/) 格式與 [語意化版本（SemVer）](https://semver.org/lang/zh-TW/) 紀錄變更。
 
+## [1.1.4-beta.2] - 2026-12-14
+
+### Security
+- **App 鎖預設恢復 `BIOMETRIC_STRONG + CryptoObject` 強生物辨識並新增 opt-in 2D 臉部辨識開關（F-01）**：[`AppLockHelper.kt`](app/src/main/java/com/example/accounting/security/AppLockHelper.kt) 預設改回 Android Keystore `CryptoObject` 搭配 `BIOMETRIC_STRONG`（Class 3 指紋／硬體臉部辨識）驗證每次解鎖，無強生物辨識時退回裝置密碼；同時於設定頁（[`SettingsSecurityComponents.kt`](app/src/main/java/com/example/accounting/ui/settings/SettingsSecurityComponents.kt)、[`AppSecurityPreferences.kt`](app/src/main/java/com/example/accounting/security/AppSecurityPreferences.kt)）新增預設關閉、需確認風險對話框之「允許 2D 臉部辨識（較低安全性）」開關供僅支援 Class 2 臉部辨識裝置選擇啟用。
+- **桌面小工具金額改為預設遮蔽（F-03）**：[`AppSecurityPreferences.kt`](app/src/main/java/com/example/accounting/security/AppSecurityPreferences.kt) 將 `isWidgetHideAmountsEnabled` 預設值改為 `true`，桌面小工具預設顯示 `NT$ ••••`，避免未開啟 App 鎖的使用者在桌面意外外洩資產餘額。
+- **設定頁即時揭露本機 Keystore 主金鑰硬體保護層級（F-04）**：[`DatabasePassphraseManager.kt`](app/src/main/java/com/example/accounting/security/DatabasePassphraseManager.kt) 新增 `inspectMasterKeyHardwareLevel()`（API 31+ 使用 `KeyInfo.securityLevel`，API 24–30 使用 `KeyInfo.isInsideSecureHardware`），並於設定頁安全區顯示 StrongBox／TEE／純軟體模擬狀態（純軟體時以醒目警示提醒）。
+- **明文 JSON 備份匯出改為顯著風險警示與二次確認（F-05）**：[`SettingsSecurityComponents.kt`](app/src/main/java/com/example/accounting/ui/settings/SettingsSecurityComponents.kt) 強化備份選項對話框說明，點選「明文 JSON」時需再通過「確認以未加密明文匯出？」二次確認對話框才會開始匯出。
+- **SQLCipher 資料庫密鑰於記憶體中全程以可清零 `ByteArray` 傳遞（F-06）**：[`DatabasePassphraseManager.kt`](app/src/main/java/com/example/accounting/security/DatabasePassphraseManager.kt) 新增 `getOrCreatePassphraseUtf8Bytes()` 直接產出 64-byte ASCII hex `ByteArray`，[`DatabaseEncryptionHelper.kt`](app/src/main/java/com/example/accounting/data/local/DatabaseEncryptionHelper.kt) 直接傳遞予 `SupportOpenHelperFactory(ByteArray)` 並於錯誤路徑立即清零，消除正常開庫流程的不可變 `String` 殘留。
+- **Manifest、CI/CD 與簽章設定檔防禦強化（F-07 / F-09 / F-10 / F-11）**：
+  - [`AndroidManifest.xml`](app/src/main/AndroidManifest.xml) 為 `DailyReminderBootReceiver` 加上 `android:permission="android.permission.RECEIVE_BOOT_COMPLETED"`，防止第三方 App 偽造廣播。
+  - [`.github/workflows/release.yml`](.github/workflows/release.yml) 移除 `workflow_dispatch` 觸發並新增 `if: startsWith(github.ref, 'refs/tags/v')` 防護，確保簽章 Secrets 僅能由 `v*` 標籤發行流程存取。
+  - [`.github/workflows/android-ci.yml`](.github/workflows/android-ci.yml) 將 Debug APK 產物上傳改為僅限手動 `workflow_dispatch` 且保留 1 天。
+  - [`keystore.properties.example`](keystore.properties.example) 修正過時註解，正確記錄 Fail-Closed 簽章與 `-PallowDebugReleaseSigning=true` 本地測試旗標。
+- 同步更新 [`SECURITY.md`](SECURITY.md)、[`PRIVACY_POLICY.md`](PRIVACY_POLICY.md) 與 [`LegalClauses.kt`](app/src/main/java/com/example/accounting/security/LegalClauses.kt)。
+
 ## [1.1.4-beta.1] - 2026-12-14
 
 ### Security

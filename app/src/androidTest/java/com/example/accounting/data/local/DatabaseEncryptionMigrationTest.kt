@@ -91,7 +91,9 @@ class DatabaseEncryptionMigrationTest {
 
         // 2. 透過 DatabaseEncryptionHelper 執行真實 SQLCipher 遷移並以加密 Factory 開啟
         val testHexPassphrase = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-        DatabaseEncryptionHelper.passphraseProviderOverride = { _, _ -> testHexPassphrase }
+        DatabaseEncryptionHelper.passphraseProviderOverride = { _, _ ->
+            testHexPassphrase.toByteArray(Charsets.US_ASCII)
+        }
 
         val factory = DatabaseEncryptionHelper.createOpenHelperFactoryOrNull(context, dbName)
         assertNotNull("真機環境應回傳 SQLCipher Factory", factory)
@@ -174,7 +176,9 @@ class DatabaseEncryptionMigrationTest {
         assertFalse(dbFile.exists())
 
         val testHexPassphrase = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
-        DatabaseEncryptionHelper.passphraseProviderOverride = { _, _ -> testHexPassphrase }
+        DatabaseEncryptionHelper.passphraseProviderOverride = { _, _ ->
+            testHexPassphrase.toByteArray(Charsets.US_ASCII)
+        }
 
         val factory = DatabaseEncryptionHelper.createOpenHelperFactoryOrNull(context, dbName)
         assertNotNull(factory)
@@ -205,7 +209,7 @@ class DatabaseEncryptionMigrationTest {
         val testHexPassphrase = "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff"
         DatabaseEncryptionHelper.passphraseProviderOverride = { _, existingEncrypted ->
             assertFalse("首次建庫不應視為既有加密資料庫", existingEncrypted)
-            testHexPassphrase
+            testHexPassphrase.toByteArray(Charsets.US_ASCII)
         }
 
         val factory = DatabaseEncryptionHelper.createOpenHelperFactoryOrNull(context, dbName)

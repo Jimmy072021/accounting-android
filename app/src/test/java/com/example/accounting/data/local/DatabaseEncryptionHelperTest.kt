@@ -259,6 +259,45 @@ class DatabaseEncryptionHelperTest {
         assertNotEquals(legacyDir.absolutePath, secureDir.absolutePath)
     }
 
+    @Test
+    fun f06_passphraseManager_returnsZeroizableUtf8HexBytesAndValidatesFormat() {
+        val sampleRaw = byteArrayOf(0x00, 0x0f, 0x10, 0xab.toByte(), 0xff.toByte())
+        val encoded = DatabasePassphraseManager.encodeLowercaseHexUtf8(sampleRaw)
+        assertEquals("000f10abff", String(encoded, Charsets.US_ASCII))
+
+        val valid64 = ByteArray(64) { 'a'.code.toByte() }
+        assertTrue(DatabasePassphraseManager.isValidHexPassphraseBytes(valid64))
+        assertFalse(DatabasePassphraseManager.isValidHexPassphraseBytes(ByteArray(63) { 'a'.code.toByte() }))
+        val uppercaseInvalid = valid64.copyOf().also { it[0] = 'A'.code.toByte() }
+        assertFalse(DatabasePassphraseManager.isValidHexPassphraseBytes(uppercaseInvalid))
+
+        val key = generateAes256Key()
+        val backend = object : DatabasePassphraseManager.KeyMaterialBackend {
+            override fun getExistingMasterKey(): SecretKey = key
+            override fun getOrCreateMasterKey(): SecretKey = key
+        }
+
+        val firstBytes = DatabasePassphraseManager.getOrCreatePassphraseUtf8Bytes(
+            context = context,
+            existingEncryptedDbPresent = false,
+            backend = backend
+        )
+        assertEquals(64, firstBytes.size)
+        assertTrue(DatabasePassphraseManager.isValidHexPassphraseBytes(firstBytes))
+        val snapshot = firstBytes.copyOf()
+        // 呼叫端將回傳陣列歸零後，再次解包應可取得完全相同的新陣列
+        firstBytes.fill(0)
+
+        val secondBytes = DatabasePassphraseManager.getOrCreatePassphraseUtf8Bytes(
+            context = context,
+            existingEncryptedDbPresent = true,
+            backend = backend
+        )
+        assertTrue(snapshot.contentEquals(secondBytes))
+        secondBytes.fill(0)
+        snapshot.fill(0)
+    }
+
     private fun generateAes256Key(): SecretKey {
         val gen = KeyGenerator.getInstance("AES")
         gen.init(256)

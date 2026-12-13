@@ -73,12 +73,27 @@ class SettingsViewModelTest {
         }
         assertEquals(AppSecurityPreferences.DARK_MODE_DARK, darkState.darkThemeMode)
 
-        // S8：桌面小工具隱藏金額開關
+        // F-03 + S8：桌面小工具隱藏金額開關預設開啟，且可關閉並重新開啟持久化
+        assertTrue(viewModel.uiState.value.widgetHideAmountsEnabled)
+        viewModel.setWidgetHideAmountsEnabled(false)
+        val showAmountState = withTimeout(5_000L) {
+            viewModel.uiState.first { !it.widgetHideAmountsEnabled }
+        }
+        assertFalse(showAmountState.widgetHideAmountsEnabled)
         viewModel.setWidgetHideAmountsEnabled(true)
         val hideState = withTimeout(5_000L) {
             viewModel.uiState.first { it.widgetHideAmountsEnabled }
         }
         assertTrue(hideState.widgetHideAmountsEnabled)
+
+        // F-01：允許 2D 臉部辨識（弱生物辨識）預設關閉，需主動開啟並持久化
+        assertFalse(viewModel.uiState.value.appLockAllowWeakBiometricEnabled)
+        viewModel.setAppLockAllowWeakBiometricEnabled(true)
+        val weakOnState = withTimeout(5_000L) {
+            viewModel.uiState.first { it.appLockAllowWeakBiometricEnabled }
+        }
+        assertTrue(weakOnState.appLockAllowWeakBiometricEnabled)
+        assertTrue(AppSecurityPreferences.isAppLockAllowWeakBiometricEnabled(ApplicationProvider.getApplicationContext()))
 
         // MASVS-PRIVACY：背景自動更新預設開啟，並可由使用者關閉與持久化
         assertTrue(viewModel.uiState.value.backgroundSyncEnabled)

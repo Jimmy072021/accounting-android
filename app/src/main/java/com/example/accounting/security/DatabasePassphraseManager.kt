@@ -1,7 +1,9 @@
 package com.example.accounting.security
 
 import android.content.Context
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.core.content.edit
@@ -10,6 +12,7 @@ import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 
 /**
@@ -22,9 +25,20 @@ class DatabaseKeyUnwrapException(
 ) : IllegalStateException(message, cause)
 
 /**
- * S13 + S1：管理 SQLCipher 資料庫加密金鑰。
- * - 產生 32 位元組（256-bit）隨機金鑰並以 64 碼小寫十六進位字串表示。
- * - 使用 Android Keystore 硬體保護 AES-256-GCM 主金鑰將其加密後，以同步 `commit = true`
+ * F-04：Android Keystore 資料庫主金鑰的實際硬體保護等級（供設定頁如實揭露，尤其在舊版 API 24–29 裝置上）。
+ */
+enum class KeystoreHardwareLevel(val displayLabel: String) {
+    STRONGBOX("獨立安全晶片（StrongBox）"),
+    TEE("硬體安全環境（TEE）"),
+    SOFTWARE("軟體實作（本裝置無硬體 Keystore）"),
+    UNAVAILABLE("無法偵測（尚未初始化或測試環境）")
+}
+
+/**
+ * S13 + S1 + F-06：管理 SQLCipher 資料庫加密金鑰。
+ * - 產生 32 位元組（256-bit）隨機金鑰並直接以 64 位元組小寫 ASCII 十六進位 `ByteArray` 傳遞，
+ *   正常建立與開啟加密資料庫全程不建立不可清除的 `String` 副本，並在 `finally` 中將暫存緩衝區歸零。
+ * - 使用 Android Keystore AES-256-GCM 主金鑰將其加密後，以同步 `commit = true`
  *   保存於已排除雲端備份的 `accounting_security_prefs`。
  * - 嚴格區分「首次建立」與「既有金鑰解包失敗」：只要偏好檔已有包裝值或磁碟已有加密資料庫，
  *   任何解包異常一律拋出 [DatabaseKeyUnwrapException]，絕不靜默重產覆寫，防止帳本永久無法解密。
@@ -35,6 +49,7 @@ internal object DatabasePassphraseManager {
     private const val MASTER_KEY_ALIAS = "morandi_db_master_key_v1"
     private const val CIPHER_TRANSFORMATION = "AES/GCM/NoPadding"
     private const val GCM_TAG_BITS = 128
+    private val HEX_ASCII_BYTES = "0123456789abcdef".toByteArray(Charsets.US_ASCII)
 
     internal const val PREFS_NAME = "accounting_security_prefs"
     internal const val KEY_WRAPPED_PASSPHRASE = "db_wrapped_passphrase_v1"
@@ -69,22 +84,55 @@ internal object DatabasePassphraseManager {
         }
     }
 
+    /**
+     * F-04：透過 [KeyInfo] 查詢本裝置 Android Keystore 資料庫主金鑰的實際安全等級。
+     */
+    fun inspectMasterKeyHardwareLevel(): KeystoreHardwareLevel {
+        return runCatching {
+            val key = AndroidKeyStoreBackend.getExistingMasterKey() ?: return KeystoreHardwareLevel.UNAVAILABLE
+            val factory = SecretKeyFactory.getInstance(key.algorithm, ANDROID_KEYSTORE)
+            val keyInfo = factory.getKeySpec(key, KeyInfo::class.java) as KeyInfo
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                when (keyInfo.securityLevel) {
+                    KeyProperties.SECURITY_LEVEL_STRONGBOX -> KeystoreHardwareLevel.STRONGBOX
+                    KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT -> KeystoreHardwareLevel.TEE
+                    KeyProperties.SECURITY_LEVEL_SOFTWARE -> KeystoreHardwareLevel.SOFTWARE
+                    else -> {
+                        @Suppress("DEPRECATION")
+                        if (keyInfo.isInsideSecureHardware) {
+                            KeystoreHardwareLevel.TEE
+                        } else {
+                            KeystoreHardwareLevel.SOFTWARE
+                        }
+                    }
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                if (keyInfo.isInsideSecureHardware) {
+                    KeystoreHardwareLevel.TEE
+                } else {
+                    KeystoreHardwareLevel.SOFTWARE
+                }
+            }
+        }.getOrDefault(KeystoreHardwareLevel.UNAVAILABLE)
+    }
+
     @Synchronized
-    fun getOrCreatePassphraseHex(
+    fun getOrCreatePassphraseUtf8Bytes(
         context: Context,
         existingEncryptedDbPresent: Boolean = false
-    ): String = getOrCreatePassphraseHex(
+    ): ByteArray = getOrCreatePassphraseUtf8Bytes(
         context = context,
         existingEncryptedDbPresent = existingEncryptedDbPresent,
         backend = AndroidKeyStoreBackend
     )
 
     @Synchronized
-    internal fun getOrCreatePassphraseHex(
+    internal fun getOrCreatePassphraseUtf8Bytes(
         context: Context,
         existingEncryptedDbPresent: Boolean,
         backend: KeyMaterialBackend
-    ): String {
+    ): ByteArray {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val wrappedB64 = prefs.getString(KEY_WRAPPED_PASSPHRASE, null)
         val ivB64 = prefs.getString(KEY_WRAPPED_IV, null)
@@ -97,14 +145,14 @@ internal object DatabasePassphraseManager {
         if (hasPrimarySlot || hasBackupSlot) {
             var lastError: Throwable? = null
             if (!wrappedB64.isNullOrBlank() && !ivB64.isNullOrBlank()) {
-                val primaryResult = unwrapSlot(wrappedB64, ivB64, backend)
+                val primaryResult = unwrapSlotBytes(wrappedB64, ivB64, backend)
                 if (primaryResult.isSuccess) {
                     return primaryResult.getOrThrow()
                 }
                 lastError = primaryResult.exceptionOrNull()
             }
             if (!prevWrappedB64.isNullOrBlank() && !prevIvB64.isNullOrBlank()) {
-                val backupResult = unwrapSlot(prevWrappedB64, prevIvB64, backend)
+                val backupResult = unwrapSlotBytes(prevWrappedB64, prevIvB64, backend)
                 if (backupResult.isSuccess) {
                     return backupResult.getOrThrow()
                 }
@@ -125,10 +173,12 @@ internal object DatabasePassphraseManager {
         }
 
         val rawBytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
-        val hex = rawBytes.joinToString("") { "%02x".format(it) }
-        rawBytes.fill(0)
+        val hexBytes = try {
+            encodeLowercaseHexUtf8(rawBytes)
+        } finally {
+            rawBytes.fill(0)
+        }
 
-        val hexBytes = hex.toByteArray(Charsets.UTF_8)
         try {
             val masterKey = backend.getOrCreateMasterKey()
             val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
@@ -147,14 +197,31 @@ internal object DatabasePassphraseManager {
             if (!committed) {
                 throw DatabaseKeyUnwrapException("無法同步保存新建立的資料庫加密金鑰")
             }
+            return hexBytes
         } catch (e: DatabaseKeyUnwrapException) {
+            hexBytes.fill(0)
             throw e
         } catch (e: Throwable) {
-            throw DatabaseKeyUnwrapException("建立資料庫加密金鑰失敗：${e.message}", e)
-        } finally {
             hexBytes.fill(0)
+            throw DatabaseKeyUnwrapException("建立資料庫加密金鑰失敗：${e.message}", e)
         }
-        return hex
+    }
+
+    /**
+     * 僅供既有單元測試驗證往返一致性使用；正式路徑統一呼叫 [getOrCreatePassphraseUtf8Bytes]。
+     */
+    @Synchronized
+    internal fun getOrCreatePassphraseHex(
+        context: Context,
+        existingEncryptedDbPresent: Boolean,
+        backend: KeyMaterialBackend
+    ): String {
+        val bytes = getOrCreatePassphraseUtf8Bytes(context, existingEncryptedDbPresent, backend)
+        return try {
+            String(bytes, Charsets.US_ASCII)
+        } finally {
+            bytes.fill(0)
+        }
     }
 
     /**
@@ -178,11 +245,11 @@ internal object DatabasePassphraseManager {
         }
     }
 
-    private fun unwrapSlot(
+    private fun unwrapSlotBytes(
         wrappedB64: String,
         ivB64: String,
         backend: KeyMaterialBackend
-    ): Result<String> = runCatching {
+    ): Result<ByteArray> = runCatching {
         val masterKey = backend.getExistingMasterKey()
             ?: throw IllegalStateException("Android Keystore 找不到對應主金鑰 ($MASTER_KEY_ALIAS)")
         val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
@@ -190,14 +257,30 @@ internal object DatabasePassphraseManager {
         val wrapped = Base64.decode(wrappedB64, Base64.NO_WRAP)
         cipher.init(Cipher.DECRYPT_MODE, masterKey, GCMParameterSpec(GCM_TAG_BITS, iv))
         val plainBytes = cipher.doFinal(wrapped)
-        try {
-            val hex = String(plainBytes, Charsets.UTF_8)
-            require(hex.length == 64 && hex.all { it in '0'..'9' || it in 'a'..'f' }) {
-                "解包後的資料庫金鑰格式異常"
-            }
-            hex
-        } finally {
+        if (!isValidHexPassphraseBytes(plainBytes)) {
             plainBytes.fill(0)
+            throw IllegalArgumentException("解包後的資料庫金鑰格式異常")
         }
+        plainBytes
+    }
+
+    internal fun encodeLowercaseHexUtf8(rawBytes: ByteArray): ByteArray {
+        val out = ByteArray(rawBytes.size * 2)
+        for (i in rawBytes.indices) {
+            val unsigned = rawBytes[i].toInt() and 0xFF
+            out[i * 2] = HEX_ASCII_BYTES[unsigned ushr 4]
+            out[i * 2 + 1] = HEX_ASCII_BYTES[unsigned and 0x0F]
+        }
+        return out
+    }
+
+    internal fun isValidHexPassphraseBytes(bytes: ByteArray): Boolean {
+        if (bytes.size != 64) return false
+        for (b in bytes) {
+            val isDigit = b in '0'.code.toByte()..'9'.code.toByte()
+            val isLowerHex = b in 'a'.code.toByte()..'f'.code.toByte()
+            if (!isDigit && !isLowerHex) return false
+        }
+        return true
     }
 }

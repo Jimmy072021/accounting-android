@@ -41,7 +41,8 @@ data class SettingsUiState(
     val darkThemeMode: String = AppSecurityPreferences.DARK_MODE_SYSTEM,
     val screenPrivacyEnabled: Boolean = false,
     val appLockEnabled: Boolean = false,
-    val widgetHideAmountsEnabled: Boolean = false,
+    val appLockAllowWeakBiometricEnabled: Boolean = false,
+    val widgetHideAmountsEnabled: Boolean = true,
     val backgroundSyncEnabled: Boolean = true,
     val navBarAutoHideOption: NavBarAutoHideOption = NavBarAutoHideOption.DEFAULT,
     val stockOcrBetaEnabled: Boolean = false,
@@ -108,15 +109,17 @@ class SettingsViewModel(
 
     private val prefsFlow = combine(
         primaryPrefsFlow,
+        appContainer.appLockAllowWeakBiometricEnabled,
         appContainer.backgroundSyncEnabled,
         appContainer.navBarAutoHideOption,
         appContainer.stockOcrBetaEnabled
-    ) { primary, backgroundSync, navBarAutoHide, stockOcrBeta ->
+    ) { primary, allowWeakBiometric, backgroundSync, navBarAutoHide, stockOcrBeta ->
         SettingsPrefsSnapshot(
             selectedTheme = primary.selectedTheme,
             darkThemeMode = primary.darkThemeMode,
             screenPrivacyEnabled = primary.screenPrivacyEnabled,
             appLockEnabled = primary.appLockEnabled,
+            appLockAllowWeakBiometricEnabled = allowWeakBiometric,
             widgetHideAmountsEnabled = primary.widgetHideAmountsEnabled,
             backgroundSyncEnabled = backgroundSync,
             navBarAutoHideOption = navBarAutoHide,
@@ -135,6 +138,7 @@ class SettingsViewModel(
             darkThemeMode = prefs.darkThemeMode,
             screenPrivacyEnabled = prefs.screenPrivacyEnabled,
             appLockEnabled = prefs.appLockEnabled,
+            appLockAllowWeakBiometricEnabled = prefs.appLockAllowWeakBiometricEnabled,
             widgetHideAmountsEnabled = prefs.widgetHideAmountsEnabled,
             backgroundSyncEnabled = prefs.backgroundSyncEnabled,
             navBarAutoHideOption = prefs.navBarAutoHideOption,
@@ -153,6 +157,7 @@ class SettingsViewModel(
             darkThemeMode = appContainer.darkThemeMode.value,
             screenPrivacyEnabled = appContainer.screenPrivacyEnabled.value,
             appLockEnabled = appContainer.appLockEnabled.value,
+            appLockAllowWeakBiometricEnabled = appContainer.appLockAllowWeakBiometricEnabled.value,
             widgetHideAmountsEnabled = appContainer.widgetHideAmountsEnabled.value,
             backgroundSyncEnabled = appContainer.backgroundSyncEnabled.value,
             navBarAutoHideOption = appContainer.navBarAutoHideOption.value,
@@ -190,6 +195,15 @@ class SettingsViewModel(
             "已開啟 App 生物辨識／裝置密碼鎖"
         } else {
             "已關閉 App 生物辨識鎖"
+        }
+    }
+
+    fun setAppLockAllowWeakBiometricEnabled(enabled: Boolean) {
+        appContainer.setAppLockAllowWeakBiometricEnabled(enabled)
+        feedbackMessageFlow.value = if (enabled) {
+            "已允許使用 2D 臉部辨識解鎖 App（較低安全性，僅限前景解鎖）"
+        } else {
+            "已恢復強生物辨識（BIOMETRIC_STRONG + CryptoObject）與裝置密碼嚴格模式"
         }
     }
 
@@ -435,6 +449,7 @@ class SettingsViewModel(
         val darkThemeMode: String,
         val screenPrivacyEnabled: Boolean,
         val appLockEnabled: Boolean,
+        val appLockAllowWeakBiometricEnabled: Boolean,
         val widgetHideAmountsEnabled: Boolean,
         val backgroundSyncEnabled: Boolean,
         val navBarAutoHideOption: NavBarAutoHideOption,
