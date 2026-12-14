@@ -4,6 +4,9 @@ import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.accounting.AppContainer
+import com.example.accounting.data.backup.AutoBackupFrequency
+import com.example.accounting.data.backup.AutoBackupPreferences
+import com.example.accounting.data.backup.AutoBackupRetention
 import com.example.accounting.data.local.AccountingDatabase
 import com.example.accounting.security.AppSecurityPreferences
 import com.example.accounting.widget.WidgetTheme
@@ -114,5 +117,26 @@ class SettingsViewModelTest {
         } else {
             assertFalse(viewModel.uiState.value.stockOcrBetaEnabled)
         }
+
+        // 方案一自動加密備份：預設關閉、頻率與保留份數可持久化、未選資料夾前不得開啟
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        AutoBackupPreferences.clearFolder(app)
+        viewModel.refreshAutoBackupState()
+        assertFalse(viewModel.autoBackupUiState.value.config.enabled)
+
+        viewModel.setAutoBackupFrequency(AutoBackupFrequency.WEEKLY)
+        val freqState = withTimeout(5_000L) {
+            viewModel.autoBackupUiState.first { it.config.frequency == AutoBackupFrequency.WEEKLY }
+        }
+        assertEquals(AutoBackupFrequency.WEEKLY, freqState.config.frequency)
+
+        viewModel.setAutoBackupRetention(AutoBackupRetention.FOURTEEN)
+        val retState = withTimeout(5_000L) {
+            viewModel.autoBackupUiState.first { it.config.retention == AutoBackupRetention.FOURTEEN }
+        }
+        assertEquals(AutoBackupRetention.FOURTEEN, retState.config.retention)
+
+        viewModel.setAutoBackupEnabled(true)
+        assertFalse("尚未選取資料夾前不可啟用自動備份", viewModel.autoBackupUiState.value.config.enabled)
     }
 }

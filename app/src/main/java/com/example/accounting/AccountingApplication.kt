@@ -1,7 +1,13 @@
 package com.example.accounting
 
 import android.app.Application
+import android.net.Uri
 import androidx.core.content.edit
+import com.example.accounting.data.backup.AutoBackupConfig
+import com.example.accounting.data.backup.AutoBackupFrequency
+import com.example.accounting.data.backup.AutoBackupPreferences
+import com.example.accounting.data.backup.AutoBackupRetention
+import com.example.accounting.data.backup.SafAutoBackupStorage
 import com.example.accounting.data.local.AccountingDatabase
 import com.example.accounting.data.remote.CardPresetSyncManager
 import com.example.accounting.data.remote.RewardExclusionRuleManager
@@ -12,6 +18,10 @@ import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.domain.util.runCatchingCancellable
 import com.example.accounting.notification.AppUpdateNotifier
 import com.example.accounting.notification.AppUpdateScheduler
+import com.example.accounting.notification.AutoBackupExecutor
+import com.example.accounting.notification.AutoBackupNotifier
+import com.example.accounting.notification.AutoBackupOutcome
+import com.example.accounting.notification.AutoBackupScheduler
 import com.example.accounting.notification.BackgroundSyncScheduler
 import com.example.accounting.notification.DailyReminderNotifier
 import com.example.accounting.notification.DailyReminderScheduler
@@ -19,6 +29,7 @@ import com.example.accounting.notification.RecurringExpenseScheduler
 import com.example.accounting.notification.StockPnlNotifier
 import com.example.accounting.notification.StockPnlScheduler
 import com.example.accounting.security.AppSecurityPreferences
+import com.example.accounting.security.AutoBackupPasswordVault
 import com.example.accounting.security.DatabaseKeyUnwrapException
 import com.example.accounting.security.NavBarAutoHideOption
 import com.example.accounting.security.PreRestoreSnapshotStore
@@ -58,7 +69,10 @@ class AppContainer(
 
     val repository: AccountingRepository = AccountingRepository(
         database = database,
-        onTransactionsChanged = { ExpenseWidgetProvider.requestUpdate(application) },
+        onTransactionsChanged = {
+            AutoBackupPreferences.markDataMutated(application)
+            ExpenseWidgetProvider.requestUpdate(application)
+        },
         savePreRestoreSnapshot = { json -> savePreRestoreSnapshotToInternalStorage(json) },
         clearPreRestoreSnapshots = { clearPreRestoreSnapshotsFromInternalStorage() },
         stockValuationConfigProvider = { _stockValuationConfig.value }
@@ -101,6 +115,12 @@ class AppContainer(
             AppSecurityPreferences.isStockOcrBetaEnabled(application)
     )
     val stockOcrBetaEnabled: StateFlow<Boolean> = _stockOcrBetaEnabled.asStateFlow()
+
+    private val _autoBackupConfig = MutableStateFlow(AutoBackupPreferences.getConfig(application))
+    val autoBackupConfig: StateFlow<AutoBackupConfig> = _autoBackupConfig.asStateFlow()
+
+    private val _hasAutoBackupPassword = MutableStateFlow(AutoBackupPasswordVault.hasPassword(application))
+    val hasAutoBackupPassword: StateFlow<Boolean> = _hasAutoBackupPassword.asStateFlow()
 
     private val _globalNotice = MutableStateFlow<String?>(null)
     val globalNotice: StateFlow<String?> = _globalNotice.asStateFlow()
@@ -231,6 +251,86 @@ class AppContainer(
                 PreRestoreSnapshotStore.deleteSnapshot(application, fileName)
             }.getOrDefault(false)
         }
+
+    fun refreshAutoBackupState() {
+        _autoBackupConfig.value = AutoBackupPreferences.getConfig(application)
+        _hasAutoBackupPassword.value = AutoBackupPasswordVault.hasPassword(application)
+    }
+
+    fun saveAutoBackupFolder(treeUri: Uri): Result<String> {
+        val current = AutoBackupPreferences.getConfig(application)
+        val permResult = SafAutoBackupStorage.takePersistableReadWritePermission(
+            context = application,
+            treeUri = treeUri,
+            previousTreeUriString = current.treeUriString
+        )
+        if (permResult.isFailure) {
+            return Result.failure(permResult.exceptionOrNull() ?: SecurityException("無法取得資料夾存取權限"))
+        }
+        val displayName = SafAutoBackupStorage.resolveFolderDisplayName(application, treeUri)
+        AutoBackupPreferences.saveFolder(application, treeUri.toString(), displayName)
+        refreshAutoBackupState()
+        if (AutoBackupPreferences.getConfig(application).enabled) {
+            AutoBackupScheduler.rescheduleIfEnabled(application, replaceExisting = true)
+        }
+        return Result.success(displayName)
+    }
+
+    fun saveAutoBackupPassword(password: CharArray): Result<Unit> {
+        val res = AutoBackupPasswordVault.savePassword(application, password)
+        refreshAutoBackupState()
+        return res
+    }
+
+    fun clearAutoBackupPasswordAndDisable() {
+        AutoBackupPasswordVault.clearPassword(application)
+        AutoBackupPreferences.setEnabled(application, false)
+        AutoBackupScheduler.cancel(application)
+        refreshAutoBackupState()
+    }
+
+    fun setAutoBackupEnabled(enabled: Boolean): Result<Unit> {
+        if (enabled) {
+            val cfg = AutoBackupPreferences.getConfig(application)
+            if (!cfg.hasFolder) {
+                return Result.failure(IllegalStateException("請先選擇自動備份資料夾"))
+            }
+            if (!AutoBackupPasswordVault.hasPassword(application)) {
+                return Result.failure(IllegalStateException("請先設定自動備份加密密碼"))
+            }
+        }
+        AutoBackupPreferences.setEnabled(application, enabled)
+        if (enabled) {
+            AutoBackupScheduler.rescheduleIfEnabled(application, replaceExisting = true)
+        } else {
+            AutoBackupScheduler.cancel(application)
+        }
+        refreshAutoBackupState()
+        return Result.success(Unit)
+    }
+
+    fun setAutoBackupFrequency(frequency: AutoBackupFrequency) {
+        AutoBackupPreferences.setFrequency(application, frequency)
+        refreshAutoBackupState()
+        if (AutoBackupPreferences.getConfig(application).enabled) {
+            AutoBackupScheduler.rescheduleIfEnabled(application, replaceExisting = true)
+        }
+    }
+
+    fun setAutoBackupRetention(retention: AutoBackupRetention) {
+        AutoBackupPreferences.setRetention(application, retention)
+        refreshAutoBackupState()
+    }
+
+    suspend fun runAutoBackupNow(): AutoBackupOutcome = withContext(Dispatchers.IO) {
+        val outcome = AutoBackupExecutor.runBackup(
+            context = application,
+            buildFullBackupJson = { repository.buildFullBackupJson() },
+            force = true
+        )
+        refreshAutoBackupState()
+        outcome
+    }
 
     /**
      * P1：還原覆寫前先以 Keystore AES-256-GCM + GZIP 加密存至 `noBackupFilesDir`（不進入雲端備份），
@@ -441,6 +541,8 @@ class AccountingApplication : Application() {
                 AppUpdateScheduler.rescheduleIfEnabled(this@AccountingApplication)
                 RecurringExpenseScheduler.ensureScheduled(this@AccountingApplication)
                 BackgroundSyncScheduler.ensureScheduled(this@AccountingApplication)
+                AutoBackupNotifier.ensureChannel(this@AccountingApplication)
+                AutoBackupScheduler.rescheduleIfEnabled(this@AccountingApplication)
                 ExpenseWidgetProvider.scheduleMidnightRefreshIfNeeded(this@AccountingApplication)
             }
 

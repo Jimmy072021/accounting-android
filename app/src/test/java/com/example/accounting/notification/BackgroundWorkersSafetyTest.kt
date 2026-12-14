@@ -6,6 +6,7 @@ import androidx.work.ListenableWorker
 import androidx.work.WorkerParameters
 import androidx.work.testing.TestListenableWorkerBuilder
 import com.example.accounting.AccountingApplication
+import com.example.accounting.data.backup.AutoBackupPreferences
 import com.example.accounting.data.local.DatabaseEncryptionHelper
 import com.example.accounting.security.AppSecurityPreferences
 import com.example.accounting.security.DatabaseKeyUnwrapException
@@ -73,10 +74,28 @@ class BackgroundWorkersSafetyTest {
                 StockPnlReportWorker(ctx, params)
             }.doWork()
             assertEquals(ListenableWorker.Result.retry(), pnlResult)
+
+            // 4. AutoBackupWorker（開啟自動加密備份下亦須安全回傳 retry 而非崩潰）
+            AutoBackupPreferences.setEnabled(app, true)
+            val autoBackupResult = buildWorker(app) { ctx, params ->
+                AutoBackupWorker(ctx, params)
+            }.doWork()
+            assertEquals(ListenableWorker.Result.retry(), autoBackupResult)
         } finally {
             errorField.set(app, originalError)
             StockPnlReminderPreferences.saveConfig(app, StockPnlReminderConfig(enabled = false, hour = 13, minute = 30))
+            AutoBackupPreferences.setEnabled(app, false)
         }
+    }
+
+    @Test
+    fun autoBackupWorker_returnsSuccessImmediatelyWhenDisabledByUser() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<AccountingApplication>()
+        AutoBackupPreferences.setEnabled(app, false)
+        val result = buildWorker(app) { ctx, params ->
+            AutoBackupWorker(ctx, params)
+        }.doWork()
+        assertEquals("關閉自動備份時應立即成功結束", ListenableWorker.Result.success(), result)
     }
 
     @Test

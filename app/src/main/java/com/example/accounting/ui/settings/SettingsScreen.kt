@@ -84,6 +84,7 @@ fun SettingsScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val backupState by viewModel.backupTransferState.collectAsStateWithLifecycle()
     val preRestoreSnapshots by viewModel.preRestoreSnapshots.collectAsStateWithLifecycle()
+    val autoBackupState by viewModel.autoBackupUiState.collectAsStateWithLifecycle()
     val ext = AccountingTheme.extendedColors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -96,6 +97,8 @@ fun SettingsScreen(
     var resetConfirmInput by remember { mutableStateOf("") }
     var showBackupExportOptionDialog by remember { mutableStateOf(false) }
     var showPreRestoreSnapshotsDialog by remember { mutableStateOf(false) }
+    var showAutoBackupPasswordDialog by remember { mutableStateOf(false) }
+    var pendingEnableAutoBackupAfterSetup by remember { mutableStateOf(false) }
     var biometricVaultAvailable by remember { mutableStateOf(BiometricBackupVault.canUseBiometricVault(context)) }
     var hasSavedBiometricPassword by remember { mutableStateOf(BiometricBackupVault.hasSavedPassword(context)) }
     var activeLegalDialog by remember { mutableStateOf<String?>(null) }
@@ -193,6 +196,27 @@ fun SettingsScreen(
         contract = ActivityResultContracts.CreateDocument("text/csv")
     ) { uri ->
         viewModel.exportCsvToUri(context.contentResolver, uri)
+    }
+
+    val autoBackupFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        val shouldAutoEnable = pendingEnableAutoBackupAfterSetup
+        val saved = viewModel.onAutoBackupFolderSelected(
+            treeUri = treeUri,
+            autoEnableIfReady = shouldAutoEnable
+        )
+        if (!saved) {
+            pendingEnableAutoBackupAfterSetup = false
+        } else if (shouldAutoEnable && !viewModel.autoBackupUiState.value.hasPassword) {
+            showAutoBackupPasswordDialog = true
+        } else {
+            pendingEnableAutoBackupAfterSetup = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshAutoBackupState()
     }
 
     LaunchedEffect(uiState.feedbackMessage) {
@@ -611,6 +635,40 @@ fun SettingsScreen(
                 )
             }
 
+            // 區塊 2.5：方案一 — SAF 指定資料夾自動加密備份
+            item(key = "auto_backup_settings") {
+                AutoBackupSettingsCard(
+                    state = autoBackupState,
+                    onToggleEnabled = { turnOn ->
+                        if (!turnOn) {
+                            pendingEnableAutoBackupAfterSetup = false
+                            viewModel.setAutoBackupEnabled(false)
+                        } else if (!autoBackupState.config.hasFolder) {
+                            pendingEnableAutoBackupAfterSetup = true
+                            viewModel.markExternalPickerLaunched()
+                            autoBackupFolderLauncher.launch(null)
+                        } else if (!autoBackupState.hasPassword) {
+                            pendingEnableAutoBackupAfterSetup = true
+                            showAutoBackupPasswordDialog = true
+                        } else {
+                            viewModel.setAutoBackupEnabled(true)
+                        }
+                    },
+                    onPickFolder = {
+                        pendingEnableAutoBackupAfterSetup = false
+                        viewModel.markExternalPickerLaunched()
+                        autoBackupFolderLauncher.launch(null)
+                    },
+                    onConfigurePassword = {
+                        pendingEnableAutoBackupAfterSetup = false
+                        showAutoBackupPasswordDialog = true
+                    },
+                    onSelectFrequency = viewModel::setAutoBackupFrequency,
+                    onSelectRetention = viewModel::setAutoBackupRetention,
+                    onRunBackupNow = viewModel::runAutoBackupNow
+                )
+            }
+
             // 區塊 3：隱私、安全與免責條款
             item(key = "security_and_legal") {
                 SecurityAndLegalCard(
@@ -869,6 +927,31 @@ fun SettingsScreen(
                 viewModel.deletePreRestoreSnapshot(info.fileName)
             },
             onDismiss = { showPreRestoreSnapshotsDialog = false }
+        )
+    }
+
+    if (showAutoBackupPasswordDialog) {
+        AutoBackupPasswordDialog(
+            hasExistingPassword = autoBackupState.hasPassword,
+            onDismiss = {
+                showAutoBackupPasswordDialog = false
+                pendingEnableAutoBackupAfterSetup = false
+            },
+            onSavePassword = { pwd ->
+                val saved = viewModel.saveAutoBackupPassword(
+                    password = pwd,
+                    autoEnableIfReady = pendingEnableAutoBackupAfterSetup
+                )
+                if (saved) {
+                    showAutoBackupPasswordDialog = false
+                    pendingEnableAutoBackupAfterSetup = false
+                }
+            },
+            onClearPassword = {
+                viewModel.clearAutoBackupPasswordAndDisable()
+                showAutoBackupPasswordDialog = false
+                pendingEnableAutoBackupAfterSetup = false
+            }
         )
     }
 

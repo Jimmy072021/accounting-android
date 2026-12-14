@@ -198,6 +198,9 @@ cd accounting-android
 
 完整變更紀錄維護於 [`CHANGELOG.md`](CHANGELOG.md)。
 
+### `v1.1.5-beta.1`（2026-12-14，Beta 測試版）
+- **新增「自動加密備份（本機指定資料夾）」功能（SAF + WorkManager）**：使用者可於設定頁授權指定本機資料夾並設定 ≥ 10 碼自動備份密碼，由背景排程定期（每天／每週，帳本無異動時自動略過）產出標準 `v2`（AES-256-GCM + GZIP + AAD）強制加密備份檔，並自動輪替保留最新 7／14／30 份（嚴格過濾檔名不影響資料夾中其他檔案）；支援一鍵立即備份、連續失敗隱私提醒，且完全離線、零新增第三方依賴（`gms`／`foss` 雙版通用，可自行搭配 Syncthing／Nextcloud 等同步工具達成跨裝置異地備份）；單元測試擴充至 **170 項**。
+
 ### `v1.1.4`（2026-12-14，穩定版）
 - **每日股票損益通知：僅持台股時六日自動免打擾**：於 [`StockPnlReportWorker.kt`](app/src/main/java/com/example/accounting/notification/StockPnlReportWorker.kt) 新增 `StockPnlNotificationPolicy`，若目前持股全為台股（`TWD` 或 `.TW` / `.TWO`），台北時間週六、週日休市期間不發送通知亦不查價（持有美股／海外股者週末仍照常通知；設定頁手動測試通知不受限制），並於資料庫讀取暫時失敗時改以 `Result.retry()` 避免誤判。
 - **App 鎖預設 `BIOMETRIC_STRONG + CryptoObject` 強生物辨識與選配 2D 臉部辨識開關**：[`AppLockHelper.kt`](app/src/main/java/com/example/accounting/security/AppLockHelper.kt) 預設透過 Android Keystore `CryptoObject` 驗證每次解鎖（強化改用裝置密碼與 OEM HAL 容錯防競態），僅支援 Class 2 臉部辨識的裝置可於設定頁確認風險後主動開啟「允許 2D 臉部辨識（較低安全性）」；鎖定畫面文案與圖示同步隨設定動態切換。

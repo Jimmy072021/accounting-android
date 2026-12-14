@@ -2,6 +2,16 @@
 
 本專案依循 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/) 格式與 [語意化版本（SemVer）](https://semver.org/lang/zh-TW/) 紀錄變更。
 
+## [1.1.5-beta.1] - 2026-12-14
+
+### Added
+- **SAF 指定資料夾自動加密備份（方案一，零網路依賴、雙變體通用）**：
+  - 新增 [`AutoBackupPasswordVault.kt`](app/src/main/java/com/example/accounting/security/AutoBackupPasswordVault.kt)：以獨立 Android Keystore AES-256-GCM 金鑰（與 [`BiometricBackupVault`](app/src/main/java/com/example/accounting/security/BiometricBackupVault.kt) 及資料庫主金鑰完全隔離）安全封裝自動備份密碼，背景加密完成後即時清零記憶體陣列，產出與手動還原 100% 相容之標準 `v2`（AES-256-GCM + GZIP + AAD）加密備份檔。
+  - 新增 [`AutoBackupPreferences.kt`](app/src/main/java/com/example/accounting/data/backup/AutoBackupPreferences.kt) 與 [`SafAutoBackupStorage.kt`](app/src/main/java/com/example/accounting/data/backup/SafAutoBackupStorage.kt)：透過 Android Framework `DocumentsContract`（`OPEN_DOCUMENT_TREE`）寫入使用者授權的本機資料夾，支援頻率切換（每天／每週）、舊檔輪替（保留 7／14／30 份，嚴格檔名過濾絕不誤刪其他檔案）、寫入失敗自動清理半成品，以及帳本異動偵測（無異動時自動略過重複備份）。
+  - 新增 [`AutoBackupWorker.kt`](app/src/main/java/com/example/accounting/notification/AutoBackupWorker.kt)：於電量正常時透過 `WorkManager` 執行背景加密備份（遵守 R-01 資料庫金鑰未就緒退避原則、開機與更新後自動恢復排程），僅於連續失敗 2 次以上發送隱私提醒通知。
+  - 新增 [`SettingsAutoBackupComponents.kt`](app/src/main/java/com/example/accounting/ui/settings/SettingsAutoBackupComponents.kt) 並整合至 [`SettingsScreen.kt`](app/src/main/java/com/example/accounting/ui/settings/SettingsScreen.kt) 與 [`SettingsViewModel.kt`](app/src/main/java/com/example/accounting/ui/settings/SettingsViewModel.kt)：提供「自動加密備份（本機資料夾）」卡片、首次開啟引導流程（選資料夾 → 設加密密碼 → 自動啟用）、上次備份時間／錯誤狀態顯示與「立即執行一次自動加密備份」按鈕。
+  - 新增 [`AutoBackupTest.kt`](app/src/test/java/com/example/accounting/data/backup/AutoBackupTest.kt) 並擴充 [`BackgroundWorkersSafetyTest.kt`](app/src/test/java/com/example/accounting/notification/BackgroundWorkersSafetyTest.kt) 與 [`SettingsViewModelTest.kt`](app/src/test/java/com/example/accounting/ui/settings/SettingsViewModelTest.kt)（單元測試達 **170 項**），同步更新 [`SECURITY.md`](SECURITY.md) 與 [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md)。
+
 ## [1.1.4] - 2026-12-14
 
 正式穩定版，完整彙整 `v1.1.4-beta.1` 與 `v1.1.4-beta.2` 所有安全加固、台股週末免打擾通知、台股證交稅規則引擎與供應鏈驗證更新，並於正式發布前完成下列 8 項 Beta 回歸除錯修正：

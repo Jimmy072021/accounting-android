@@ -92,6 +92,7 @@ class DailyReminderBootReceiver : BroadcastReceiver() {
                 AppUpdateScheduler.rescheduleIfEnabled(appContext)
                 RecurringExpenseScheduler.ensureScheduled(appContext)
                 BackgroundSyncScheduler.ensureScheduled(appContext)
+                AutoBackupScheduler.rescheduleIfEnabled(appContext)
                 com.example.accounting.widget.ExpenseWidgetProvider.scheduleMidnightRefreshIfNeeded(appContext)
             }
         }

@@ -5,6 +5,9 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.accounting.AppContainer
+import com.example.accounting.data.backup.AutoBackupConfig
+import com.example.accounting.data.backup.AutoBackupFrequency
+import com.example.accounting.data.backup.AutoBackupRetention
 import com.example.accounting.data.backup.BackupCrypto
 import com.example.accounting.data.backup.FullBackupSerializer
 import com.example.accounting.data.backup.FullBackupSnapshot
@@ -13,6 +16,7 @@ import com.example.accounting.data.local.entity.CategoryEntity
 import com.example.accounting.data.local.entity.SubcategoryEntity
 import com.example.accounting.domain.calculator.StockPortfolioSummary
 import com.example.accounting.domain.util.runCatchingCancellable
+import com.example.accounting.notification.AutoBackupOutcome
 import com.example.accounting.security.AppSecurityPreferences
 import com.example.accounting.security.NavBarAutoHideOption
 import com.example.accounting.security.PreRestoreSnapshotInfo
@@ -34,6 +38,12 @@ data class BackupTransferState(
     val decryptErrorMessage: String? = null,
     val isDecryptingBackup: Boolean = false,
     val pendingRestoreBackup: FullBackupSnapshot? = null
+)
+
+data class AutoBackupUiState(
+    val config: AutoBackupConfig = AutoBackupConfig(),
+    val hasPassword: Boolean = false,
+    val isRunningNow: Boolean = false
 )
 
 data class SettingsUiState(
@@ -66,6 +76,27 @@ class SettingsViewModel(
     /** D-01：本機留存的還原前安全快照清單 */
     private val _preRestoreSnapshots = MutableStateFlow<List<PreRestoreSnapshotInfo>>(emptyList())
     val preRestoreSnapshots: StateFlow<List<PreRestoreSnapshotInfo>> = _preRestoreSnapshots.asStateFlow()
+
+    private val isRunningAutoBackupNowFlow = MutableStateFlow(false)
+
+    val autoBackupUiState: StateFlow<AutoBackupUiState> = combine(
+        appContainer.autoBackupConfig,
+        appContainer.hasAutoBackupPassword,
+        isRunningAutoBackupNowFlow
+    ) { config, hasPassword, runningNow ->
+        AutoBackupUiState(
+            config = config,
+            hasPassword = hasPassword,
+            isRunningNow = runningNow
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = AutoBackupUiState(
+            config = appContainer.autoBackupConfig.value,
+            hasPassword = appContainer.hasAutoBackupPassword.value
+        )
+    )
 
     @Volatile
     private var pendingExportPasswordChars: CharArray? = null
@@ -565,6 +596,121 @@ class SettingsViewModel(
                 .onFailure {
                     feedbackMessageFlow.value = it.message ?: "還原備份失敗"
                 }
+        }
+    }
+
+    fun refreshAutoBackupState() {
+        appContainer.refreshAutoBackupState()
+    }
+
+    fun onAutoBackupFolderSelected(treeUri: Uri?, autoEnableIfReady: Boolean = false): Boolean {
+        if (treeUri == null) return false
+        val result = appContainer.saveAutoBackupFolder(treeUri)
+        return result.fold(
+            onSuccess = { folderName ->
+                if (autoEnableIfReady && appContainer.hasAutoBackupPassword.value) {
+                    appContainer.setAutoBackupEnabled(true)
+                        .onSuccess {
+                            feedbackMessageFlow.value = "已設定自動備份資料夾「$folderName」並開啟自動加密備份"
+                        }
+                        .onFailure { err ->
+                            feedbackMessageFlow.value = err.message ?: "開啟自動加密備份失敗"
+                        }
+                } else {
+                    feedbackMessageFlow.value = "已選取自動備份資料夾：$folderName"
+                }
+                true
+            },
+            onFailure = { err ->
+                feedbackMessageFlow.value = "無法授權此資料夾：${err.message ?: "請改選本機 Documents 或下載資料夾"}"
+                false
+            }
+        )
+    }
+
+    fun saveAutoBackupPassword(password: String, autoEnableIfReady: Boolean = false): Boolean {
+        val chars = password.toCharArray()
+        return try {
+            val result = appContainer.saveAutoBackupPassword(chars)
+            result.fold(
+                onSuccess = {
+                    if (autoEnableIfReady && appContainer.autoBackupConfig.value.hasFolder) {
+                        appContainer.setAutoBackupEnabled(true)
+                            .onSuccess {
+                                feedbackMessageFlow.value = "已儲存自動備份密碼並開啟自動加密備份"
+                            }
+                            .onFailure { err ->
+                                feedbackMessageFlow.value = err.message ?: "開啟自動加密備份失敗"
+                            }
+                    } else {
+                        feedbackMessageFlow.value = "已儲存自動備份加密密碼（AES-256-GCM v2）"
+                    }
+                    true
+                },
+                onFailure = { err ->
+                    feedbackMessageFlow.value = err.message ?: "儲存自動備份密碼失敗"
+                    false
+                }
+            )
+        } finally {
+            chars.fill('\u0000')
+        }
+    }
+
+    fun clearAutoBackupPasswordAndDisable() {
+        appContainer.clearAutoBackupPasswordAndDisable()
+        feedbackMessageFlow.value = "已清除自動備份密碼並停用自動備份（既有的備份檔案仍可用原密碼還原）"
+    }
+
+    fun setAutoBackupEnabled(enabled: Boolean) {
+        appContainer.setAutoBackupEnabled(enabled)
+            .onSuccess {
+                val freq = appContainer.autoBackupConfig.value.frequency.label
+                feedbackMessageFlow.value = if (enabled) {
+                    "已開啟自動加密備份（${freq}自動寫入指定資料夾）"
+                } else {
+                    "已關閉自動加密備份"
+                }
+            }
+            .onFailure { err ->
+                feedbackMessageFlow.value = err.message ?: "更新自動備份狀態失敗"
+            }
+    }
+
+    fun setAutoBackupFrequency(frequency: AutoBackupFrequency) {
+        appContainer.setAutoBackupFrequency(frequency)
+        feedbackMessageFlow.value = "自動加密備份頻率已設為「${frequency.label}」"
+    }
+
+    fun setAutoBackupRetention(retention: AutoBackupRetention) {
+        appContainer.setAutoBackupRetention(retention)
+        feedbackMessageFlow.value = "自動備份舊檔輪替已設為「${retention.label}」"
+    }
+
+    fun runAutoBackupNow() {
+        if (isRunningAutoBackupNowFlow.value) return
+        viewModelScope.launch {
+            isRunningAutoBackupNowFlow.value = true
+            try {
+                when (val outcome = appContainer.runAutoBackupNow()) {
+                    is AutoBackupOutcome.Success -> {
+                        val sizeKb = ((outcome.sizeBytes + 1023L) / 1024L).coerceAtLeast(1L)
+                        val prunedNote = if (outcome.prunedCount > 0) "，並清理 ${outcome.prunedCount} 份舊檔" else ""
+                        feedbackMessageFlow.value = "自動加密備份完成：${outcome.fileName}（約 $sizeKb KB$prunedNote）"
+                    }
+                    is AutoBackupOutcome.SkippedNoChanges -> {
+                        feedbackMessageFlow.value = "帳本資料與上次備份相同，無須重複備份"
+                    }
+                    is AutoBackupOutcome.SkippedDisabled -> {
+                        feedbackMessageFlow.value = "自動加密備份目前未啟用"
+                    }
+                    is AutoBackupOutcome.Failed -> {
+                        feedbackMessageFlow.value = "自動備份失敗：${outcome.message}"
+                    }
+                }
+            } finally {
+                isRunningAutoBackupNowFlow.value = false
+            }
         }
     }
 
