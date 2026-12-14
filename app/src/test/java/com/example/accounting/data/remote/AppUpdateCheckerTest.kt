@@ -111,4 +111,69 @@ class AppUpdateCheckerTest {
             release.preferredDownloadUrl
         )
     }
+
+    @Test
+    fun `semantic version comparison follows SemVer prerelease precedence`() {
+        // beta / rc 版本應可升級至同版號正式版
+        assertTrue(AppUpdateChecker.isNewerVersion("1.1.4-beta.2", "1.1.4"))
+        assertTrue(AppUpdateChecker.isNewerVersion("1.1.4-rc.1", "v1.1.4"))
+        assertTrue(AppUpdateChecker.isNewerVersion("1.1.4-beta.1", "1.1.4-beta.2"))
+        assertTrue(AppUpdateChecker.isNewerVersion("1.1.4-beta.2", "1.1.4-beta.10"))
+        assertTrue(AppUpdateChecker.isNewerVersion("1.1.4-beta.2", "1.1.4-rc.1"))
+        assertTrue(AppUpdateChecker.isNewerVersion("1.1.3", "1.1.4-beta.1"))
+
+        // 正式版不應被同版號預發版視為舊版
+        assertFalse(AppUpdateChecker.isNewerVersion("1.1.4", "1.1.4-beta.2"))
+        assertFalse(AppUpdateChecker.isNewerVersion("1.1.4", "1.1.4-rc.1"))
+        assertFalse(AppUpdateChecker.isNewerVersion("1.1.4-beta.2", "1.1.4-beta.2"))
+        assertFalse(AppUpdateChecker.isNewerVersion("1.1.4-beta.10", "1.1.4-beta.2"))
+    }
+
+    @Test
+    fun `parseLatestReleaseJson selects matching GMS or FOSS apk regardless of asset order`() {
+        val fossFirstJson = """
+            {
+              "tag_name": "v1.1.4",
+              "name": "v1.1.4",
+              "draft": false,
+              "prerelease": false,
+              "html_url": "https://github.com/Jimmy072021/accounting-android/releases/tag/v1.1.4",
+              "body": "正式版更新",
+              "assets": [
+                {
+                  "name": "Accounting-1.1.4-foss.apk",
+                  "browser_download_url": "https://github.com/Jimmy072021/accounting-android/releases/download/v1.1.4/Accounting-1.1.4-foss.apk"
+                },
+                {
+                  "name": "Accounting-1.1.4.apk",
+                  "browser_download_url": "https://github.com/Jimmy072021/accounting-android/releases/download/v1.1.4/Accounting-1.1.4.apk"
+                },
+                {
+                  "name": "SHA256SUMS.txt",
+                  "browser_download_url": "https://github.com/Jimmy072021/accounting-android/releases/download/v1.1.4/SHA256SUMS.txt"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val gmsRelease = AppUpdateChecker.parseLatestReleaseJson(
+            rawJson = fossFirstJson,
+            preferFossFlavor = false
+        ).getOrThrow()
+        assertEquals("Accounting-1.1.4.apk", gmsRelease.apkAssetName)
+        assertEquals(
+            "https://github.com/Jimmy072021/accounting-android/releases/download/v1.1.4/Accounting-1.1.4.apk",
+            gmsRelease.preferredDownloadUrl
+        )
+
+        val fossRelease = AppUpdateChecker.parseLatestReleaseJson(
+            rawJson = fossFirstJson,
+            preferFossFlavor = true
+        ).getOrThrow()
+        assertEquals("Accounting-1.1.4-foss.apk", fossRelease.apkAssetName)
+        assertEquals(
+            "https://github.com/Jimmy072021/accounting-android/releases/download/v1.1.4/Accounting-1.1.4-foss.apk",
+            fossRelease.preferredDownloadUrl
+        )
+    }
 }

@@ -628,6 +628,7 @@ internal fun AppLockOverlay(
     errorMessage: String?,
     showUnlockAction: Boolean,
     showMissingCredentialFallback: Boolean,
+    allowWeakBiometric: Boolean = false,
     onUnlockClick: () -> Unit,
     onDisableLockFallback: () -> Unit
 ) {
@@ -671,7 +672,9 @@ internal fun AppLockOverlay(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = stringResource(R.string.lock_subtitle),
+                text = stringResource(
+                    if (allowWeakBiometric) R.string.lock_subtitle_weak else R.string.lock_subtitle
+                ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -695,12 +698,14 @@ internal fun AppLockOverlay(
                         contentColor = Color.White
                     )
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Face,
-                        contentDescription = null,
-                        modifier = Modifier.size(19.dp)
-                    )
-                    Spacer(modifier = Modifier.size(5.dp))
+                    if (allowWeakBiometric) {
+                        Icon(
+                            imageVector = Icons.Rounded.Face,
+                            contentDescription = null,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Spacer(modifier = Modifier.size(5.dp))
+                    }
                     Icon(
                         imageVector = Icons.Rounded.Fingerprint,
                         contentDescription = null,

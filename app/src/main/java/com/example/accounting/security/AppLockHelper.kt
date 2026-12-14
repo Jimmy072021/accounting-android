@@ -232,13 +232,18 @@ object AppLockHelper {
                 super.onAuthenticationError(errorCode, errString)
                 challenge.fill(0)
                 if (errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON && allowCredentialFallback) {
-                    authenticateWithDeviceCredential(
-                        activity = activity,
-                        title = title,
-                        subtitle = "請輸入裝置螢幕鎖定密碼／PIN 解鎖",
-                        onSuccess = onSuccess,
-                        onError = onError
-                    )
+                    // 延後至下一幀再開啟裝置密碼提示，避免前一個 BiometricFragment 尚未關閉完畢導致競態失敗
+                    activity.window.decorView.post {
+                        if (!activity.isFinishing && !activity.isDestroyed) {
+                            authenticateWithDeviceCredential(
+                                activity = activity,
+                                title = title,
+                                subtitle = "請輸入裝置螢幕鎖定密碼／PIN 解鎖",
+                                onSuccess = onSuccess,
+                                onError = onError
+                            )
+                        }
+                    }
                     return
                 }
                 val isUserCancel = errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
@@ -257,8 +262,23 @@ object AppLockHelper {
             .setNegativeButtonText(if (allowCredentialFallback) "改用裝置密碼" else "取消")
             .build()
 
-        BiometricPrompt(activity, executor, callback)
-            .authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+        try {
+            BiometricPrompt(activity, executor, callback)
+                .authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+        } catch (t: Throwable) {
+            challenge.fill(0)
+            if (allowCredentialFallback) {
+                authenticateWithDeviceCredential(
+                    activity = activity,
+                    title = title,
+                    subtitle = "強生物辨識啟動異常，請輸入裝置螢幕鎖定密碼解鎖",
+                    onSuccess = onSuccess,
+                    onError = onError
+                )
+            } else {
+                onError("無法啟動強生物辨識驗證：${t.message ?: "請稍後重試"}")
+            }
+        }
     }
 
     private fun authenticateWithWeakBiometric(

@@ -47,8 +47,8 @@ android {
         applicationId = "io.github.jimmy072021.accounting"
         minSdk = 24
         targetSdk = 37
-        versionCode = 16
-        versionName = "1.1.4-beta.2"
+        versionCode = 17
+        versionName = "1.1.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

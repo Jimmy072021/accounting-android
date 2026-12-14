@@ -41,14 +41,14 @@
   - **SQLCipher 資料庫靜態加密（嚴格 Fail-Closed）**：本機 Room 資料庫（`morandi_accounting.db`）採用 SQLCipher 256-bit 全庫加密，主金鑰透過 Android Keystore AES-GCM 硬體保護；正式建置若原生加密元件載入失敗一律中止開啟，絕不靜默退回明文 SQLite，且已停用 Android 自動雲端資料庫備份。
   - **App 生物辨識／裝置密碼鎖**：預設採 **`BIOMETRIC_STRONG + Android Keystore CryptoObject`**（Class 3 指紋／硬體臉部辨識或裝置密碼）驗證每次解鎖，並於設定頁提供需確認風險的「允許 2D 臉部辨識（較低安全性）」相容開關；解鎖狀態僅存於行程記憶體，離開前景即時啟用隱私遮罩，並可獨立開關 `FLAG_SECURE` 防截圖。
   - **AES-256-GCM 加密 JSON 備份（v2 + AAD）與 CSV 匯出**：支援 10 碼以上密碼加密（PBKDF2-HMAC-SHA256 600,000 次迭代 + GCM AAD 防降級防竄改）、Android Keystore 指紋快捷加解密（A/B 雙槽安全金鑰輪換），以及還原前自動本機快照備份保護；改選明文 JSON 時需通過二次風險確認。
-  - **桌面小工具隱私遮罩**：設定頁「隱藏小工具金額」**預設開啟**，桌面小工具預設顯示 `NT$ ••••`，保護鎖屏或主畫面隱私。
+  - **桌面小工具隱私遮罩與背景同步控制**：設定頁「隱藏小工具金額」**預設開啟**（預設顯示 `NT$ ••••`），並提供「背景自動更新股價與公開規則」開關，關閉即取消 12 小時背景網路排程。
 - **台灣銀行信用卡／簽帳卡回饋引擎**
   - 內建全台灣主要發卡銀行（民營、公股、外商、純網銀、郵局）卡片回饋範本。
   - 支援百分比回饋、滿額給點、單筆／整月計算、`BigDecimal` 精確四捨五入／無條件捨去、門檻條件與點數折抵實付試算。
   - 內建 **不回饋自動排除偵測**（四大超商、全聯／大全聯、電信費、公用事業、稅費、小額支付等），並支援 HTTPS 單向同步公開規則檔（保留完整 commit SHA 釘選與 `#sha256=` 雜湊驗證）。
 - **台股與美股損益追蹤（含定期定額零股精準對齊）**
-  - 資料庫層採用 `BigDecimal` 儲存持股股數與均價（DB v16），消除二進位浮點誤差；支援逐批定期定額零股試算與手續費／證交稅（含 ETF / ETN / TDR）精算。
-  - 整合臺灣證券交易所（TWSE／OTC）與 Yahoo Finance 公開報價與即時匯率，支援未實現損益圖表與每日損益通知。
+  - 資料庫層採用 `BigDecimal` 儲存持股股數與均價（DB v16），消除二進位浮點誤差；支援逐批定期定額零股試算與具生效日期之台股證交稅規則引擎（區分一般股、被動式／主動式／槓反型債券 ETF 與法定停徵期限）。
+  - 整合臺灣證券交易所（TWSE／OTC）與 Yahoo Finance 公開報價與即時匯率，支援未實現損益圖表與每日損益通知（若僅持有台股，週六、週日休市期間自動免打擾）。
   - 設定頁另提供選配的 **實驗性截圖辨識持股（Beta，預設關閉）**，以本機離線 ML Kit 中文 OCR 解析券商截圖（註：因各家券商排版差異，不一定會成功，建議辨識後手動覆核）。
 - **柔和莫蘭迪深淺主題、無障礙體驗與桌面小工具**
   - 支援多款莫蘭迪主題與深色／淺色／跟隨系統模式，文字對比度符合 WCAG AA ≥ 4.5:1，互動元件符合 48dp 最小觸控目標與 TalkBack 語意標籤。
@@ -198,18 +198,15 @@ cd accounting-android
 
 完整變更紀錄維護於 [`CHANGELOG.md`](CHANGELOG.md)。
 
-### `v1.1.4-beta.2`（2026-12-14，Beta 測試版）
-- **App 鎖預設恢復 `BIOMETRIC_STRONG + CryptoObject` 強生物辨識並提供 opt-in 2D 臉部辨識開關（F-01）**：[`AppLockHelper.kt`](app/src/main/java/com/example/accounting/security/AppLockHelper.kt) 預設透過 Android Keystore `CryptoObject` 驗證每次解鎖（無強生物辨識時退回裝置密碼），僅支援 Class 2 2D 臉部辨識的使用者可於設定頁確認風險提示後主動開啟「允許 2D 臉部辨識（較低安全性）」。
-- **桌面小工具金額預設遮蔽與明文匯出二次確認（F-03 / F-05）**：桌面小工具預設顯示 `NT$ ••••`；備份對話框改選「明文 JSON」時強化風險警示並要求二次確認。
-- **Keystore 硬體保護層級揭露與可清零 `ByteArray` 資料庫密鑰（F-04 / F-06）**：設定頁即時顯示本機資料庫主金鑰之實際保護層級（StrongBox／TEE／軟體模擬）；SQLCipher 密鑰改以可清零 `ByteArray` 全程傳遞，避免正常開庫流程殘留不可變 `String`。
-- **Manifest 與 CI/CD 防護強化（F-07 / F-09 / F-10 / F-11）**：為開機廣播接收器補上 `RECEIVE_BOOT_COMPLETED` 權限、Release 工作流程限定僅由 `v*` 標籤觸發簽章、Debug CI 產物上傳改為手動限定並保留 1 天；單元測試擴充至 **163 項**。
-
-### `v1.1.4-beta.1`（2026-12-14，Beta 測試版）
-- **每日股票損益通知：僅持台股時六日自動免打擾**：於 [`StockPnlReportWorker.kt`](app/src/main/java/com/example/accounting/notification/StockPnlReportWorker.kt) 新增 `StockPnlNotificationPolicy`，若目前持股全為台股（`TWD` 或 `.TW` / `.TWO`），台北時間週六、週日休市期間不發送通知也不查價（持有美股／海外股者週末仍照常通知；設定頁手動測試通知不受限制）。
-- **資料庫加密強化為正式版強制條件（Fail-Closed / MASVS-STORAGE）**：所有測試覆寫與明文測試開關改以 `BuildConfig.DEBUG` 編譯期鎖定（Release 版完全移除），並於 `onOpen` 驗證磁碟檔頭不得為明文 SQLite；正式版無法取得 SQLCipher 工廠時一律中止寫入。
-- **背景定期同步新增使用者開關與完整揭露（MASVS-PRIVACY）**：設定頁安全區塊新增「背景自動更新股價與公開規則」開關，關閉即取消 12 小時 WorkManager 週期排程並不發送任何背景網路請求；同步於 [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md) 與 App 內法務條款揭露背景觸發條件、傳輸欄位與停用方式。
-- **App 解鎖與加密備份金鑰箱分層說明（MASVS-AUTH）**：明確區分 App 前景鎖（`BIOMETRIC_WEAK or DEVICE_CREDENTIAL`，Class 2+）與加密備份生物辨識快捷金鑰箱（`BIOMETRIC_STRONG + CryptoObject`，Class 3），並於 [`SECURITY.md`](SECURITY.md) 補齊正式威脅模型。
-- **台股證交稅生效日期規則引擎、供應鏈防竄改與測試擴充**：導入區分主動／被動／槓反債券 ETF 與停徵期限的 [`TaiwanStockTaxRules.kt`](app/src/main/java/com/example/accounting/domain/calculator/TaiwanStockTaxRules.kt)、啟用 Gradle SHA-256 依賴驗證（[`verification-metadata.xml`](gradle/verification-metadata.xml)）與 GitHub Build Provenance Attestation、遠端規則檔全面釘選 commit SHA + `#sha256=`，單元測試擴充至 **159 項**並新增 Compose UI 儀器化測試。
+### `v1.1.4`（2026-12-14，穩定版）
+- **每日股票損益通知：僅持台股時六日自動免打擾**：於 [`StockPnlReportWorker.kt`](app/src/main/java/com/example/accounting/notification/StockPnlReportWorker.kt) 新增 `StockPnlNotificationPolicy`，若目前持股全為台股（`TWD` 或 `.TW` / `.TWO`），台北時間週六、週日休市期間不發送通知亦不查價（持有美股／海外股者週末仍照常通知；設定頁手動測試通知不受限制），並於資料庫讀取暫時失敗時改以 `Result.retry()` 避免誤判。
+- **App 鎖預設 `BIOMETRIC_STRONG + CryptoObject` 強生物辨識與選配 2D 臉部辨識開關**：[`AppLockHelper.kt`](app/src/main/java/com/example/accounting/security/AppLockHelper.kt) 預設透過 Android Keystore `CryptoObject` 驗證每次解鎖（強化改用裝置密碼與 OEM HAL 容錯防競態），僅支援 Class 2 臉部辨識的裝置可於設定頁確認風險後主動開啟「允許 2D 臉部辨識（較低安全性）」；鎖定畫面文案與圖示同步隨設定動態切換。
+- **全面隱私與靜態加密加固（Fail-Closed）**：
+  - 所有資料庫明文測試開關以 `BuildConfig.DEBUG` 編譯期鎖定（Release 版完全移除），`onOpen` 驗證磁碟檔頭且異常不再被預熱吞錯，確保正確重置單例並進入安全恢復頁。
+  - SQLCipher 密鑰改以可清零 `ByteArray` 全程傳遞；設定頁改於背景 IO 非同步偵測並顯示本機 Keystore 主金鑰實際硬體保護層級（StrongBox／TEE／軟體模擬）。
+  - 桌面小工具「隱藏小工具金額」改為**預設開啟**；匯出備份改選「明文 JSON」時需通過二次風險確認；新增「背景自動更新股價與公開規則」開關並於隱私權政策完整揭露；開機排程接收器補齊 `RECEIVE_BOOT_COMPLETED` 權限。
+- **台股證交稅生效日期規則引擎**：新增 [`TaiwanStockTaxRules.kt`](app/src/main/java/com/example/accounting/domain/calculator/TaiwanStockTaxRules.kt) 與遠端規則同步，明確區分被動式債券 ETF（現行停徵期限至 `2026-12-31`）、主動式債券 ETF（`00*D`）與槓桿／反向型債券 ETF。
+- **更新檢查與供應鏈完整性升級**：修正 [`AppUpdateChecker.kt`](app/src/main/java/com/example/accounting/data/remote/AppUpdateChecker.kt) 支援完整 SemVer 2.0.0 預發版比對（`beta` 可正確升級至正式版）並依 GMS／FOSS 變體精準選取對應 APK；導入 Gradle SHA-256 依賴驗證（[`verification-metadata.xml`](gradle/verification-metadata.xml)）、GitHub Build Provenance Attestation、遠端規則檔全面釘選 commit SHA + `#sha256=`，以及僅限 `v*` 標籤簽章的 Release 工作流程防護；單元測試擴充至 **165 項**並補齊 Compose UI 儀器化測試。
 
 ### `v1.1.3`（2026-12-09，穩定版）
 - **App 鎖定新增支援「臉部辨識」與指紋並行解鎖**：調整 [`AppLockHelper.kt`](app/src/main/java/com/example/accounting/security/AppLockHelper.kt) 改採 `BIOMETRIC_WEAK or DEVICE_CREDENTIAL`（搭配 `setConfirmationRequired(false)`）並更新 [`AppLockAndRecoveryScreens.kt`](app/src/main/java/com/example/accounting/ui/security/AppLockAndRecoveryScreens.kt) 解鎖按鈕同時呈現指紋與臉部圖示，讓支援臉部辨識的 Android 裝置不再只限指紋解鎖（加密備份快捷金鑰 [`BiometricBackupVault.kt`](app/src/main/java/com/example/accounting/security/BiometricBackupVault.kt) 仍維持 `BIOMETRIC_STRONG + CryptoObject` 最高等級保護）。

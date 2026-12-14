@@ -65,7 +65,7 @@ class StockPnlReportWorker(
             AccountingDatabase.getInstance(appContext).stockHoldingDao()
         }.getOrElse { return Result.retry() }
 
-        val existing = runCatchingCancellable { stockDao.getAllOnce() }.getOrDefault(emptyList())
+        val existing = runCatchingCancellable { stockDao.getAllOnce() }.getOrElse { return Result.retry() }
 
         // 若僅持有台股，週六、週日休市不查價亦不發送通知
         if (StockPnlNotificationPolicy.shouldSkipNotificationForWeekend(existing)) {

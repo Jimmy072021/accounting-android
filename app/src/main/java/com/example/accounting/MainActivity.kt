@@ -168,6 +168,7 @@ class MainActivity : FragmentActivity() {
             val darkThemeMode by appContainer.darkThemeMode.collectAsStateWithLifecycle()
             val screenPrivacyEnabled by appContainer.screenPrivacyEnabled.collectAsStateWithLifecycle()
             val appLockEnabled by appContainer.appLockEnabled.collectAsStateWithLifecycle()
+            val appLockAllowWeakBiometricEnabled by appContainer.appLockAllowWeakBiometricEnabled.collectAsStateWithLifecycle()
 
             LaunchedEffect(appLockEnabled) {
                 if (!appLockEnabled) {
@@ -227,6 +228,7 @@ class MainActivity : FragmentActivity() {
                                 errorMessage = lockErrorMessage,
                                 showUnlockAction = !isAppUnlocked,
                                 showMissingCredentialFallback = isDeviceCredentialMissing,
+                                allowWeakBiometric = appLockAllowWeakBiometricEnabled,
                                 onUnlockClick = {
                                     lockErrorMessage = null
                                     triggerBiometricUnlock()
@@ -266,6 +268,7 @@ class MainActivity : FragmentActivity() {
                                     errorMessage = lockErrorMessage,
                                     showUnlockAction = true,
                                     showMissingCredentialFallback = isDeviceCredentialMissing,
+                                    allowWeakBiometric = appLockAllowWeakBiometricEnabled,
                                     onUnlockClick = {
                                         lockErrorMessage = null
                                         triggerBiometricUnlock()

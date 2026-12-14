@@ -237,11 +237,13 @@ internal object DatabasePassphraseManager {
             remove(KEY_WRAPPED_PASSPHRASE_PREV)
             remove(KEY_WRAPPED_IV_PREV)
         }
-        runCatching {
+        try {
             val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
             if (ks.containsAlias(MASTER_KEY_ALIAS)) {
                 ks.deleteEntry(MASTER_KEY_ALIAS)
             }
+        } catch (_: Throwable) {
+            // Keystore 刪除異常不應阻斷顯式重置
         }
     }
 

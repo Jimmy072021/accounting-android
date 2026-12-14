@@ -35,7 +35,8 @@
     <!-- App 鎖定畫面 -->
     <string name="cd_locked">已鎖定</string>
     <string name="lock_title">帳本已受安全鎖定</string>
-    <string name="lock_subtitle">請使用指紋、臉部辨識或裝置密碼解鎖以檢視財務資訊</string>
+    <string name="lock_subtitle">請使用指紋、強生物辨識或裝置密碼解鎖以檢視財務資訊</string>
+    <string name="lock_subtitle_weak">請使用指紋、臉部辨識或裝置密碼解鎖以檢視財務資訊</string>
     <string name="lock_unlock_button">驗證身分並解鎖</string>
     <string name="lock_disable_fallback">裝置未設螢幕鎖？點此關閉 App 鎖並進入</string>
 

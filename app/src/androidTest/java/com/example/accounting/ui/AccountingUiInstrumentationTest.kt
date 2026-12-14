@@ -39,6 +39,7 @@ class AccountingUiInstrumentationTest {
                     errorMessage = "驗證失敗，請再試一次",
                     showUnlockAction = true,
                     showMissingCredentialFallback = false,
+                    allowWeakBiometric = false,
                     onUnlockClick = { unlockClicked = true },
                     onDisableLockFallback = {}
                 )
@@ -46,8 +47,28 @@ class AccountingUiInstrumentationTest {
         }
 
         composeRule.onNodeWithText("驗證失敗，請再試一次").assertIsDisplayed()
-        composeRule.onNodeWithText("使用生物辨識或密碼解鎖").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("請使用指紋、強生物辨識或裝置密碼解鎖以檢視財務資訊").assertIsDisplayed()
+        composeRule.onNodeWithText("驗證身分並解鎖").assertIsDisplayed().performClick()
         assertTrue("點擊解鎖按鈕應觸發 onUnlockClick 回呼", unlockClicked)
+    }
+
+    @Test
+    fun appLockOverlay_showsWeakBiometricSubtitleWhenOptedIn() {
+        composeRule.setContent {
+            AccountingTheme {
+                AppLockOverlay(
+                    errorMessage = null,
+                    showUnlockAction = true,
+                    showMissingCredentialFallback = false,
+                    allowWeakBiometric = true,
+                    onUnlockClick = {},
+                    onDisableLockFallback = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("請使用指紋、臉部辨識或裝置密碼解鎖以檢視財務資訊").assertIsDisplayed()
+        composeRule.onNodeWithText("驗證身分並解鎖").assertIsDisplayed()
     }
 
     @Test

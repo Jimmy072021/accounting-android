@@ -89,7 +89,8 @@ object AppUpdateChecker {
         raw.trim().removePrefix("v").removePrefix("V").trim()
 
     /**
-     * 語意化版本比對（例：`1.0.10` > `1.0.9` > `1.0.7`）。
+     * 語意化版本比對（支援 SemVer 2.0.0 pre-release，例如：
+     * `1.1.4` > `1.1.4-rc.1` > `1.1.4-beta.2` > `1.1.4-beta.1` > `1.1.3`）。
      * 回傳 > 0 代表 [left] 較新，< 0 代表 [right] 較新，0 代表相同。
      */
     fun compareVersions(left: String, right: String): Int {
@@ -101,7 +102,14 @@ object AppUpdateChecker {
             val r = rightParts.getOrElse(i) { 0 }
             if (l != r) return l.compareTo(r)
         }
-        return 0
+        val leftPre = parsePreReleaseParts(left)
+        val rightPre = parsePreReleaseParts(right)
+        return when {
+            leftPre.isEmpty() && rightPre.isEmpty() -> 0
+            leftPre.isEmpty() -> 1   // 正式版（無 pre-release）嚴格大於任何同版本號的測試版
+            rightPre.isEmpty() -> -1
+            else -> comparePreReleaseIdentifiers(leftPre, rightPre)
+        }
     }
 
     fun isNewerVersion(currentVersion: String, latestVersion: String): Boolean =
@@ -109,12 +117,39 @@ object AppUpdateChecker {
 
     internal fun parseNumericVersionParts(raw: String): List<Int> {
         val core = normalizeVersion(raw)
-            .substringBefore('-')
             .substringBefore('+')
+            .substringBefore('-')
         if (core.isEmpty()) return listOf(0)
         return core.split('.').map { segment ->
             segment.takeWhile { it.isDigit() }.toIntOrNull() ?: 0
         }
+    }
+
+    internal fun parsePreReleaseParts(raw: String): List<String> {
+        val withoutBuild = normalizeVersion(raw).substringBefore('+')
+        val dashIdx = withoutBuild.indexOf('-')
+        if (dashIdx < 0) return emptyList()
+        val pre = withoutBuild.substring(dashIdx + 1).trim()
+        if (pre.isEmpty()) return emptyList()
+        return pre.split('.').filter { it.isNotEmpty() }
+    }
+
+    private fun comparePreReleaseIdentifiers(left: List<String>, right: List<String>): Int {
+        val minLen = minOf(left.size, right.size)
+        for (i in 0 until minLen) {
+            val l = left[i]
+            val r = right[i]
+            if (l == r) continue
+            val lNum = l.toLongOrNull()
+            val rNum = r.toLongOrNull()
+            return when {
+                lNum != null && rNum != null -> lNum.compareTo(rNum)
+                lNum != null -> -1 // SemVer 2.0.0：純數字識別段優先級低於含字母識別段
+                rNum != null -> 1
+                else -> l.compareTo(r, ignoreCase = true)
+            }
+        }
+        return left.size.compareTo(right.size)
     }
 
     fun isTrustedDownloadUrl(urlString: String?): Boolean {
@@ -124,7 +159,10 @@ object AppUpdateChecker {
         return uri.scheme.equals("https", ignoreCase = true) && host in ALLOWED_DOWNLOAD_HOSTS
     }
 
-    fun parseLatestReleaseJson(rawJson: String): Result<AppReleaseInfo> = runCatching {
+    fun parseLatestReleaseJson(
+        rawJson: String,
+        preferFossFlavor: Boolean = !com.example.accounting.data.ocr.StockScreenshotOcrEngine.isOcrAvailableInBuild
+    ): Result<AppReleaseInfo> = runCatching {
         val root = FullBackupSerializer.parseJsonObject(rawJson)
         val isDraft = (root["draft"] as? Boolean) ?: false
         val isPrerelease = (root["prerelease"] as? Boolean) ?: false
@@ -145,6 +183,7 @@ object AppUpdateChecker {
 
         var bestApkUrl: String? = null
         var bestApkName: String? = null
+        var bestScore = -1
         val assets = root["assets"] as? List<*>
         assets?.forEach { entry ->
             val asset = entry as? Map<*, *> ?: return@forEach
@@ -152,8 +191,17 @@ object AppUpdateChecker {
             val downloadUrl = (asset["browser_download_url"] as? String).orEmpty().trim()
             if (!assetName.endsWith(".apk", ignoreCase = true)) return@forEach
             if (!isTrustedDownloadUrl(downloadUrl)) return@forEach
-            val isPreferred = assetName.startsWith("Accounting-", ignoreCase = true)
-            if (bestApkUrl == null || isPreferred) {
+            val isAccountingApk = assetName.startsWith("Accounting-", ignoreCase = true)
+            val isFossAsset = assetName.contains("-foss", ignoreCase = true)
+            val flavorMatches = (isFossAsset == preferFossFlavor)
+            val score = when {
+                isAccountingApk && flavorMatches -> 3
+                flavorMatches -> 2
+                isAccountingApk -> 1
+                else -> 0
+            }
+            if (score > bestScore) {
+                bestScore = score
                 bestApkUrl = downloadUrl
                 bestApkName = assetName
             }

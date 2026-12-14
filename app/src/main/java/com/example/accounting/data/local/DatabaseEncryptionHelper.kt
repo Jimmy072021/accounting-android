@@ -165,7 +165,11 @@ internal object DatabaseEncryptionHelper {
             tempEncrypted.delete()
             throw IllegalStateException("資料庫加密升級失敗，已保留原資料避免遺失", e)
         } finally {
-            runCatching { plainDb?.close() }
+            try {
+                plainDb?.close()
+            } catch (_: Throwable) {
+                // 忽略關閉明文暫存 handle 的異常
+            }
         }
 
         if (!tempEncrypted.exists() || tempEncrypted.length() == 0L || isPlaintextSqliteFile(tempEncrypted)) {
@@ -174,8 +178,10 @@ internal object DatabaseEncryptionHelper {
         }
 
         // B3：替換前先 fsync 確保加密檔完整落盤
-        runCatching {
+        try {
             FileOutputStream(tempEncrypted, true).use { it.fd.sync() }
+        } catch (_: Throwable) {
+            // 部分虛擬檔案系統不支援 fsync，容錯略過
         }
 
         // 清除舊 WAL/SHM 並原子替換檔案

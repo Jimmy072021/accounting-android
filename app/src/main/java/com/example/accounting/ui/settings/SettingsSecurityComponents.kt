@@ -51,10 +51,13 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -509,8 +512,11 @@ internal fun SecurityAndLegalCard(
 
             Spacer(modifier = Modifier.height(8.dp))
             val context = LocalContext.current
-            val hardwareLevel = remember {
-                DatabasePassphraseManager.inspectMasterKeyHardwareLevel()
+            var hardwareLevel by remember { mutableStateOf<KeystoreHardwareLevel?>(null) }
+            LaunchedEffect(Unit) {
+                hardwareLevel = withContext(Dispatchers.IO) {
+                    DatabasePassphraseManager.inspectMasterKeyHardwareLevel()
+                }
             }
             val acceptedAtMs = remember(context) {
                 AppSecurityPreferences.getTermsAcceptedAtMillis(context)
@@ -520,12 +526,13 @@ internal fun SecurityAndLegalCard(
             } else {
                 ""
             }
+            val resolvedHardwareLevel = hardwareLevel
             Text(
-                text = "本機資料庫主金鑰保護：${hardwareLevel.displayLabel}",
+                text = "本機資料庫主金鑰保護：${resolvedHardwareLevel?.displayLabel ?: "偵測中…"}",
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = if (hardwareLevel == KeystoreHardwareLevel.SOFTWARE) FontWeight.SemiBold else FontWeight.Normal
+                    fontWeight = if (resolvedHardwareLevel == KeystoreHardwareLevel.SOFTWARE) FontWeight.SemiBold else FontWeight.Normal
                 ),
-                color = if (hardwareLevel == KeystoreHardwareLevel.SOFTWARE) {
+                color = if (resolvedHardwareLevel == KeystoreHardwareLevel.SOFTWARE) {
                     ext.expense
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant

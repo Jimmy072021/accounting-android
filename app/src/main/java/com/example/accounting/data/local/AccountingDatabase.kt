@@ -428,7 +428,11 @@ abstract class AccountingDatabase : RoomDatabase() {
          */
         @Synchronized
         internal fun closeAndResetInstance() {
-            runCatching { INSTANCE?.close() }
+            try {
+                INSTANCE?.close()
+            } catch (_: Throwable) {
+                // 關閉異常時仍須清除單例快取，避免殘留失效實例
+            }
             INSTANCE = null
         }
     }

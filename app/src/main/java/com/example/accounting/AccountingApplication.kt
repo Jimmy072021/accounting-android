@@ -48,9 +48,10 @@ class AppContainer(
     /**
      * 啟動效能最佳化：於背景 IO 執行緒預熱 SQLCipher 連線（完成 PBKDF2 金鑰衍生與開庫），
      * 讓首頁 Room Flow 訂閱時可直接命中已開啟的連線，大幅縮短冷啟動白屏與等待時間。
+     * 注意：不可吞掉開庫或 `onOpen` 驗證例外，確保損毀／明文檔頭異常能正確進入恢復畫面。
      */
     internal fun preWarmDatabase() {
-        runCatching { database.openHelper.readableDatabase }
+        database.openHelper.readableDatabase
     }
     private val _stockValuationConfig = MutableStateFlow(AppSecurityPreferences.getStockValuationConfig(application))
     val stockValuationConfig: StateFlow<StockValuationConfig> = _stockValuationConfig.asStateFlow()
@@ -339,13 +340,25 @@ class AccountingApplication : Application() {
             scheduleBackgroundJobsAndSeedDeferred()
             true
         } catch (err: DatabaseKeyUnwrapException) {
+            AccountingDatabase.closeAndResetInstance()
             databaseInitError = err
             _initState.value = AppInitState.Failed(err)
             false
         } catch (err: IllegalStateException) {
             // R-01：捕捉加密升級中斷／檔案驗證失敗等 IllegalStateException，優雅進入恢復畫面
+            AccountingDatabase.closeAndResetInstance()
             databaseInitError = err
             _initState.value = AppInitState.Failed(err)
+            false
+        } catch (err: android.database.SQLException) {
+            // 捕捉 SQLCipher 開庫失敗（例如磁碟檔毀損或金鑰與密文不符），重置單例並優雅進入恢復畫面
+            AccountingDatabase.closeAndResetInstance()
+            val wrapped = DatabaseKeyUnwrapException(
+                "無法以目前金鑰開啟加密帳本（可能資料庫檔案已損毀或系統金鑰已異動）：${err.message}",
+                err
+            )
+            databaseInitError = wrapped
+            _initState.value = AppInitState.Failed(wrapped)
             false
         }
     }

@@ -2,6 +2,20 @@
 
 本專案依循 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/) 格式與 [語意化版本（SemVer）](https://semver.org/lang/zh-TW/) 紀錄變更。
 
+## [1.1.4] - 2026-12-14
+
+正式穩定版，完整彙整 `v1.1.4-beta.1` 與 `v1.1.4-beta.2` 所有安全加固、台股週末免打擾通知、台股證交稅規則引擎與供應鏈驗證更新，並於正式發布前完成下列 8 項 Beta 回歸除錯修正：
+
+### Fixed
+- **修正測試版升級偵測（SemVer 2.0.0 Pre-release 排序）**：[`AppUpdateChecker.kt`](app/src/main/java/com/example/accounting/data/remote/AppUpdateChecker.kt) 之 `compareVersions` 完整支援預發版識別段排序（`1.1.4` > `1.1.4-rc.1` > `1.1.4-beta.2` > `1.1.4-beta.1` > `1.1.3`），確保 `beta` 測試版使用者可正常偵測並升級至同版號正式版。
+- **修正雙版本（GMS / FOSS）更新檔選取**：[`AppUpdateChecker.kt`](app/src/main/java/com/example/accounting/data/remote/AppUpdateChecker.kt) 之 `parseLatestReleaseJson` 依目前安裝變體（`StockScreenshotOcrEngine.isOcrAvailableInBuild`）精準優先下載對應之 `Accounting-<ver>.apk`（GMS）或 `Accounting-<ver>-foss.apk`（FOSS），不受 GitHub API 資產回傳順序影響。
+- **修正資料庫預熱吞錯導致異常無法進入恢復頁**：[`AccountingApplication.kt`](app/src/main/java/com/example/accounting/AccountingApplication.kt) 移除 `preWarmDatabase()` 之靜默 `runCatching`，並於 `tryInitializeContainer()` 統一捕捉 `DatabaseKeyUnwrapException`、`IllegalStateException` 與 `SQLException` 後先執行 `AccountingDatabase.closeAndResetInstance()` 再進入安全恢復頁。
+- **修正強生物辨識改用裝置密碼與 OEM HAL 啟動競態**：[`AppLockHelper.kt`](app/src/main/java/com/example/accounting/security/AppLockHelper.kt) 將 `ERROR_NEGATIVE_BUTTON` 轉呼叫裝置密碼提示延後至下一幀（`decorView.post` 搭配生命週期檢查），避免 `BiometricFragment` 關閉競態失敗，並對 `BiometricPrompt.authenticate` 加入 `try/catch` 保護與裝置密碼降級容錯。
+- **修正設定頁主執行緒查詢 Keystore 硬體層級**：[`SettingsSecurityComponents.kt`](app/src/main/java/com/example/accounting/ui/settings/SettingsSecurityComponents.kt) 將 `inspectMasterKeyHardwareLevel()` 移至 `LaunchedEffect` + `Dispatchers.IO` 非同步執行，消除設定頁首次開啟之 Binder IPC 主執行緒卡頓。
+- **修正股票損益通知資料庫暫時讀取異常誤判**：[`StockPnlReportWorker.kt`](app/src/main/java/com/example/accounting/notification/StockPnlReportWorker.kt) 讀取 `stockDao.getAllOnce()` 失敗時改回傳 `Result.retry()`，不再靜默當成空清單誤發空通知。
+- **對齊 App 鎖定畫面嚴格模式與 2D 臉部辨識模式文案與圖示**：[`AppLockAndRecoveryScreens.kt`](app/src/main/java/com/example/accounting/ui/security/AppLockAndRecoveryScreens.kt)、[`MainActivity.kt`](app/src/main/java/com/example/accounting/MainActivity.kt) 與 [`strings.xml`](app/src/main/res/values/strings.xml) 依 `appLockAllowWeakBiometricEnabled` 動態顯示嚴格模式或 2D 臉部辨識提示文案與圖示。
+- **更新自動化測試並清理編譯警告**：修正 [`AccountingUiInstrumentationTest.kt`](app/src/androidTest/java/com/example/accounting/ui/AccountingUiInstrumentationTest.kt) 解鎖按鈕與雙模式副標斷言、於 [`AppUpdateCheckerTest.kt`](app/src/test/java/com/example/accounting/data/remote/AppUpdateCheckerTest.kt) 新增 SemVer 預發版與 GMS/FOSS APK 選取回歸測試（單元測試達 **165 項**，GMS / FOSS 雙變體與 R8 Release 建置全數零警告通過）。
+
 ## [1.1.4-beta.2] - 2026-12-14
 
 ### Security
