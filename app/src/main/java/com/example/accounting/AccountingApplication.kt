@@ -122,6 +122,11 @@ class AppContainer(
     private val _hasAutoBackupPassword = MutableStateFlow(AutoBackupPasswordVault.hasPassword(application))
     val hasAutoBackupPassword: StateFlow<Boolean> = _hasAutoBackupPassword.asStateFlow()
 
+    private val _hasAutoBackupFolderPermission = MutableStateFlow(
+        checkAutoBackupFolderPermission(_autoBackupConfig.value)
+    )
+    val hasAutoBackupFolderPermission: StateFlow<Boolean> = _hasAutoBackupFolderPermission.asStateFlow()
+
     private val _globalNotice = MutableStateFlow<String?>(null)
     val globalNotice: StateFlow<String?> = _globalNotice.asStateFlow()
 
@@ -252,9 +257,18 @@ class AppContainer(
             }.getOrDefault(false)
         }
 
+    private fun checkAutoBackupFolderPermission(config: AutoBackupConfig): Boolean {
+        val rawUri = config.treeUriString ?: return false
+        return runCatching {
+            SafAutoBackupStorage.hasPersistedReadWritePermission(application, Uri.parse(rawUri))
+        }.getOrDefault(false)
+    }
+
     fun refreshAutoBackupState() {
-        _autoBackupConfig.value = AutoBackupPreferences.getConfig(application)
+        val cfg = AutoBackupPreferences.getConfig(application)
+        _autoBackupConfig.value = cfg
         _hasAutoBackupPassword.value = AutoBackupPasswordVault.hasPassword(application)
+        _hasAutoBackupFolderPermission.value = checkAutoBackupFolderPermission(cfg)
     }
 
     fun saveAutoBackupFolder(treeUri: Uri): Result<String> {

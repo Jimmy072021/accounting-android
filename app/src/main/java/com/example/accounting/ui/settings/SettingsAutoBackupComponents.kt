@@ -80,7 +80,8 @@ internal fun AutoBackupSettingsCard(
 ) {
     val ext = AccountingTheme.extendedColors
     val config = state.config
-    val isReady = config.hasFolder && state.hasPassword
+    val hasPermissionIssue = config.hasFolder && !state.hasValidFolderPermission
+    val isReady = config.hasFolder && state.hasValidFolderPermission && state.hasPassword
 
     Surface(
         shape = RoundedCornerShape(22.dp),
@@ -162,24 +163,28 @@ internal fun AutoBackupSettingsCard(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = if (config.hasFolder) {
-                                    config.folderDisplayName.ifBlank { "已授權資料夾" }
-                                } else {
-                                    "尚未選擇（建議建立專屬資料夾）"
+                                text = when {
+                                    !config.hasFolder -> "尚未選擇（請進入或新建子資料夾，例如 Documents/AccountingBackups）"
+                                    hasPermissionIssue -> "${config.folderDisplayName.ifBlank { "已選取資料夾" }}（存取權限已失效，請重新選擇）"
+                                    else -> config.folderDisplayName.ifBlank { "已授權資料夾" }
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (config.hasFolder) {
+                                color = if (config.hasFolder && !hasPermissionIssue) {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 } else {
                                     ext.expense
                                 },
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                         TextButton(onClick = onPickFolder) {
                             Text(
-                                text = if (config.hasFolder) "更換" else "選擇資料夾",
+                                text = when {
+                                    !config.hasFolder -> "選擇資料夾"
+                                    hasPermissionIssue -> "重新授權"
+                                    else -> "更換"
+                                },
                                 color = ext.sageDark,
                                 fontWeight = FontWeight.SemiBold
                             )

@@ -123,9 +123,10 @@ object AutoBackupPreferences {
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
             putString(KEY_TREE_URI, treeUriString)
             putString(KEY_FOLDER_NAME, displayName.trim())
-            // 更換資料夾後視為新目標，清除舊錯誤並要求下次排程執行至少一次備份
+            // 更換資料夾後視為新目標，清除舊錯誤與異常狀態並要求下次排程執行至少一次備份
             putLong(KEY_BACKED_UP_MUTATION_VERSION, -1L)
             putInt(KEY_CONSECUTIVE_FAILURES, 0)
+            putString(KEY_LAST_STATUS, AutoBackupLastStatus.NONE.storageKey)
             remove(KEY_LAST_ERROR)
         }
     }

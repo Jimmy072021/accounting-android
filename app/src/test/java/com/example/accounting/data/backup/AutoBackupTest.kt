@@ -85,16 +85,18 @@ class AutoBackupTest {
             AutoBackupFileEntry("u1", "accounting_full_backup_20261201.json", 100L),
             AutoBackupFileEntry("u2", "personal_notes.txt", 200L),
             AutoBackupFileEntry("u3", "photo.jpg", 300L),
-            // 本 App 自動備份檔（共 5 份，應保留最新 2 份）
+            // 本 App 自動備份檔（含新版 _enc.json、舊版 .enc.json 與 OEM 附加重複副檔名／流水號，共 6 份，應保留最新 2 份）
             AutoBackupFileEntry("b1", "accounting_auto_backup_20261201_080000.enc.json", 1000L),
-            AutoBackupFileEntry("b2", "accounting_auto_backup_20261202_080000.enc.json", 2000L),
-            AutoBackupFileEntry("b3", "accounting_auto_backup_20261203_080000.enc.json", 3000L),
+            AutoBackupFileEntry("b2", "accounting_auto_backup_20261202_080000.enc.json.json", 2000L),
+            AutoBackupFileEntry("b3", "accounting_auto_backup_20261203_080000_enc.json", 3000L),
             AutoBackupFileEntry("b4", "accounting_auto_backup_20261204_080000.enc (1).json", 4000L),
-            AutoBackupFileEntry("b5", "accounting_auto_backup_20261205_080000.enc.json", 5000L)
+            AutoBackupFileEntry("b5", "accounting_auto_backup_20261205_080000_enc.json (1)", 5000L),
+            AutoBackupFileEntry("b6", "accounting_auto_backup_20261206_080000_enc.json", 6000L)
         )
 
         val toDelete = SafAutoBackupStorage.selectFilesToPrune(entries, maxKeep = 2)
-        assertEquals(listOf("b3", "b2", "b1"), toDelete.map { it.documentId })
+        assertEquals(listOf("b4", "b3", "b2", "b1"), toDelete.map { it.documentId })
+        assertTrue(SafAutoBackupStorage.buildBackupFileName(1_765_700_000_000L).endsWith("_enc.json"))
     }
 
     @Test
@@ -202,5 +204,16 @@ class AutoBackupTest {
         assertTrue(permFail is AutoBackupOutcome.Failed && !permFail.isTransient)
         assertEquals(2, AutoBackupPreferences.getConfig(app).consecutiveFailures)
         assertEquals(AutoBackupLastStatus.ERROR, AutoBackupPreferences.getConfig(app).lastStatus)
+
+        // 重新選擇資料夾後應清除舊的 ERROR 狀態與連續失敗次數
+        AutoBackupPreferences.saveFolder(
+            app,
+            "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FNewBackups",
+            "Documents/NewBackups"
+        )
+        val refreshed = AutoBackupPreferences.getConfig(app)
+        assertEquals(AutoBackupLastStatus.NONE, refreshed.lastStatus)
+        assertEquals(0, refreshed.consecutiveFailures)
+        assertEquals(null, refreshed.lastErrorMessage)
     }
 }

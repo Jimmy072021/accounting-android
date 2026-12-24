@@ -2,6 +2,17 @@
 
 本專案依循 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/) 格式與 [語意化版本（SemVer）](https://semver.org/lang/zh-TW/) 紀錄變更。
 
+## [1.1.5] - 2026-12-25
+
+正式穩定版，將 `v1.1.5-beta.1` 之「SAF 本機指定資料夾自動加密備份」升級為正式功能，並修復 Android 模擬器 CI 之 SQLCipher 明文轉加密遷移錯誤及多項 SAF 實機相容與可靠度問題：
+
+### Fixed
+- **修復 SQLCipher 明文轉加密遷移 `ATTACH DATABASE` 靜默失敗（CI #62 / #67）**：[`DatabaseEncryptionHelper.kt`](app/src/main/java/com/example/accounting/data/local/DatabaseEncryptionHelper.kt) 開啟舊明文資料庫時改用 `SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.CREATE_IF_NECESSARY` 使 `ATTACH` 得以建立加密暫存檔，改以 `rawQuery` 執行 `PRAGMA wal_checkpoint(TRUNCATE)` 並顯式呼叫 `disableWriteAheadLogging()`，且將 `ATTACH DATABASE`、`PRAGMA encrypted.user_version` 與 `DETACH DATABASE` 由會吞錯的 `rawExecSQL` 改為 `execSQL`，完整修復真機／模擬器 `DatabaseEncryptionMigrationTest`。
+- **避免 Android SAF 附加雙副檔名與相容第三方文件供應商寫入**：[`SafAutoBackupStorage.kt`](app/src/main/java/com/example/accounting/data/backup/SafAutoBackupStorage.kt) 將新建備份檔名改為單一點號 `accounting_auto_yyyyMMdd_HHmmss_enc.json`（並於輪替正規表示式相容舊 `.enc.json`、`.json.json` 與 ` (N)` 衝突後綴），寫入串流改用 `"w"` 並具備預設 `openOutputStream(uri)` 降級容錯，同時以實際落盤顯示檔名回報狀態；[`SettingsViewModel.kt`](app/src/main/java/com/example/accounting/ui/settings/SettingsViewModel.kt) 手動 JSON / CSV 匯出亦補齊 `"wt"` → `"w"` → 預設串流容錯。
+- **防止自動備份背景排程與手動立即備份併發競態**：[`AutoBackupWorker.kt`](app/src/main/java/com/example/accounting/notification/AutoBackupWorker.kt) 為 `AutoBackupExecutor` 加入協程 `Mutex` 互斥鎖，並為 `AutoBackupScheduler` 週期任務加上 15 分鐘初始延遲（`setInitialDelay`），避免開啟開關或手動觸發時重複寫出重疊檔案。
+- **補齊所有帳本資料異動通知**：[`CategoryRepositoryHelper.kt`](app/src/main/java/com/example/accounting/data/repository/CategoryRepositoryHelper.kt)、[`RecurringExpenseRepositoryHelper.kt`](app/src/main/java/com/example/accounting/data/repository/RecurringExpenseRepositoryHelper.kt) 與 [`PaymentCardRepositoryHelper.kt`](app/src/main/java/com/example/accounting/data/repository/PaymentCardRepositoryHelper.kt) 補齊分類、固定開支與手動卡片回饋增刪改之 `onLedgerDataChanged()` 通知，避免僅修改上述資料時自動備份誤判為無異動而略過。
+- **強化 SAF 持久授權檢查與設定頁引導流程**：[`SettingsScreen.kt`](app/src/main/java/com/example/accounting/ui/settings/SettingsScreen.kt) 改用自訂 `PersistableOpenDocumentTreeContract` 顯式請求持久讀寫授權旗標並以 `rememberSaveable` 保存首次啟用引導狀態；[`AccountingApplication.kt`](app/src/main/java/com/example/accounting/AccountingApplication.kt)、[`SettingsViewModel.kt`](app/src/main/java/com/example/accounting/ui/settings/SettingsViewModel.kt) 與 [`SettingsAutoBackupComponents.kt`](app/src/main/java/com/example/accounting/ui/settings/SettingsAutoBackupComponents.kt) 主動偵測資料夾授權失效並顯示「重新授權」提示與 Android 11+ 子資料夾建議；[`AutoBackupPreferences.kt`](app/src/main/java/com/example/accounting/data/backup/AutoBackupPreferences.kt) 於重新選取資料夾時自動重置前次錯誤狀態。
+
 ## [1.1.5-beta.1] - 2026-12-14
 
 ### Added

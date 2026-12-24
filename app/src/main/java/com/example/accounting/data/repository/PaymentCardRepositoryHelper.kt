@@ -95,16 +95,19 @@ internal class PaymentCardRepositoryHelper(
             note = cleanNote,
             createdAt = createdAt
         )
-        if (id > 0L) {
+        val savedId = if (id > 0L) {
             manualRewardDao.update(entity)
             id
         } else {
             manualRewardDao.insert(entity)
         }
+        onLedgerDataChanged()
+        savedId
     }
 
     suspend fun deleteManualReward(entry: ManualRewardEntity): Result<Unit> = runCatchingCancellable {
         manualRewardDao.delete(entry)
+        onLedgerDataChanged()
     }
 
     fun observeTransactionsByCard(card: PaymentCardEntity): Flow<List<TransactionWithDetails>> =

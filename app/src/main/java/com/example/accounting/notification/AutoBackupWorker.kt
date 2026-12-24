@@ -28,6 +28,8 @@ import com.example.accounting.data.backup.BackupCrypto
 import com.example.accounting.data.backup.SafAutoBackupStorage
 import com.example.accounting.domain.util.runCatchingCancellable
 import com.example.accounting.security.AutoBackupPasswordVault
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -53,6 +55,7 @@ sealed interface AutoBackupOutcome {
 object AutoBackupExecutor {
 
     private const val FAILURE_NOTIFY_THRESHOLD = 2
+    private val backupMutex = Mutex()
 
     suspend fun runBackup(
         context: Context,
@@ -74,7 +77,7 @@ object AutoBackupExecutor {
         keyBackend: AutoBackupPasswordVault.KeyBackend? = null,
         writer: ((Uri, String, Int, Long) -> Result<AutoBackupWriteResult>)? = null,
         nowMs: Long = System.currentTimeMillis()
-    ): AutoBackupOutcome {
+    ): AutoBackupOutcome = backupMutex.withLock {
         val appContext = context.applicationContext
         val config = AutoBackupPreferences.getConfig(appContext)
         if (!force && !config.enabled) {
@@ -145,7 +148,7 @@ object AutoBackupExecutor {
             )
         }
 
-        return writeResult.fold(
+        return@withLock writeResult.fold(
             onSuccess = { result ->
                 AutoBackupPreferences.recordSuccess(
                     context = appContext,
@@ -215,6 +218,7 @@ class AutoBackupWorker(
 object AutoBackupScheduler {
 
     internal const val UNIQUE_WORK_NAME = "accounting_periodic_saf_auto_backup"
+    private const val INITIAL_DELAY_MINUTES = 15L
 
     fun rescheduleIfEnabled(context: Context, replaceExisting: Boolean = false) {
         val appContext = context.applicationContext
@@ -231,6 +235,7 @@ object AutoBackupScheduler {
             repeatInterval = config.frequency.intervalHours,
             repeatIntervalTimeUnit = TimeUnit.HOURS
         )
+            .setInitialDelay(INITIAL_DELAY_MINUTES, TimeUnit.MINUTES)
             .setConstraints(constraints)
             .build()
 

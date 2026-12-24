@@ -30,11 +30,13 @@ data class AutoBackupWriteResult(
 object SafAutoBackupStorage {
 
     private const val FILE_PREFIX = "accounting_auto_backup_"
-    private const val FILE_SUFFIX = ".enc.json"
+    // 使用單一點號副檔名，避免部分 Android ExternalStorageProvider 對 .enc.json 自動追加額外 .json
+    private const val FILE_SUFFIX = "_enc.json"
     private const val MIME_TYPE_JSON = "application/json"
 
+    // 同時相容新版 `_enc.json`、舊版 `.enc.json`，以及 OEM SAF 自動附加之重複 `.json` 或 ` (N)` 流水號
     private val FILE_NAME_REGEX = Regex(
-        """^accounting_auto_backup_\d{8}_\d{6}(?: \(\d+\))?\.enc(?: \(\d+\))?\.json$"""
+        """^accounting_auto_backup_\d{8}_\d{6}(?: \(\d+\))?(?:_enc|\.enc)(?: \(\d+\))?\.json(?:\.json)?(?: \(\d+\))?$"""
     )
 
     private val TIMESTAMP_FORMATTER: DateTimeFormatter =
@@ -147,7 +149,8 @@ object SafAutoBackupStorage {
         ) ?: throw IOException("無法在指定資料夾建立備份檔案，請確認儲存空間與資料夾權限")
 
         try {
-            val stream = resolver.openOutputStream(createdUri, "wt")
+            // 新建空檔使用 "w"（並在部分嚴格 Provider 不接受 mode 時回退預設 openOutputStream），避免 "wt" 拋出 IllegalArgumentException
+            val stream = openSafWriteStream(resolver, createdUri)
                 ?: throw IOException("無法開啟備份檔案寫入串流")
             stream.use { out ->
                 out.write(payloadBytes)
@@ -162,12 +165,49 @@ object SafAutoBackupStorage {
             throw err
         }
 
+        val actualDisplayName = queryDocumentDisplayName(resolver, createdUri) ?: fileName
         val prunedCount = pruneOldAutoBackups(resolver, treeUri, treeDocId, maxKeep)
         AutoBackupWriteResult(
-            fileName = fileName,
+            fileName = actualDisplayName,
             sizeBytes = payloadBytes.size.toLong(),
             prunedCount = prunedCount
         )
+    }
+
+    private fun openSafWriteStream(
+        resolver: android.content.ContentResolver,
+        uri: Uri
+    ): java.io.OutputStream? {
+        return try {
+            resolver.openOutputStream(uri, "w")
+        } catch (_: IllegalArgumentException) {
+            resolver.openOutputStream(uri)
+        } catch (_: UnsupportedOperationException) {
+            resolver.openOutputStream(uri)
+        }
+    }
+
+    private fun queryDocumentDisplayName(
+        resolver: android.content.ContentResolver,
+        documentUri: Uri
+    ): String? {
+        return try {
+            resolver.query(
+                documentUri,
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst() && !cursor.isNull(0)) {
+                    cursor.getString(0)?.takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
+            }
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun pruneOldAutoBackups(

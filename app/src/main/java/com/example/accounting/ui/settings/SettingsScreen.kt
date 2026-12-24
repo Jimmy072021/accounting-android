@@ -1,6 +1,7 @@
 package com.example.accounting.ui.settings
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -43,6 +44,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,7 +100,7 @@ fun SettingsScreen(
     var showBackupExportOptionDialog by remember { mutableStateOf(false) }
     var showPreRestoreSnapshotsDialog by remember { mutableStateOf(false) }
     var showAutoBackupPasswordDialog by remember { mutableStateOf(false) }
-    var pendingEnableAutoBackupAfterSetup by remember { mutableStateOf(false) }
+    var pendingEnableAutoBackupAfterSetup by rememberSaveable { mutableStateOf(false) }
     var biometricVaultAvailable by remember { mutableStateOf(BiometricBackupVault.canUseBiometricVault(context)) }
     var hasSavedBiometricPassword by remember { mutableStateOf(BiometricBackupVault.hasSavedPassword(context)) }
     var activeLegalDialog by remember { mutableStateOf<String?>(null) }
@@ -199,7 +201,7 @@ fun SettingsScreen(
     }
 
     val autoBackupFolderLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
+        contract = PersistableOpenDocumentTreeContract()
     ) { treeUri ->
         val shouldAutoEnable = pendingEnableAutoBackupAfterSetup
         val saved = viewModel.onAutoBackupFolderSelected(
@@ -643,7 +645,7 @@ fun SettingsScreen(
                         if (!turnOn) {
                             pendingEnableAutoBackupAfterSetup = false
                             viewModel.setAutoBackupEnabled(false)
-                        } else if (!autoBackupState.config.hasFolder) {
+                        } else if (!autoBackupState.config.hasFolder || !autoBackupState.hasValidFolderPermission) {
                             pendingEnableAutoBackupAfterSetup = true
                             viewModel.markExternalPickerLaunched()
                             autoBackupFolderLauncher.launch(null)
@@ -1016,5 +1018,22 @@ fun SettingsScreen(
             sections = LegalClauses.openSourceLicenseSections,
             onDismiss = { activeLegalDialog = null }
         )
+    }
+}
+
+/**
+ * 明確加上讀寫、持久化與前綴授權旗標之 SAF 資料夾選擇 Contract，
+ * 避免部分 OEM 檔案選擇器或雲端 Provider 未附帶持久化權限而導致 takePersistableUriPermission 失敗。
+ */
+private class PersistableOpenDocumentTreeContract : ActivityResultContracts.OpenDocumentTree() {
+    override fun createIntent(context: Context, input: Uri?): Intent {
+        return super.createIntent(context, input).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+            )
+        }
     }
 }

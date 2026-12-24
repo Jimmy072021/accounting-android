@@ -41,6 +41,7 @@
   - **SQLCipher 資料庫靜態加密（嚴格 Fail-Closed）**：本機 Room 資料庫（`morandi_accounting.db`）採用 SQLCipher 256-bit 全庫加密，主金鑰透過 Android Keystore AES-GCM 硬體保護；正式建置若原生加密元件載入失敗一律中止開啟，絕不靜默退回明文 SQLite，且已停用 Android 自動雲端資料庫備份。
   - **App 生物辨識／裝置密碼鎖**：預設採 **`BIOMETRIC_STRONG + Android Keystore CryptoObject`**（Class 3 指紋／硬體臉部辨識或裝置密碼）驗證每次解鎖，並於設定頁提供需確認風險的「允許 2D 臉部辨識（較低安全性）」相容開關；解鎖狀態僅存於行程記憶體，離開前景即時啟用隱私遮罩，並可獨立開關 `FLAG_SECURE` 防截圖。
   - **AES-256-GCM 加密 JSON 備份（v2 + AAD）與 CSV 匯出**：支援 10 碼以上密碼加密（PBKDF2-HMAC-SHA256 600,000 次迭代 + GCM AAD 防降級防竄改）、Android Keystore 指紋快捷加解密（A/B 雙槽安全金鑰輪換），以及還原前自動本機快照備份保護；改選明文 JSON 時需通過二次風險確認。
+  - **SAF 本機資料夾自動加密備份（WorkManager）**：可授權指定本機資料夾（建議新建獨立子資料夾，如 `Documents/AccountingBackups`）並設定 ≥ 10 碼獨立密碼（由隔離的 Android Keystore AES-256-GCM 金鑰封裝），背景定期（每天／每週，帳本無異動時自動略過）產出與手動還原 100% 相容之標準 `v2` 加密備份檔，支援 7／14／30 份自動輪替（嚴格過濾檔名不誤刪他檔）、一鍵立即備份、授權失效偵測與連續失敗隱私提醒；完全離線、零新增第三方依賴（`gms`／`foss` 雙版通用，可自行搭配 Syncthing／Nextcloud 同步）。
   - **桌面小工具隱私遮罩與背景同步控制**：設定頁「隱藏小工具金額」**預設開啟**（預設顯示 `NT$ ••••`），並提供「背景自動更新股價與公開規則」開關，關閉即取消 12 小時背景網路排程。
 - **台灣銀行信用卡／簽帳卡回饋引擎**
   - 內建全台灣主要發卡銀行（民營、公股、外商、純網銀、郵局）卡片回饋範本。
@@ -94,7 +95,7 @@
 ```text
 app/src/main/java/com/example/accounting/
 ├── data/
-│   ├── backup/          # 完整 JSON 備份序列化、防溢位驗證與 AES-256-GCM (v2+AAD) 密碼加解密
+│   ├── backup/          # 完整 JSON 備份序列化、防溢位驗證、AES-256-GCM (v2+AAD) 加解密與 SAF 本機自動加密備份
 │   ├── local/           # Room Database (v16)、SQLCipher 加密遷移、DAO、Entity、台灣銀行目錄
 │   ├── ocr/             # 純本機離線 ML Kit 持股截圖 OCR 引擎（Beta，預設關閉）
 │   ├── remote/          # 證交所/Yahoo 股價服務、GitHub 規則 JSON（含 SHA-256 驗證）與版本檢查
@@ -104,8 +105,8 @@ app/src/main/java/com/example/accounting/
 │   ├── model/           # 獨立於 Room 的領域列舉（DomainEnums）
 │   ├── ocr/             # 券商庫存截圖解析與分批零股演算法
 │   └── util/            # 固定 Asia/Taipei 日期格式化與 runCatchingCancellable 工具
-├── notification/        # 每日記帳提醒、固定開支、背景同步與股票損益 WorkManager 排程
-├── security/            # 生物辨識／裝置密碼 App 鎖、SQLCipher 密鑰管理、BIOMETRIC_STRONG 指紋金鑰箱與法律條款
+├── notification/        # 每日記帳提醒、固定開支、背景同步、自動加密備份與股票損益 WorkManager 排程
+├── security/            # 生物辨識／裝置密碼 App 鎖、SQLCipher 密鑰管理、指紋／自動備份金鑰箱與法律條款
 ├── ui/                  # Home、Chart、Account、Recurring、Settings Compose 畫面與莫蘭迪深淺主題
 └── widget/              # 莫蘭迪桌面小工具（AppWidgetProvider + 午夜換日 Worker）
 ```
@@ -198,8 +199,13 @@ cd accounting-android
 
 完整變更紀錄維護於 [`CHANGELOG.md`](CHANGELOG.md)。
 
-### `v1.1.5-beta.1`（2026-12-14，Beta 測試版）
-- **新增「自動加密備份（本機指定資料夾）」功能（SAF + WorkManager）**：使用者可於設定頁授權指定本機資料夾並設定 ≥ 10 碼自動備份密碼，由背景排程定期（每天／每週，帳本無異動時自動略過）產出標準 `v2`（AES-256-GCM + GZIP + AAD）強制加密備份檔，並自動輪替保留最新 7／14／30 份（嚴格過濾檔名不影響資料夾中其他檔案）；支援一鍵立即備份、連續失敗隱私提醒，且完全離線、零新增第三方依賴（`gms`／`foss` 雙版通用，可自行搭配 Syncthing／Nextcloud 等同步工具達成跨裝置異地備份）；單元測試擴充至 **170 項**。
+### `v1.1.5`（2026-12-25，穩定版）
+- **正式推出「自動加密備份（本機指定資料夾）」功能（SAF + WorkManager）**：由 `v1.1.5-beta.1` 升級為正式穩定版；使用者可於設定頁授權本機指定資料夾（支援持久讀寫授權與失效即時提示）並設定 ≥ 10 碼獨立密碼（由隔離之 Android Keystore AES-256-GCM 金鑰封裝），背景排程定期（每天／每週，帳本無異動時自動略過）產出與手動還原 100% 相容之標準 `v2`（AES-256-GCM + GZIP + AAD）強制加密備份檔，並自動輪替保留最新 7／14／30 份；支援一鍵立即備份、連續失敗隱私提醒，完全離線且零新增第三方依賴（`gms`／`foss` 雙版通用）。
+- **修復 SQLCipher 明文資料庫轉加密遷移於 Android 實機／模擬器失敗問題**：修正 [`DatabaseEncryptionHelper.kt`](app/src/main/java/com/example/accounting/data/local/DatabaseEncryptionHelper.kt) 開啟舊明文 DB 時缺少 `CREATE_IF_NECESSARY` 且呼叫 `rawExecSQL` 吞錯導致 `ATTACH DATABASE` 靜默失敗（`invalid target database encrypted`），改為顯式停用 WAL、使用 `OPEN_READWRITE or CREATE_IF_NECESSARY` 與會拋錯之 `execSQL`，徹底修復 Android 模擬器儀器化 CI 測試。
+- **SAF 自動備份實機相容與可靠度強化**：
+  - 改採單一點號檔名（`*_enc.json`）避免 Android `ExternalStorageProvider` 附加雙副檔名 `.json.json`，並相容輪替清理舊 `.enc.json`、雙副檔名與同秒防衝突檔名。
+  - 相容第三方文件供應商（SD 卡／雲端供應商）之 SAF 寫入模式降級（`"w"`／預設串流），並透過 `Mutex` 互斥鎖與 15 分鐘初始排程延遲避免手動立即備份與背景 Worker 併發競態。
+  - 補齊分類、固定開支與手動卡片回饋異動之帳本變更通知，確保任何資料變動都會觸發下一次定期自動備份；於設定頁主動檢查 SAF 持久授權狀態、改用 `rememberSaveable` 避免旋轉遺失引導流程，並於重新授權資料夾時清除舊錯誤狀態。
 
 ### `v1.1.4`（2026-12-14，穩定版）
 - **每日股票損益通知：僅持台股時六日自動免打擾**：於 [`StockPnlReportWorker.kt`](app/src/main/java/com/example/accounting/notification/StockPnlReportWorker.kt) 新增 `StockPnlNotificationPolicy`，若目前持股全為台股（`TWD` 或 `.TW` / `.TWO`），台北時間週六、週日休市期間不發送通知亦不查價（持有美股／海外股者週末仍照常通知；設定頁手動測試通知不受限制），並於資料庫讀取暫時失敗時改以 `Result.retry()` 避免誤判。

@@ -38,7 +38,7 @@ internal class CategoryRepositoryHelper(
         require(duplicate == null) { "「$trimmed」分類已存在" }
 
         val existing = categoryDao.getAllOnce().count { it.type == type }
-        categoryDao.insert(
+        val insertedId = categoryDao.insert(
             CategoryEntity(
                 name = trimmed,
                 type = type,
@@ -49,6 +49,8 @@ internal class CategoryRepositoryHelper(
                 sortOrder = existing
             )
         )
+        notifyLedgerDataChanged()
+        insertedId
     }
 
     suspend fun updateCategory(category: CategoryEntity): Result<Unit> = runCatchingCancellable {
@@ -57,6 +59,7 @@ internal class CategoryRepositoryHelper(
         val duplicate = categoryDao.findByTypeAndName(category.type, trimmed)
         require(duplicate == null || duplicate.id == category.id) { "「$trimmed」分類已存在" }
         categoryDao.update(category.copy(name = trimmed))
+        notifyLedgerDataChanged()
     }
 
     suspend fun deleteCategory(category: CategoryEntity): Result<Unit> = runCatchingCancellable {
@@ -68,6 +71,7 @@ internal class CategoryRepositoryHelper(
             }
             categoryDao.delete(category)
         }
+        notifyLedgerDataChanged()
     }
 
     fun observeAllSubcategories(): Flow<List<SubcategoryEntity>> =
@@ -83,17 +87,20 @@ internal class CategoryRepositoryHelper(
         val duplicate = subcategoryDao.findByCategoryAndName(categoryId, trimmed)
         require(duplicate == null) { "「$trimmed」小分類已存在" }
         val sortOrder = subcategoryDao.countByCategory(categoryId)
-        subcategoryDao.insert(
+        val insertedId = subcategoryDao.insert(
             SubcategoryEntity(
                 categoryId = categoryId,
                 name = trimmed,
                 sortOrder = sortOrder
             )
         )
+        notifyLedgerDataChanged()
+        insertedId
     }
 
     suspend fun deleteSubcategory(subcategory: SubcategoryEntity): Result<Unit> = runCatchingCancellable {
         subcategoryDao.delete(subcategory)
+        notifyLedgerDataChanged()
     }
 
     suspend fun autoClassifyUncategorizedFromNotes(): Result<Int> = runCatchingCancellable {

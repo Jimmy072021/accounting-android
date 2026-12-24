@@ -43,6 +43,7 @@ data class BackupTransferState(
 data class AutoBackupUiState(
     val config: AutoBackupConfig = AutoBackupConfig(),
     val hasPassword: Boolean = false,
+    val hasValidFolderPermission: Boolean = false,
     val isRunningNow: Boolean = false
 )
 
@@ -82,11 +83,13 @@ class SettingsViewModel(
     val autoBackupUiState: StateFlow<AutoBackupUiState> = combine(
         appContainer.autoBackupConfig,
         appContainer.hasAutoBackupPassword,
+        appContainer.hasAutoBackupFolderPermission,
         isRunningAutoBackupNowFlow
-    ) { config, hasPassword, runningNow ->
+    ) { config, hasPassword, hasFolderPerm, runningNow ->
         AutoBackupUiState(
             config = config,
             hasPassword = hasPassword,
+            hasValidFolderPermission = hasFolderPerm,
             isRunningNow = runningNow
         )
     }.stateIn(
@@ -94,7 +97,8 @@ class SettingsViewModel(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = AutoBackupUiState(
             config = appContainer.autoBackupConfig.value,
-            hasPassword = appContainer.hasAutoBackupPassword.value
+            hasPassword = appContainer.hasAutoBackupPassword.value,
+            hasValidFolderPermission = appContainer.hasAutoBackupFolderPermission.value
         )
     )
 
@@ -318,8 +322,8 @@ class SettingsViewModel(
                     "備份檔大小超過匯入上限（$limitMb MB），請改用密碼加密備份（內建壓縮）或清理舊資料後再試"
                 }
                 withContext(Dispatchers.IO) {
-                    // 使用 "wt" 模式強制截斷既有內容，避免覆蓋明文備份時尾端殘留舊資料
-                    contentResolver.openOutputStream(uri, "wt")?.use { stream ->
+                    // 優先以 "wt" 截斷既有內容；若 OEM/雲端 SAF Provider 不支援 "wt" 則自動退回 "w" / 預設串流
+                    openWritableOutputStream(contentResolver, uri)?.use { stream ->
                         stream.write(outputBytes)
                     } ?: error("無法開啟輸出檔案")
                 }
@@ -455,7 +459,7 @@ class SettingsViewModel(
             runCatchingCancellable {
                 val csv = repository.buildExportCsv()
                 withContext(Dispatchers.IO) {
-                    contentResolver.openOutputStream(uri, "wt")?.use { stream ->
+                    openWritableOutputStream(contentResolver, uri)?.use { stream ->
                         stream.write(csv.toByteArray(Charsets.UTF_8))
                     } ?: error("無法開啟輸出檔案")
                 }
@@ -464,6 +468,23 @@ class SettingsViewModel(
             }.onFailure {
                 feedbackMessageFlow.value = "匯出失敗：${it.message}"
             }
+        }
+    }
+
+    private fun openWritableOutputStream(
+        contentResolver: ContentResolver,
+        uri: Uri
+    ): java.io.OutputStream? {
+        return try {
+            contentResolver.openOutputStream(uri, "wt")
+        } catch (_: IllegalArgumentException) {
+            try {
+                contentResolver.openOutputStream(uri, "w")
+            } catch (_: IllegalArgumentException) {
+                contentResolver.openOutputStream(uri)
+            }
+        } catch (_: UnsupportedOperationException) {
+            contentResolver.openOutputStream(uri)
         }
     }
 

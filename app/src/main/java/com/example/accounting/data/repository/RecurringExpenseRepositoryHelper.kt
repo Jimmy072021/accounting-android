@@ -121,9 +121,7 @@ internal class RecurringExpenseRepositoryHelper(
                 targetId
             }
         }
-        if (postImmediatelyForCurrentMonth) {
-            onLedgerDataChanged()
-        }
+        onLedgerDataChanged()
         savedId
     }
 
@@ -147,11 +145,13 @@ internal class RecurringExpenseRepositoryHelper(
                         lastPostedYearMonth = nextLastPosted
                     )
                 )
+                onLedgerDataChanged()
             }
         }
 
     suspend fun deleteRecurringExpense(item: RecurringExpenseEntity): Result<Unit> = runCatchingCancellable {
         recurringExpenseDao.delete(item)
+        onLedgerDataChanged()
     }
 
     suspend fun postRecurringExpenseForCurrentMonth(item: RecurringExpenseEntity): Result<Long> =
