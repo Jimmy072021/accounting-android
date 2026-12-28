@@ -250,6 +250,115 @@ class PieCalloutLayoutTest {
         }
     }
 
+    @Test
+    fun layoutCalloutNodes_twelveCategoriesLikeRealScreen_showsAllWithoutClippingOrCrossing() {
+        // 模擬真實畫面 12 個大分類：1 個 52%、1 個 26%、4 個中型與 6 個密集小分類
+        val categories = listOf(
+            com.example.accounting.data.local.model.CategoryExpenseSummary(1L, "電話費", "call", 0xFF8A9A86, 12_460L),
+            com.example.accounting.data.local.model.CategoryExpenseSummary(2L, "餐飲", "restaurant", 0xFF8A9A86, 6_230L),
+            com.example.accounting.data.local.model.CategoryExpenseSummary(3L, "生活費", "home", 0xFF7B92A4, 1_756L),
+            com.example.accounting.data.local.model.CategoryExpenseSummary(4L, "股票", "trending_up", 0xFF6E8B74, 1_200L),
+            com.example.accounting.data.local.model.CategoryExpenseSummary(5L, "日用品", "shopping_bag", 0xFFC49A76, 960L),
+            com.example.accounting.data.local.model.CategoryExpenseSummary(6L, "餘額打平", "balance", 0xFF7A9E9F, 480L),
+            com.example.accounting.data.local.model.CategoryExpenseSummary(7L, "交通", "commute", 0xFF958FA8, 240L),
+            com.example.accounting.data.local.model.CategoryExpenseSummary(8L, "娛樂", "sports_esports", 0xFFB88B94, 200L),
+            com.example.accounting.data.local.model.CategoryExpenseSummary(9L, "醫療", "local_hospital", 0xFFC47D72, 160L),
+            com.example.accounting.data.local.model.CategoryExpenseSummary(10L, "服飾", "checkroom", 0xFFB59E7A, 120L),
+            com.example.accounting.data.local.model.CategoryExpenseSummary(11L, "洗衣服", "local_laundry_service", 0xFFA6A9A4, 100L),
+            com.example.accounting.data.local.model.CategoryExpenseSummary(12L, "其他", "more_horiz", 0xFF7B92A4, 56L)
+        )
+        val model = com.example.accounting.domain.calculator.PieChartCalculator.buildExpenseCategoryChart(categories)
+        org.junit.Assert.assertEquals(12, model.slices.size)
+
+        // 模擬 3x 螢幕像素（canvas 1080 x 918，圓環外半徑 208px，minGapY = 33dp = 99px）
+        val centerX = 540f
+        val centerY = 459f
+        val outerRimR = 208f
+        val anchorR = outerRimR + 7.5f
+        val elbowR = outerRimR + 33f
+        val minGapY = 99f
+
+        var startDeg = -90f
+        val candidates = model.slices.mapIndexed { idx, slice ->
+            val midDeg = startDeg + slice.sweepAngle / 2f
+            startDeg += slice.sweepAngle
+            val rad = (midDeg * PI / 180.0).toFloat()
+            val cosA = cos(rad)
+            val sinA = sin(rad)
+            CalloutLabelNode(
+                slice = slice,
+                midAngleRad = rad,
+                isRightSide = cosA >= 0f,
+                anchorX = centerX + cosA * anchorR,
+                anchorY = centerY + sinA * anchorR,
+                elbowX = centerX + cosA * elbowR,
+                elbowY = centerY + sinA * elbowR,
+                bendX = centerX + cosA * elbowR,
+                lineEndX = centerX + cosA * elbowR,
+                labelY = centerY + sinA * elbowR,
+                isTopSpender = idx == 0
+            )
+        }
+
+        val placed = layoutCalloutNodes(
+            candidates = candidates,
+            centerX = centerX,
+            centerY = centerY,
+            outerRimRadius = outerRimR,
+            canvasWidth = 1080f,
+            canvasHeight = 918f,
+            minGapY = minGapY,
+            verticalPadding = 60f,
+            columnGapFromRim = 66f,
+            safeRingPadding = 18f
+        )
+
+        // 所有 12 個分類都必須保留並顯示
+        org.junit.Assert.assertEquals(12, placed.size)
+
+        val center = androidx.compose.ui.geometry.Offset(centerX, centerY)
+
+        // 1) 每一條引導線絕不可切入圓環本體
+        placed.forEach { node ->
+            assertTrue("Expected waypoints for ${node.slice.label}", node.waypoints.size >= 2)
+            for (s in 0 until node.waypoints.lastIndex) {
+                val distToCenter = distancePointToSegment(center, node.waypoints[s], node.waypoints[s + 1])
+                assertTrue(
+                    "Segment $s of ${node.slice.label} clips donut ring: dist=$distToCenter < $outerRimR",
+                    distToCenter >= outerRimR + 4f
+                )
+            }
+        }
+
+        // 2) 任何兩條引導線絕不互相交叉
+        for (i in placed.indices) {
+            for (j in i + 1 until placed.size) {
+                val ptsA = placed[i].waypoints
+                val ptsB = placed[j].waypoints
+                for (sa in 0 until ptsA.lastIndex) {
+                    for (sb in 0 until ptsB.lastIndex) {
+                        assertTrue(
+                            "Leader lines of ${placed[i].slice.label} and ${placed[j].slice.label} intersect!",
+                            !segmentsProperlyIntersect(ptsA[sa], ptsA[sa + 1], ptsB[sb], ptsB[sb + 1])
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3) 同側標籤上下嚴格保持 minGapY 且都在可視範圍內
+        listOf(true, false).forEach { isRight ->
+            val side = placed.filter { it.isRightSide == isRight }.sortedBy { it.labelY }
+            side.forEach { node ->
+                assertTrue("labelY=${node.labelY} out of bounds", node.labelY in 59f..859f)
+            }
+            for (i in 1 until side.size) {
+                val gap = side[i].labelY - side[i - 1].labelY
+                assertTrue("Expected gap >= ${minGapY - 1f}, got $gap", gap >= minGapY - 1f)
+            }
+        }
+    }
+
     private fun segmentsProperlyIntersect(
         a: androidx.compose.ui.geometry.Offset,
         b: androidx.compose.ui.geometry.Offset,

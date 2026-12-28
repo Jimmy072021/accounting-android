@@ -201,7 +201,8 @@ cd accounting-android
 
 ### `v1.1.6`（2026-12-28，穩定版）
 - **圖表統計頁新增「大分類 → 小分類 → 全部消費／收入紀錄」三層下鑽**：於「支出總表」與「收入總表」點進大分類後，可直接點選任一小分類（含未指定小分類項目），展開該月份所有對應紀錄並**依日期由新到舊分組**顯示（清楚標示 `M月d日 週X`、當日筆數與小計、帳戶／卡片／備註與折抵資訊，支出模式亦同步更新該小分類每日平均）；點選單筆紀錄即可直接編輯或刪除，系統返回鍵依序退回小分類圖表與大分類總表。
-- **回饋／不回饋入口按鈕年份改為動態隨時間與規則更新**：新增 [`CardRewardExclusionRules.resolveDisplayYear`](app/src/main/java/com/example/accounting/domain/calculator/CardRewardExclusionRules.kt)，將卡片總覽、回饋摘要與記帳頁 3 處不回饋清單／指南按鈕年份改為取「有效規則檔 `updatedAt` 年份」與「台北時區當下年份」較新者，跨年或提前同步新年份規則檔時自動更新；單元測試擴充至 **174 項**。
+- **圓餅圖外圍標籤支援完整顯示所有分類**：移除 [`MorandiPieChart.kt`](app/src/main/java/com/example/accounting/ui/components/MorandiPieChart.kt) 原本僅顯示前 6 名分類標籤的上限，並升級動態高度計算、頂底分層拱橋與上下行獨立走廊演算法，確保多分類（如 12 個以上）皆可完整顯示且零重疊、不切環、不交叉，未滿 1% 之正金額分類顯示為 `<1%`。
+- **回饋／不回饋入口按鈕年份改為動態隨時間與規則更新**：新增 [`CardRewardExclusionRules.resolveDisplayYear`](app/src/main/java/com/example/accounting/domain/calculator/CardRewardExclusionRules.kt)，將卡片總覽、回饋摘要與記帳頁 3 處不回饋清單／指南按鈕年份改為取「有效規則檔 `updatedAt` 年份」與「台北時區當下年份」較新者，跨年或提前同步新年份規則檔時自動更新；單元測試擴充至 **175 項**。
 
 ### `v1.1.5`（2026-12-25，穩定版）
 - **正式推出「自動加密備份（本機指定資料夾）」功能（SAF + WorkManager）**：由 `v1.1.5-beta.1` 升級為正式穩定版；使用者可於設定頁授權本機指定資料夾（支援持久讀寫授權與失效即時提示）並設定 ≥ 10 碼獨立密碼（由隔離之 Android Keystore AES-256-GCM 金鑰封裝），背景排程定期（每天／每週，帳本無異動時自動略過）產出與手動還原 100% 相容之標準 `v2`（AES-256-GCM + GZIP + AAD）強制加密備份檔，並自動輪替保留最新 7／14／30 份；支援一鍵立即備份、連續失敗隱私提醒，完全離線且零新增第三方依賴（`gms`／`foss` 雙版通用）。
