@@ -724,6 +724,19 @@ class AccountingRepository(
         transactionDao.observeMonthlyIncomeBySubcategory(yearMonth, categoryId)
             .catch { emit(emptyList()) }
 
+    fun observeMonthlyTransactionsBySubcategory(
+        yearMonth: Int,
+        type: TransactionType,
+        categoryId: Long,
+        subcategoryId: Long
+    ): Flow<List<TransactionWithDetails>> =
+        transactionDao.observeMonthlyTransactionsBySubcategory(
+            yearMonth = yearMonth,
+            type = type,
+            categoryId = categoryId,
+            subcategoryId = subcategoryId
+        ).catch { emit(emptyList()) }
+
     fun observeMonthlyAllSubcategoryExpenses(yearMonth: Int): Flow<List<SubcategoryExpenseSummary>> =
         transactionDao.observeMonthlyAllSubcategoryExpenses(yearMonth)
             .catch { emit(emptyList()) }

@@ -14,7 +14,8 @@ data class PieSlice(
     val colorHex: Long,
     val iconKey: String? = null,
     val subtitle: String? = null,
-    val drillDownCategoryId: Long? = null
+    val drillDownCategoryId: Long? = null,
+    val drillDownSubcategoryId: Long? = null
 )
 
 data class PieChartUiModel(
@@ -251,7 +252,9 @@ object PieChartCalculator {
                 amount = item.totalAmount,
                 colorHex = SUBCATEGORY_MORANDI_PALETTE[index % SUBCATEGORY_MORANDI_PALETTE.size],
                 iconKey = item.iconKey,
-                subtitle = if (item.subcategoryId <= 0L) "未指定小分類" else categoryName
+                subtitle = if (item.subcategoryId <= 0L) "未指定小分類" else categoryName,
+                drillDownCategoryId = item.categoryId,
+                drillDownSubcategoryId = item.subcategoryId
             )
         }
 
@@ -313,7 +316,8 @@ object PieChartCalculator {
         val colorHex: Long,
         val iconKey: String?,
         val subtitle: String? = null,
-        val drillDownCategoryId: Long? = null
+        val drillDownCategoryId: Long? = null,
+        val drillDownSubcategoryId: Long? = null
     )
 
     /**
@@ -380,7 +384,8 @@ object PieChartCalculator {
                 colorHex = item.colorHex,
                 iconKey = item.iconKey,
                 subtitle = item.subtitle,
-                drillDownCategoryId = item.drillDownCategoryId
+                drillDownCategoryId = item.drillDownCategoryId,
+                drillDownSubcategoryId = item.drillDownSubcategoryId
             )
         }
     }

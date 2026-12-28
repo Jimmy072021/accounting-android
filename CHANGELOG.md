@@ -2,6 +2,18 @@
 
 本專案依循 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/) 格式與 [語意化版本（SemVer）](https://semver.org/lang/zh-TW/) 紀錄變更。
 
+## [1.1.6] - 2026-12-28
+
+### Added
+- **圖表統計頁新增「小分類 → 全部消費／收入明細（依日期分組）」三層下鑽**：
+  - [`TransactionDao.kt`](app/src/main/java/com/example/accounting/data/local/dao/TransactionDao.kt) 與 [`AccountingRepository.kt`](app/src/main/java/com/example/accounting/data/repository/AccountingRepository.kt) 新增 `observeMonthlyTransactionsBySubcategory` 查詢，完整支援支出／收入、特定小分類及未指定小分類（`NULL` / `-1L`）。
+  - [`PieChartCalculator.kt`](app/src/main/java/com/example/accounting/domain/calculator/PieChartCalculator.kt) 與 [`MorandiPieChart.kt`](app/src/main/java/com/example/accounting/ui/components/MorandiPieChart.kt) 擴充 `drillDownSubcategoryId` 與動態下鑽按鈕文案，使小分類切片與列表列皆可直接點擊展開全部紀錄。
+  - [`ChartViewModel.kt`](app/src/main/java/com/example/accounting/ui/chart/ChartViewModel.kt)、[`ChartScreen.kt`](app/src/main/java/com/example/accounting/ui/chart/ChartScreen.kt) 與 [`AccountingApp.kt`](app/src/main/java/com/example/accounting/ui/navigation/AccountingApp.kt) 新增小分類明細頁（顯示月份、總筆數、總額、支出每日平均與依 `M月d日 週X` 分組之全部交易清單），支援點選單筆直接開啟編輯彈窗與三層 `BackHandler` 返回邏輯。
+  - 新增 [`ChartViewModelTest.kt`](app/src/test/java/com/example/accounting/ui/chart/ChartViewModelTest.kt) 並擴充 [`SubcategoryPieChartTest.kt`](app/src/test/java/com/example/accounting/domain/calculator/SubcategoryPieChartTest.kt)。
+
+### Changed
+- **回饋／不回饋入口按鈕年份自動隨時間與規則更新**：[`CardRewardExclusionRules.kt`](app/src/main/java/com/example/accounting/domain/calculator/CardRewardExclusionRules.kt) 新增 `resolveDisplayYear`（取規則檔 `updatedAt` 年份與台北時區當下年份較新者），並套用於 [`PaymentCardComponents.kt`](app/src/main/java/com/example/accounting/ui/account/PaymentCardComponents.kt)、[`RewardSummaryComponents.kt`](app/src/main/java/com/example/accounting/ui/account/RewardSummaryComponents.kt) 與 [`TransactionRewardAndDiscountSection.kt`](app/src/main/java/com/example/accounting/ui/components/TransactionRewardAndDiscountSection.kt)，同步於 [`AccountingCalculatorsTest.kt`](app/src/test/java/com/example/accounting/AccountingCalculatorsTest.kt) 補齊單元測試（共 **174 項**）。
+
 ## [1.1.5] - 2026-12-25
 
 正式穩定版，將 `v1.1.5-beta.1` 之「SAF 本機指定資料夾自動加密備份」升級為正式功能，並修復 Android 模擬器 CI 之 SQLCipher 明文轉加密遷移錯誤及多項 SAF 實機相容與可靠度問題：

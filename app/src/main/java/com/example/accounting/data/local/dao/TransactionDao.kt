@@ -7,6 +7,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
+import com.example.accounting.data.local.TransactionType
 import com.example.accounting.data.local.entity.TransactionEntity
 import com.example.accounting.data.local.model.CategoryExpenseSummary
 import com.example.accounting.data.local.model.DiscountSavingsSummary
@@ -197,6 +198,25 @@ interface TransactionDao {
         yearMonth: Int,
         categoryId: Long
     ): Flow<List<SubcategoryExpenseSummary>>
+
+    @Transaction
+    @Query(
+        """
+        SELECT t.* FROM transactions t
+        LEFT JOIN subcategories s ON t.subcategoryId = s.id
+        WHERE t.yearMonth = :yearMonth
+          AND t.type = :type
+          AND COALESCE(t.categoryId, -1) = :categoryId
+          AND COALESCE(s.id, -1) = :subcategoryId
+        ORDER BY t.timestamp DESC, t.id DESC
+        """
+    )
+    fun observeMonthlyTransactionsBySubcategory(
+        yearMonth: Int,
+        type: TransactionType,
+        categoryId: Long,
+        subcategoryId: Long
+    ): Flow<List<TransactionWithDetails>>
 
     @Query(
         """

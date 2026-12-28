@@ -35,6 +35,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.accounting.data.local.CardRewardBasis
 import com.example.accounting.data.local.CardRewardRounding
 import com.example.accounting.data.local.CardRewardType
@@ -50,6 +52,7 @@ import com.example.accounting.data.local.CardType
 import com.example.accounting.data.local.entity.PaymentCardEntity
 import com.example.accounting.data.local.model.PaymentCardWithStats
 import com.example.accounting.data.local.model.RewardHubSummary
+import com.example.accounting.domain.calculator.CardRewardExclusionRules
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.ui.theme.AccountingTheme
 
@@ -378,8 +381,10 @@ fun RewardPortfolioOverviewCard(
                         modifier = Modifier.size(14.dp)
                     )
                     Spacer(modifier = Modifier.width(5.dp))
+                    val exclusionRuleSet by CardRewardExclusionRules.activeRuleSet.collectAsStateWithLifecycle()
+                    val displayYear = CardRewardExclusionRules.resolveDisplayYear(exclusionRuleSet)
                     Text(
-                        text = "2026 回饋／不回饋指南",
+                        text = "$displayYear 回饋／不回饋指南",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = ext.sageDark
                     )

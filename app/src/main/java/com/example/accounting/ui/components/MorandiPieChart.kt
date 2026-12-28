@@ -107,6 +107,8 @@ fun MorandiDonutChart(
     modifier: Modifier = Modifier,
     donutDiameter: Dp = 144.dp,
     onSliceDrillDown: ((PieSlice) -> Unit)? = null,
+    drillDownActionLabel: (PieSlice) -> String = { "查看「${it.label}」小分類圖表" },
+    drillDownContentDescription: String = "查看小分類",
     hintText: String? = null
 ) {
     val ext = AccountingTheme.extendedColors
@@ -175,7 +177,8 @@ fun MorandiDonutChart(
                             visibleSlices.forEach { slice ->
                                 val end = acc + slice.sweepAngle
                                 if (angleDeg >= acc && angleDeg < end) {
-                                    if (slice.id == selectedSliceId && slice.drillDownCategoryId != null && onSliceDrillDown != null) {
+                                    val sliceCanDrill = slice.drillDownCategoryId != null || slice.drillDownSubcategoryId != null
+                                    if (slice.id == selectedSliceId && sliceCanDrill && onSliceDrillDown != null) {
                                         onSliceDrillDown(slice)
                                     } else {
                                         onSliceClick(slice.id)
@@ -469,7 +472,10 @@ fun MorandiDonutChart(
             }
         }
 
-        if (selectedSlice != null && selectedSlice.drillDownCategoryId != null && onSliceDrillDown != null) {
+        if (selectedSlice != null &&
+            (selectedSlice.drillDownCategoryId != null || selectedSlice.drillDownSubcategoryId != null) &&
+            onSliceDrillDown != null
+        ) {
             Spacer(modifier = Modifier.height(6.dp))
             Row(
                 modifier = Modifier
@@ -480,7 +486,7 @@ fun MorandiDonutChart(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "查看「${selectedSlice.label}」小分類圖表",
+                    text = drillDownActionLabel(selectedSlice),
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = Color(selectedSlice.colorHex)
                 )
@@ -527,7 +533,8 @@ fun MorandiDonutChart(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 chartModel.slices.forEachIndexed { index, slice ->
-                    val canDrill = slice.drillDownCategoryId != null && onSliceDrillDown != null
+                    val canDrill = (slice.drillDownCategoryId != null || slice.drillDownSubcategoryId != null) &&
+                        onSliceDrillDown != null
                     PieLegendRow(
                         rank = index + 1,
                         isTopSpender = slice.id == topSliceId && chartModel.slices.size > 1,
@@ -535,6 +542,7 @@ fun MorandiDonutChart(
                         slice = slice,
                         isSelected = slice.id == selectedSliceId,
                         canDrillDown = canDrill,
+                        drillDownContentDescription = drillDownContentDescription,
                         onClick = {
                             if (canDrill) {
                                 onSliceDrillDown(slice)
@@ -841,6 +849,7 @@ private fun PieLegendRow(
     slice: PieSlice,
     isSelected: Boolean,
     canDrillDown: Boolean,
+    drillDownContentDescription: String,
     onClick: () -> Unit
 ) {
     val ext = AccountingTheme.extendedColors
@@ -964,7 +973,7 @@ private fun PieLegendRow(
             Spacer(modifier = Modifier.width(4.dp))
             Icon(
                 imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = "查看小分類",
+                contentDescription = drillDownContentDescription,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp)
             )

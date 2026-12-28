@@ -2,9 +2,11 @@ package com.example.accounting.domain.calculator
 
 import com.example.accounting.data.backup.FullBackupSerializer
 import com.example.accounting.data.local.TaiwanBankCatalog
+import com.example.accounting.domain.util.DateAndCurrencyUtils
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.time.LocalDate
 
 data class RewardExclusionGroup(
     val id: String,
@@ -346,6 +348,25 @@ object CardRewardExclusionRules {
 
     val currentUpdatedLabel: String
         get() = _activeRuleSet.value.updatedLabel
+
+    private val YEAR_PREFIX_REGEX = Regex("""^(\d{4})\b""")
+
+    /**
+     * 計算回饋／不回饋入口按鈕顯示的年份：
+     * 取「目前有效規則檔 updatedAt 年份」與「台北時區當下年份」較新者，
+     * 確保跨年時間推進或提前同步新年份規則檔時，介面年份皆自動更新。
+     */
+    fun resolveDisplayYear(
+        ruleSet: RewardExclusionRuleSet = _activeRuleSet.value,
+        today: LocalDate = DateAndCurrencyUtils.currentDate()
+    ): Int {
+        val ruleYear = YEAR_PREFIX_REGEX.find(ruleSet.updatedAt.trim())
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.toIntOrNull()
+            ?.takeIf { it in 2020..2100 }
+        return maxOf(ruleYear ?: today.year, today.year)
+    }
 
     fun applyRuleSet(ruleSet: RewardExclusionRuleSet) {
         if (ruleSet.groups.isNotEmpty()) {

@@ -41,6 +41,8 @@ class SubcategoryPieChartTest {
         assertEquals("餐飲總計", chart.centerTitle)
         assertEquals(5_000L, chart.centerAmount)
         assertEquals(listOf("晚餐", "午餐", "早餐", "一般餐飲"), chart.slices.map { it.label })
+        assertEquals(listOf(12L, 11L, 10L, -1L), chart.slices.map { it.drillDownSubcategoryId })
+        assertEquals(listOf(1L, 1L, 1L, 1L), chart.slices.map { it.drillDownCategoryId })
         assertEquals("未指定小分類", chart.slices.last().subtitle)
         assertEquals(100.0, chart.slices.sumOf { it.percentage }, 0.001)
         assertEquals(360f, chart.slices.sumOf { it.sweepAngle.toDouble() }.toFloat(), 0.01f)

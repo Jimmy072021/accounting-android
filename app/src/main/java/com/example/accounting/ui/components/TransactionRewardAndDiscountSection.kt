@@ -29,6 +29,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,9 +37,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.accounting.data.local.CardRewardCalcMode
 import com.example.accounting.data.local.CardType
 import com.example.accounting.data.local.model.PaymentCardWithStats
+import com.example.accounting.domain.calculator.CardRewardExclusionRules
 import com.example.accounting.domain.calculator.RewardExclusionMatch
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.ui.theme.AccountingTheme
@@ -401,8 +404,10 @@ internal fun TransactionCardRewardInfoSection(
                     }
                 }
             }
+            val exclusionRuleSet by CardRewardExclusionRules.activeRuleSet.collectAsStateWithLifecycle()
+            val displayYear = CardRewardExclusionRules.resolveDisplayYear(exclusionRuleSet)
             Text(
-                text = "查看 2026 常見不回饋項目（超商／全聯／電信費等）›",
+                text = "查看 $displayYear 常見不回饋項目（超商／全聯／電信費等）›",
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = ext.sageDark,
                 modifier = Modifier

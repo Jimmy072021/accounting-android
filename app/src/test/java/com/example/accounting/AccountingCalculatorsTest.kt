@@ -1509,4 +1509,45 @@ class AccountingCalculatorsTest {
             java.util.TimeZone.setDefault(originalTz)
         }
     }
+
+    @Test
+    fun cardRewardExclusionDisplayYear_advancesWithCalendarAndNewerRuleSet() {
+        val rule2026 = com.example.accounting.domain.calculator.CardRewardExclusionRules.builtInRuleSet
+            .copy(updatedAt = "2026-12-07")
+        val rule2027 = rule2026.copy(updatedAt = "2027-01-01")
+        val malformedRule = rule2026.copy(updatedAt = "invalid-date")
+
+        // 2026 年搭配 2026 規則顯示 2026
+        assertEquals(
+            2026,
+            com.example.accounting.domain.calculator.CardRewardExclusionRules.resolveDisplayYear(
+                ruleSet = rule2026,
+                today = java.time.LocalDate.of(2026, 12, 28)
+            )
+        )
+        // 2026 年提前更新為 2027 規則時即顯示 2027
+        assertEquals(
+            2027,
+            com.example.accounting.domain.calculator.CardRewardExclusionRules.resolveDisplayYear(
+                ruleSet = rule2027,
+                today = java.time.LocalDate.of(2026, 12, 28)
+            )
+        )
+        // 跨入 2027 年時隨時間自動推進至 2027
+        assertEquals(
+            2027,
+            com.example.accounting.domain.calculator.CardRewardExclusionRules.resolveDisplayYear(
+                ruleSet = rule2026,
+                today = java.time.LocalDate.of(2027, 1, 1)
+            )
+        )
+        // 格式異常時退回當下年份
+        assertEquals(
+            2028,
+            com.example.accounting.domain.calculator.CardRewardExclusionRules.resolveDisplayYear(
+                ruleSet = malformedRule,
+                today = java.time.LocalDate.of(2028, 3, 15)
+            )
+        )
+    }
 }

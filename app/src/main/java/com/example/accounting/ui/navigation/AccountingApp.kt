@@ -328,6 +328,11 @@ fun AccountingApp(
                 }
                 ChartScreen(
                     viewModel = chartViewModel,
+                    onTransactionClick = { tx ->
+                        editingTransactionId = tx.transaction.id
+                        clickedEditingTransaction = tx
+                        showTransactionSheet = true
+                    },
                     onShowMessage = showMessage
                 )
             }

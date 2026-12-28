@@ -55,9 +55,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.accounting.data.local.CardRewardBasis
 import com.example.accounting.data.local.CardRewardCalcMode
 import com.example.accounting.data.local.CardRewardRounding
+import com.example.accounting.domain.calculator.CardRewardExclusionRules
 import com.example.accounting.data.local.CardRewardThresholdMode
 import com.example.accounting.data.local.CardRewardType
 import com.example.accounting.data.local.CardType
@@ -248,8 +250,10 @@ fun CardPortfolioSummaryCard(
                         modifier = Modifier.size(14.dp)
                     )
                     Spacer(modifier = Modifier.width(5.dp))
+                    val exclusionRuleSet by CardRewardExclusionRules.activeRuleSet.collectAsStateWithLifecycle()
+                    val displayYear = CardRewardExclusionRules.resolveDisplayYear(exclusionRuleSet)
                     Text(
-                        text = "2026 不回饋清單",
+                        text = "$displayYear 不回饋清單",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = ext.sageDark
                     )
