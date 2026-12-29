@@ -18,6 +18,7 @@ import com.example.accounting.data.local.entity.CategoryEntity
 import com.example.accounting.data.local.entity.ManualRewardEntity
 import com.example.accounting.data.local.entity.PaymentCardEntity
 import com.example.accounting.data.local.entity.RecurringExpenseEntity
+import com.example.accounting.data.local.entity.StockDividendEntity
 import com.example.accounting.data.local.entity.StockHoldingEntity
 import com.example.accounting.data.local.entity.SubcategoryEntity
 import com.example.accounting.data.local.entity.TransactionEntity
@@ -33,6 +34,7 @@ import com.example.accounting.data.local.model.SubcategoryExpenseSummary
 import com.example.accounting.data.local.model.TransactionWithDetails
 import com.example.accounting.data.remote.StockPriceService
 import com.example.accounting.data.remote.StockQuote
+import com.example.accounting.domain.calculator.AssetAllocationTarget
 import com.example.accounting.domain.calculator.CardRewardExclusionRules
 import com.example.accounting.domain.calculator.StockPortfolioSummary
 import com.example.accounting.domain.calculator.StockValuationConfig
@@ -51,12 +53,15 @@ class AccountingRepository(
     private val onTransactionsChanged: () -> Unit = {},
     private val savePreRestoreSnapshot: (suspend (String) -> String?)? = null,
     private val clearPreRestoreSnapshots: (suspend () -> Unit)? = null,
-    stockValuationConfigProvider: () -> StockValuationConfig = { StockValuationConfig.DEFAULT }
+    stockValuationConfigProvider: () -> StockValuationConfig = { StockValuationConfig.DEFAULT },
+    assetAllocationTargetProvider: () -> AssetAllocationTarget = { AssetAllocationTarget.DEFAULT },
+    onRestoreAssetAllocationTarget: ((AssetAllocationTarget) -> Unit)? = null
 ) {
     private val accountDao = database.accountDao()
     private val categoryDao = database.categoryDao()
     private val subcategoryDao = database.subcategoryDao()
     private val transactionDao = database.transactionDao()
+    private val stockDividendDao = database.stockDividendDao()
     private val paymentCardDao = database.paymentCardDao()
     private val recurringExpenseDao = database.recurringExpenseDao()
     private val accountSyncMutex = Mutex()
@@ -90,7 +95,9 @@ class AccountingRepository(
         onTransactionsChanged = ::notifyLedgerDataChanged,
         savePreRestoreSnapshot = savePreRestoreSnapshot,
         clearPreRestoreSnapshots = clearPreRestoreSnapshots,
-        stockValuationConfigProvider = stockValuationConfigProvider
+        stockValuationConfigProvider = stockValuationConfigProvider,
+        assetAllocationTargetProvider = assetAllocationTargetProvider,
+        onRestoreAssetAllocationTarget = onRestoreAssetAllocationTarget
     )
 
     private val paymentCardHelper = PaymentCardRepositoryHelper(
@@ -116,6 +123,11 @@ class AccountingRepository(
         stockPriceService = stockPriceService,
         onLedgerDataChanged = ::notifyLedgerDataChanged,
         stockValuationConfigProvider = stockValuationConfigProvider
+    )
+
+    private val stockDividendHelper = StockDividendRepositoryHelper(
+        database = database,
+        onLedgerDataChanged = ::notifyLedgerDataChanged
     )
 
     private val recurringExpenseHelper = RecurringExpenseRepositoryHelper(
@@ -605,6 +617,10 @@ class AccountingRepository(
         marketValueAdjustmentTwd: Long = 0L,
         pnlAdjustmentTwd: Long = 0L,
         lotSharesSpec: String = "",
+        custodianBank: String? = null,
+        dividendFrequency: String? = null,
+        assetClassOverride: String? = null,
+        preserveExistingMetadataWhenNull: Boolean = false,
         prefetchedQuote: StockQuote? = null
     ): Result<StockHoldingEntity> = stockHoldingHelper.saveStockHolding(
         id = id,
@@ -615,6 +631,10 @@ class AccountingRepository(
         marketValueAdjustmentTwd = marketValueAdjustmentTwd,
         pnlAdjustmentTwd = pnlAdjustmentTwd,
         lotSharesSpec = lotSharesSpec,
+        custodianBank = custodianBank,
+        dividendFrequency = dividendFrequency,
+        assetClassOverride = assetClassOverride,
+        preserveExistingMetadataWhenNull = preserveExistingMetadataWhenNull,
         prefetchedQuote = prefetchedQuote
     )
 
@@ -635,6 +655,84 @@ class AccountingRepository(
     suspend fun refreshAllStockPricesIfStale(
         staleThresholdMs: Long = 5 * 60 * 1000L
     ): Result<Pair<Int, Int>> = stockHoldingHelper.refreshAllStockPricesIfStale(staleThresholdMs)
+
+    // ===== Stock Dividends（委派至 StockDividendRepositoryHelper） =====
+
+    fun observeAllStockDividends(): Flow<List<StockDividendEntity>> =
+        stockDividendHelper.observeAllDividends()
+
+    fun observeStockDividendsByHolding(holdingId: Long): Flow<List<StockDividendEntity>> =
+        stockDividendHelper.observeDividendsByHolding(holdingId)
+
+    suspend fun getAllStockDividendsOnce(): List<StockDividendEntity> =
+        stockDividendHelper.getAllDividendsOnce()
+
+    suspend fun saveStockDividend(
+        id: Long = 0L,
+        holdingId: Long,
+        exDividendDate: Long,
+        paymentDate: Long? = null,
+        sharesHeldAtExDate: Long,
+        dividendPerShare: Double,
+        grossAmountOverride: Long? = null,
+        remittanceFee: Long = 0L,
+        healthInsuranceFee: Long = 0L,
+        depositAccountId: Long? = null,
+        note: String = ""
+    ): Result<StockDividendEntity> = stockDividendHelper.saveStockDividend(
+        id = id,
+        holdingId = holdingId,
+        exDividendDate = exDividendDate,
+        paymentDate = paymentDate,
+        sharesHeldAtExDate = sharesHeldAtExDate,
+        dividendPerShare = dividendPerShare,
+        grossAmountOverride = grossAmountOverride,
+        remittanceFee = remittanceFee,
+        healthInsuranceFee = healthInsuranceFee,
+        depositAccountId = depositAccountId,
+        note = note
+    )
+
+    suspend fun deleteStockDividend(dividend: StockDividendEntity): Result<Unit> =
+        stockDividendHelper.deleteStockDividend(dividend)
+
+    suspend fun markDividendReceived(
+        dividendId: Long,
+        depositAccountId: Long? = null,
+        remittanceFee: Long = 0L,
+        healthInsuranceFee: Long = 0L,
+        grossAmountOverride: Long? = null,
+        paymentDate: Long? = null,
+        createIncomeTransaction: Boolean = true,
+        note: String = ""
+    ): Result<DividendReceiveResult> = stockDividendHelper.markDividendReceived(
+        dividendId = dividendId,
+        depositAccountId = depositAccountId,
+        remittanceFee = remittanceFee,
+        healthInsuranceFee = healthInsuranceFee,
+        grossAmountOverride = grossAmountOverride,
+        paymentDate = paymentDate,
+        createIncomeTransaction = createIncomeTransaction,
+        note = note
+    )
+
+    suspend fun unmarkDividendReceived(
+        dividendId: Long,
+        deleteIncomeTransaction: Boolean = true
+    ): Result<Unit> = stockDividendHelper.unmarkDividendReceived(
+        dividendId = dividendId,
+        deleteIncomeTransaction = deleteIncomeTransaction
+    )
+
+    suspend fun reinvestDividend(
+        dividendId: Long,
+        reinvestedShares: Long,
+        reinvestTotalCostOriginal: Double? = null
+    ): Result<DividendReinvestResult> = stockDividendHelper.reinvestDividend(
+        dividendId = dividendId,
+        reinvestedShares = reinvestedShares,
+        reinvestTotalCostOriginal = reinvestTotalCostOriginal
+    )
 
     // ===== Categories =====
 
@@ -1121,6 +1219,11 @@ class AccountingRepository(
             val linkedSettledSplits = transactionDao.getSplitsBySettlementTransactionIdOnce(existing.id)
             linkedSettledSplits.forEach { split ->
                 transactionDao.markSplitUnsettled(split.id)
+            }
+            // 若使用者直接刪除股利入帳收入交易，自動將原配息紀錄恢復為預估狀態，避免狀態不一致
+            val linkedDividends = stockDividendDao.getByRecoveryTransactionIdOnce(existing.id)
+            linkedDividends.forEach { div ->
+                stockDividendDao.markEstimated(div.id)
             }
             val deletedCount = transactionDao.deleteById(existing.id)
             require(deletedCount > 0) { "找不到該筆交易，可能已被刪除" }

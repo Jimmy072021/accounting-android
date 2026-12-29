@@ -14,15 +14,18 @@ import com.example.accounting.data.local.entity.CategoryEntity
 import com.example.accounting.data.local.entity.ManualRewardEntity
 import com.example.accounting.data.local.entity.PaymentCardEntity
 import com.example.accounting.data.local.entity.RecurringExpenseEntity
+import com.example.accounting.data.local.entity.StockDividendEntity
 import com.example.accounting.data.local.entity.StockHoldingEntity
 import com.example.accounting.data.local.entity.SubcategoryEntity
 import com.example.accounting.data.local.entity.TransactionEntity
 import com.example.accounting.data.local.entity.TransactionSplitEntity
+import com.example.accounting.domain.calculator.AssetAllocationTarget
+import com.example.accounting.domain.calculator.StockDividendCalculator
 import java.math.BigDecimal
 
 /**
- * 完整帳本備份快照，涵蓋所有資料庫表格：
- * 銀行/現金帳戶、大分類、小分類、信用卡/簽帳卡、股票持股、固定開支、交易明細、交易拆分明細、手動回饋紀錄。
+ * 完整帳本備份快照，涵蓋所有資料庫表格與資產配置目標：
+ * 銀行/現金帳戶、大分類、小分類、信用卡/簽帳卡、股票持股、除權息配息紀錄、固定開支、交易明細、交易拆分明細、手動回饋紀錄與資產配置目標。
  */
 data class FullBackupSnapshot(
     val backupVersion: Int = CURRENT_BACKUP_VERSION,
@@ -32,16 +35,18 @@ data class FullBackupSnapshot(
     val subcategories: List<SubcategoryEntity> = emptyList(),
     val paymentCards: List<PaymentCardEntity> = emptyList(),
     val stockHoldings: List<StockHoldingEntity> = emptyList(),
+    val stockDividends: List<StockDividendEntity> = emptyList(),
     val recurringExpenses: List<RecurringExpenseEntity> = emptyList(),
     val transactions: List<TransactionEntity> = emptyList(),
     val transactionSplits: List<TransactionSplitEntity> = emptyList(),
-    val manualRewards: List<ManualRewardEntity> = emptyList()
+    val manualRewards: List<ManualRewardEntity> = emptyList(),
+    val assetAllocationTarget: AssetAllocationTarget? = null
 ) {
     val regularAccountCount: Int
         get() = accounts.count { it.type != AccountType.CREDIT_CARD }
 
     companion object {
-        const val CURRENT_BACKUP_VERSION = 2
+        const val CURRENT_BACKUP_VERSION = 3
         const val APP_SIGNATURE = "com.example.accounting.backup"
     }
 }
@@ -141,8 +146,32 @@ object FullBackupSerializer {
                     "marketValueAdjustmentTwd" to stock.marketValueAdjustmentTwd,
                     "pnlAdjustmentTwd" to stock.pnlAdjustmentTwd,
                     "lotSharesSpec" to stock.lotSharesSpec,
+                    "custodianBank" to stock.custodianBank,
+                    "dividendFrequency" to stock.dividendFrequency,
+                    "assetClassOverride" to stock.assetClassOverride,
                     "lastUpdatedAt" to stock.lastUpdatedAt,
                     "createdAt" to stock.createdAt
+                )
+            },
+            "stockDividends" to snapshot.stockDividends.map { div ->
+                linkedMapOf<String, Any?>(
+                    "id" to div.id,
+                    "holdingId" to div.holdingId,
+                    "symbol" to div.symbol,
+                    "exDividendDate" to div.exDividendDate,
+                    "paymentDate" to div.paymentDate,
+                    "sharesHeldAtExDate" to div.sharesHeldAtExDate,
+                    "dividendPerShare" to div.dividendPerShare,
+                    "grossAmount" to div.grossAmount,
+                    "remittanceFee" to div.remittanceFee,
+                    "healthInsuranceFee" to div.healthInsuranceFee,
+                    "netAmount" to div.netAmount,
+                    "status" to div.status,
+                    "isReinvested" to div.isReinvested,
+                    "reinvestedShares" to div.reinvestedShares,
+                    "depositAccountId" to div.depositAccountId,
+                    "recoveryTransactionId" to div.recoveryTransactionId,
+                    "note" to div.note
                 )
             },
             "recurringExpenses" to snapshot.recurringExpenses.map { rec ->
@@ -208,6 +237,15 @@ object FullBackupSerializer {
                     "yearMonth" to reward.yearMonth,
                     "note" to reward.note,
                     "createdAt" to reward.createdAt
+                )
+            },
+            "assetAllocationTarget" to snapshot.assetAllocationTarget?.takeIf { it.isValid }?.let { target ->
+                linkedMapOf<String, Any?>(
+                    "cashPercent" to target.cashPercent,
+                    "stockPercent" to target.stockPercent,
+                    "etfPercent" to target.etfPercent,
+                    "debtPercent" to target.debtPercent,
+                    "rebalanceThresholdPercent" to target.rebalanceThresholdPercent
                 )
             }
         )
@@ -401,10 +439,64 @@ object FullBackupSerializer {
                 pnlAdjustmentTwd = obj.longOrDefault("pnlAdjustmentTwd", 0L)
                     .coerceIn(-MAX_MONETARY_AMOUNT, MAX_MONETARY_AMOUNT),
                 lotSharesSpec = obj.stringOrDefault("lotSharesSpec", "").trim().take(2000),
+                custodianBank = obj.nullableString("custodianBank")?.trim()?.take(40)?.ifEmpty { null },
+                dividendFrequency = obj.nullableString("dividendFrequency")?.trim()?.uppercase()?.take(20)?.ifEmpty { null },
+                assetClassOverride = obj.nullableString("assetClassOverride")?.trim()?.uppercase()?.take(20)?.ifEmpty { null },
                 lastUpdatedAt = obj.longOrDefault("lastUpdatedAt", 0L).coerceAtLeast(0L),
                 createdAt = obj.longOrDefault("createdAt", System.currentTimeMillis())
             )
         }.filter { it.symbol.isNotBlank() }
+
+        val stockDividends = root.objectList("stockDividends").mapNotNull { obj ->
+            val holdingId = obj.longOrDefault("holdingId", 0L)
+            val symbol = obj.stringOrDefault("symbol", "").trim().uppercase().take(MAX_SYMBOL_LENGTH)
+            val exDividendDate = obj.longOrDefault("exDividendDate", 0L)
+            if (holdingId <= 0L || symbol.isBlank() || exDividendDate <= 0L) return@mapNotNull null
+            val sharesHeld = obj.longOrDefault("sharesHeldAtExDate", 0L).coerceIn(0L, 100_000_000_000L)
+            val divPerShare = obj.doubleOrDefault("dividendPerShare", 0.0)
+                .takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(1_000_000.0) ?: 0.0
+            val grossAmount = obj.longOrDefault("grossAmount", 0L).coerceIn(0L, MAX_MONETARY_AMOUNT)
+            val remittanceFee = obj.longOrDefault("remittanceFee", 0L).coerceIn(0L, MAX_MONETARY_AMOUNT)
+            val healthInsuranceFee = obj.longOrDefault("healthInsuranceFee", 0L).coerceIn(0L, MAX_MONETARY_AMOUNT)
+            val fallbackNet = StockDividendCalculator.calculateNetDividendTwd(grossAmount, remittanceFee, healthInsuranceFee)
+            val netAmount = obj.nullableLong("netAmount")?.coerceIn(0L, MAX_MONETARY_AMOUNT) ?: fallbackNet
+            val statusRaw = obj.stringOrDefault("status", StockDividendEntity.STATUS_ESTIMATED).trim().uppercase()
+            val status = if (statusRaw == StockDividendEntity.STATUS_RECEIVED) {
+                StockDividendEntity.STATUS_RECEIVED
+            } else {
+                StockDividendEntity.STATUS_ESTIMATED
+            }
+            val isReceived = status == StockDividendEntity.STATUS_RECEIVED
+            val isReinvested = isReceived && obj.booleanOrDefault("isReinvested", false)
+            val reinvestedShares = if (isReinvested) {
+                obj.nullableLong("reinvestedShares")?.coerceIn(1L, 100_000_000_000L)
+            } else {
+                null
+            }
+            StockDividendEntity(
+                id = obj.longOrDefault("id", 0L),
+                holdingId = holdingId,
+                symbol = symbol,
+                exDividendDate = exDividendDate,
+                paymentDate = obj.nullableLong("paymentDate")?.takeIf { it > 0L },
+                sharesHeldAtExDate = sharesHeld,
+                dividendPerShare = divPerShare,
+                grossAmount = grossAmount,
+                remittanceFee = remittanceFee,
+                healthInsuranceFee = healthInsuranceFee,
+                netAmount = netAmount,
+                status = status,
+                isReinvested = isReinvested,
+                reinvestedShares = reinvestedShares,
+                depositAccountId = obj.nullableLong("depositAccountId")?.takeIf { it > 0L },
+                recoveryTransactionId = if (isReceived) {
+                    obj.nullableLong("recoveryTransactionId")?.takeIf { it > 0L }
+                } else {
+                    null
+                },
+                note = obj.stringOrDefault("note", "").trim().take(200)
+            )
+        }
 
         val recurringExpenses = root.objectList("recurringExpenses").map { obj ->
             RecurringExpenseEntity(
@@ -507,6 +599,21 @@ object FullBackupSerializer {
             )
         }
 
+        @Suppress("UNCHECKED_CAST")
+        val assetAllocationTarget = (root["assetAllocationTarget"] as? Map<String, Any?>)?.let { obj ->
+            val candidate = AssetAllocationTarget(
+                cashPercent = obj.intOrDefault("cashPercent", AssetAllocationTarget.DEFAULT.cashPercent),
+                stockPercent = obj.intOrDefault("stockPercent", AssetAllocationTarget.DEFAULT.stockPercent),
+                etfPercent = obj.intOrDefault("etfPercent", AssetAllocationTarget.DEFAULT.etfPercent),
+                debtPercent = obj.intOrDefault("debtPercent", AssetAllocationTarget.DEFAULT.debtPercent),
+                rebalanceThresholdPercent = obj.intOrDefault(
+                    "rebalanceThresholdPercent",
+                    AssetAllocationTarget.DEFAULT.rebalanceThresholdPercent
+                )
+            )
+            candidate.takeIf { it.isValid }
+        }
+
         FullBackupSnapshot(
             backupVersion = backupVersion,
             exportedAt = exportedAt,
@@ -515,10 +622,12 @@ object FullBackupSerializer {
             subcategories = subcategories,
             paymentCards = paymentCards,
             stockHoldings = stockHoldings,
+            stockDividends = stockDividends,
             recurringExpenses = recurringExpenses,
             transactions = transactions,
             transactionSplits = transactionSplits,
-            manualRewards = manualRewards
+            manualRewards = manualRewards,
+            assetAllocationTarget = assetAllocationTarget
         )
     }
 

@@ -525,6 +525,22 @@ internal fun StockPortfolioSummaryCard(
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                     color = pnlColor
                 )
+                if (portfolio.totalReceivedDividendNetTwd > 0L) {
+                    val totalPnlColor = when {
+                        portfolio.totalPnlWithDividendsTwd > 0L -> ext.expense
+                        portfolio.totalPnlWithDividendsTwd < 0L -> ext.income
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    val totalSign = if (portfolio.totalPnlWithDividendsTwd > 0L) "+" else ""
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "含息總報酬 ${DateAndCurrencyUtils.formatSignedAmount(portfolio.totalPnlWithDividendsTwd, true)} ($totalSign${
+                            String.format(Locale.US, "%.2f%%", portfolio.totalReturnWithDividendsPercent)
+                        }) · 已領淨股利 ${DateAndCurrencyUtils.formatAmount(portfolio.totalReceivedDividendNetTwd)}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = totalPnlColor
+                    )
+                }
                 if (portfolio.totalEstimatedSellCostTwd > 0L) {
                     val discountSuffix = if (valuationConfig.hasFeeDiscount) {
                         "（${valuationConfig.formattedDiscountLabel}）"
@@ -723,6 +739,9 @@ internal fun StockHoldingCard(
                         if (valuation.marketValueAdjustmentTwd != 0L || valuation.pnlAdjustmentTwd != 0L) {
                             append(" · 已校準")
                         }
+                        if (!holding.custodianBank.isNullOrBlank()) {
+                            append(" · 保管 ${holding.custodianBank}")
+                        }
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -737,18 +756,41 @@ internal fun StockHoldingCard(
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = pnlColor
                         )
+                        if (valuation.receivedDividendNetTwd > 0L) {
+                            val totalColor = when {
+                                valuation.totalPnlWithDividendsTwd > 0L -> ext.expense
+                                valuation.totalPnlWithDividendsTwd < 0L -> ext.income
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                            val totalSign = if (valuation.totalPnlWithDividendsTwd > 0L) "+" else ""
+                            Text(
+                                text = "含息報酬 ${DateAndCurrencyUtils.formatSignedAmount(valuation.totalPnlWithDividendsTwd)} ($totalSign${
+                                    String.format(Locale.US, "%.2f%%", valuation.totalReturnWithDividendsPercent)
+                                }) · 領息 ${DateAndCurrencyUtils.formatAmount(valuation.receivedDividendNetTwd, false)}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = totalColor
+                            )
+                        }
                     }
                 } else {
-                    Text(
-                        text = if (holding.currency != "TWD") {
-                            "匯率 1 ${holding.currency} ≈ ${String.format(Locale.US, "%.2f", holding.exchangeRateToTwd)} TWD"
-                        } else {
-                            "點擊可輸入總成本計算損益"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (holding.currency != "TWD") {
+                                "匯率 1 ${holding.currency} ≈ ${String.format(Locale.US, "%.2f", holding.exchangeRateToTwd)} TWD"
+                            } else {
+                                "點擊可輸入總成本計算損益"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (valuation.receivedDividendNetTwd > 0L) {
+                            Text(
+                                text = "已領淨股利 ${DateAndCurrencyUtils.formatAmount(valuation.receivedDividendNetTwd)}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = ext.income
+                            )
+                        }
+                    }
                 }
 
                 Row {

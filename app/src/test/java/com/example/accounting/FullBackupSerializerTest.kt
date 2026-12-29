@@ -17,10 +17,12 @@ import com.example.accounting.data.local.entity.CategoryEntity
 import com.example.accounting.data.local.entity.ManualRewardEntity
 import com.example.accounting.data.local.entity.PaymentCardEntity
 import com.example.accounting.data.local.entity.RecurringExpenseEntity
+import com.example.accounting.data.local.entity.StockDividendEntity
 import com.example.accounting.data.local.entity.StockHoldingEntity
 import com.example.accounting.data.local.entity.SubcategoryEntity
 import com.example.accounting.data.local.entity.TransactionEntity
 import com.example.accounting.data.local.entity.TransactionSplitEntity
+import com.example.accounting.domain.calculator.AssetAllocationTarget
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -387,7 +389,31 @@ class FullBackupSerializerTest {
                     resolvedSymbol = "0050.TW",
                     name = "元大台灣50",
                     shares = BigDecimal.ONE,
-                    averageCost = BigDecimal.TEN
+                    averageCost = BigDecimal.TEN,
+                    custodianBank = "中國信託",
+                    dividendFrequency = "SEMIANNUAL",
+                    assetClassOverride = "ETF"
+                )
+            ),
+            stockDividends = listOf(
+                StockDividendEntity(
+                    id = 1L,
+                    holdingId = 1L,
+                    symbol = "0050",
+                    exDividendDate = 1_750_000_000_000L,
+                    paymentDate = 1_752_000_000_000L,
+                    sharesHeldAtExDate = 100L,
+                    dividendPerShare = 2.0,
+                    grossAmount = 200L,
+                    remittanceFee = 10L,
+                    healthInsuranceFee = 0L,
+                    netAmount = 190L,
+                    status = StockDividendEntity.STATUS_RECEIVED,
+                    isReinvested = true,
+                    reinvestedShares = 2L,
+                    depositAccountId = 1L,
+                    recoveryTransactionId = 1L,
+                    note = "配息備份測試"
                 )
             ),
             recurringExpenses = listOf(RecurringExpenseEntity(id = 1L, name = "房租", amount = 10_000L, billingDay = 1, accountId = 1L, categoryId = 1L)),
@@ -408,7 +434,8 @@ class FullBackupSerializerTest {
                     sortOrder = 0
                 )
             ),
-            manualRewards = listOf(ManualRewardEntity(id = 1L, rewardType = CardRewardType.CASHBACK, rewardName = "現金", amount = 50L, timestamp = 1L, yearMonth = 202601))
+            manualRewards = listOf(ManualRewardEntity(id = 1L, rewardType = CardRewardType.CASHBACK, rewardName = "現金", amount = 50L, timestamp = 1L, yearMonth = 202601)),
+            assetAllocationTarget = AssetAllocationTarget(25, 25, 50, 0, 6)
         )
 
         val encoded = FullBackupSerializer.encode(sample)
@@ -420,6 +447,7 @@ class FullBackupSerializerTest {
             "subcategories" to SubcategoryEntity::class.java,
             "paymentCards" to PaymentCardEntity::class.java,
             "stockHoldings" to StockHoldingEntity::class.java,
+            "stockDividends" to StockDividendEntity::class.java,
             "recurringExpenses" to RecurringExpenseEntity::class.java,
             "transactions" to TransactionEntity::class.java,
             "transactionSplits" to TransactionSplitEntity::class.java,
@@ -578,6 +606,76 @@ class FullBackupSerializerTest {
         val legacyDecoded = FullBackupSerializer.decode(legacyV1Json).getOrThrow()
         assertEquals(1, legacyDecoded.backupVersion)
         assertTrue(legacyDecoded.transactionSplits.isEmpty())
+        assertTrue(legacyDecoded.stockDividends.isEmpty())
+        assertEquals(null, legacyDecoded.assetAllocationTarget)
         assertFalse(legacyDecoded.transactions.single().isReimbursementSettlement)
+    }
+
+    @Test
+    fun stockDividendsAndAssetAllocationTarget_roundTripInV3AndAcceptLegacyV2() {
+        val snapshot = FullBackupSnapshot(
+            backupVersion = 3,
+            exportedAt = 1_766_000_000_000L,
+            accounts = listOf(AccountEntity(id = 1L, name = "中信活存", type = AccountType.BANK, bankCode = "822")),
+            categories = listOf(CategoryEntity(id = 1L, name = "投資收入", type = CategoryType.INCOME, iconKey = "trending_up", colorHex = 0xFF67896B)),
+            stockHoldings = listOf(
+                StockHoldingEntity(
+                    id = 5L,
+                    symbol = "0056",
+                    resolvedSymbol = "0056.TW",
+                    name = "元大高股息",
+                    shares = BigDecimal("1000").stripTrailingZeros(),
+                    averageCost = BigDecimal("35.25"),
+                    lastPrice = 36.0,
+                    custodianBank = "華南銀行",
+                    dividendFrequency = "QUARTERLY",
+                    assetClassOverride = "ETF"
+                )
+            ),
+            stockDividends = listOf(
+                StockDividendEntity(
+                    id = 9L,
+                    holdingId = 5L,
+                    symbol = "0056",
+                    exDividendDate = 1_765_000_000_000L,
+                    paymentDate = 1_765_800_000_000L,
+                    sharesHeldAtExDate = 1_000L,
+                    dividendPerShare = 1.07,
+                    grossAmount = 1_070L,
+                    remittanceFee = 10L,
+                    healthInsuranceFee = 0L,
+                    netAmount = 1_060L,
+                    status = StockDividendEntity.STATUS_RECEIVED,
+                    isReinvested = true,
+                    reinvestedShares = 29L,
+                    depositAccountId = 1L,
+                    recoveryTransactionId = null,
+                    note = "Q4 配息"
+                )
+            ),
+            assetAllocationTarget = AssetAllocationTarget(15, 35, 50, 0, 7)
+        )
+
+        val encoded = FullBackupSerializer.encode(snapshot)
+        val decoded = FullBackupSerializer.decode(encoded).getOrThrow()
+        assertEquals(snapshot, decoded)
+        assertEquals("華南銀行", decoded.stockHoldings.single().custodianBank)
+        assertEquals(1_060L, decoded.stockDividends.single().netAmount)
+        assertEquals(AssetAllocationTarget(15, 35, 50, 0, 7), decoded.assetAllocationTarget)
+
+        // 向下相容 v2 備份（不含 stockDividends 與 assetAllocationTarget）
+        val legacyV2Json = """
+            {
+              "backupVersion": 2,
+              "accounts": [{"id": 1, "name": "現金", "type": "CASH"}],
+              "categories": [{"id": 1, "name": "餐飲", "type": "EXPENSE"}],
+              "stockHoldings": [{"id": 1, "symbol": "0050", "shares": "10", "averageCost": "150"}]
+            }
+        """.trimIndent()
+        val decodedV2 = FullBackupSerializer.decode(legacyV2Json).getOrThrow()
+        assertEquals(2, decodedV2.backupVersion)
+        assertTrue(decodedV2.stockDividends.isEmpty())
+        assertEquals(null, decodedV2.assetAllocationTarget)
+        assertEquals(null, decodedV2.stockHoldings.single().custodianBank)
     }
 }

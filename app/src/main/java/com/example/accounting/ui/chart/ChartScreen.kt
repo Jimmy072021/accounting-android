@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -69,6 +70,7 @@ fun ChartScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val ext = AccountingTheme.extendedColors
     var showMonthPicker by remember { mutableStateOf(false) }
+    var showAllocationTargetDialog by remember { mutableStateOf(false) }
 
     BackHandler(enabled = uiState.drillDownSubcategory != null || uiState.drillDownCategory != null) {
         if (uiState.drillDownSubcategory != null) {
@@ -83,7 +85,7 @@ fun ChartScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // 頂部莫蘭迪色塊區：月份選擇器 + 三段式切換（支出總表 / 收入總表 / 結餘佔比）
+        // 頂部莫蘭迪色塊區：月份選擇器 + 四段式切換（支出總表 / 收入總表 / 結餘佔比 / 資產配置）
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -98,32 +100,61 @@ fun ChartScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = stringResource(R.string.header_chart_stats),
+                    text = if (uiState.mode == ChartMode.ALLOCATION) {
+                        "資產配置"
+                    } else {
+                        stringResource(R.string.header_chart_stats)
+                    },
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = Color.White
                 )
 
-                Row(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(50))
-                        .background(ext.translucentCard)
-                        .clickable(role = Role.Button) { showMonthPicker = true }
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = DateAndCurrencyUtils.formatMonthChip(uiState.selectedYearMonth),
-                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = Color.White
-                    )
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = stringResource(R.string.cd_select_month),
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
+                if (uiState.mode == ChartMode.ALLOCATION) {
+                    Row(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(50))
+                            .background(ext.translucentCard)
+                            .clickable(role = Role.Button) { showAllocationTargetDialog = true }
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = "設定目標配置",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "目標權重",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(50))
+                            .background(ext.translucentCard)
+                            .clickable(role = Role.Button) { showMonthPicker = true }
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = DateAndCurrencyUtils.formatMonthChip(uiState.selectedYearMonth),
+                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = stringResource(R.string.cd_select_month),
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
 
@@ -176,6 +207,17 @@ fun ChartScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            if (uiState.mode == ChartMode.ALLOCATION) {
+                item(key = "asset_allocation_section") {
+                    AssetAllocationSection(
+                        summary = uiState.assetAllocation,
+                        selectedSliceId = uiState.selectedSliceId,
+                        onSliceClick = viewModel::toggleSliceSelection,
+                        onNewCapitalChange = viewModel::updateRebalanceNewCapital,
+                        onEditTargetClick = { showAllocationTargetDialog = true }
+                    )
+                }
+            } else {
             item(key = "quick_metrics") {
                 val summary = uiState.balanceSummary
                 Row(
@@ -505,6 +547,7 @@ fun ChartScreen(
                     }
                 }
             }
+            }
         }
     }
 
@@ -513,6 +556,20 @@ fun ChartScreen(
             currentSelection = uiState.selectedYearMonth,
             onDismiss = { showMonthPicker = false },
             onMonthSelected = viewModel::selectMonth
+        )
+    }
+
+    if (showAllocationTargetDialog) {
+        EditAssetAllocationTargetDialog(
+            currentTarget = uiState.assetAllocation.target,
+            onDismiss = { showAllocationTargetDialog = false },
+            onConfirm = { newTarget ->
+                showAllocationTargetDialog = false
+                viewModel.updateAssetAllocationTarget(newTarget)
+                onShowMessage(
+                    "已更新目標資產配置（現金 ${newTarget.cashPercent}% / 個股 ${newTarget.stockPercent}% / ETF ${newTarget.etfPercent}%）"
+                )
+            }
         )
     }
 }

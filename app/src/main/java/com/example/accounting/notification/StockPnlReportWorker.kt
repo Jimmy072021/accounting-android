@@ -6,6 +6,7 @@ import androidx.work.WorkerParameters
 import com.example.accounting.AccountingApplication
 import com.example.accounting.data.local.AccountingDatabase
 import com.example.accounting.data.local.entity.StockHoldingEntity
+import com.example.accounting.domain.calculator.StockDividendCalculator
 import com.example.accounting.domain.calculator.StockValuationCalculator
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.domain.util.runCatchingCancellable
@@ -61,9 +62,11 @@ class StockPnlReportWorker(
             null
         }
         val repo = container?.repository
-        val stockDao = runCatchingCancellable {
-            AccountingDatabase.getInstance(appContext).stockHoldingDao()
+        val db = runCatchingCancellable {
+            AccountingDatabase.getInstance(appContext)
         }.getOrElse { return Result.retry() }
+        val stockDao = db.stockHoldingDao()
+        val dividendDao = db.stockDividendDao()
 
         val existing = runCatchingCancellable { stockDao.getAllOnce() }.getOrElse { return Result.retry() }
 
@@ -80,12 +83,24 @@ class StockPnlReportWorker(
         }
 
         val latestHoldings = runCatchingCancellable { stockDao.getAllOnce() }.getOrDefault(existing)
+        val allDividends = runCatchingCancellable { dividendDao.getAllOnce() }.getOrDefault(emptyList())
+        val receivedByHolding = StockDividendCalculator.sumReceivedNetDividendsByHolding(allDividends)
+        val custodianByHolding = latestHoldings.associate { it.id to it.custodianBank }
+        val dividendReminders = StockDividendCalculator.findUpcomingReminders(
+            dividends = allDividends,
+            custodianByHoldingId = custodianByHolding
+        )
         val valuationConfig = AppSecurityPreferences.getStockValuationConfig(appContext)
-        val summary = StockValuationCalculator.summarize(latestHoldings, valuationConfig)
+        val summary = StockValuationCalculator.summarize(
+            holdings = latestHoldings,
+            config = valuationConfig,
+            receivedDividendsByHoldingId = receivedByHolding
+        )
         StockPnlNotifier.showStockPnlNotification(
             context = appContext,
             summary = summary,
-            isTest = false
+            isTest = false,
+            dividendReminders = dividendReminders
         )
         return Result.success()
     }

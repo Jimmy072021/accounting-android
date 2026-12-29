@@ -29,7 +29,10 @@ data class StockHoldingEntity(
     val pnlAdjustmentTwd: Long = 0L,  // 券商損益校準微調（台幣，對齊零股／定期定額分批計算差額）
     val lotSharesSpec: String = "",   // 分批零股股數明細（如 "4,4,4,4,5,5"，啟用時比照券商逐筆無條件捨去）
     val lastUpdatedAt: Long = 0L,     // 最後抓價時間戳
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val custodianBank: String? = null, // 保管銀行名稱（如 中國信託、彰化銀行，用於跨行匯費提醒）
+    val dividendFrequency: String? = null, // 配息頻率（ANNUAL / SEMIANNUAL / QUARTERLY / MONTHLY）
+    val assetClassOverride: String? = null // 資產分類手動覆寫（null 採自動規則，或 "ETF" / "TW_STOCK"）
 ) {
     /** 兼容既有 Double 介面的便利次建構子（自動正規化 NaN/Infinity 為 0） */
     constructor(
@@ -47,7 +50,10 @@ data class StockHoldingEntity(
         pnlAdjustmentTwd: Long = 0L,
         lotSharesSpec: String = "",
         lastUpdatedAt: Long = 0L,
-        createdAt: Long = System.currentTimeMillis()
+        createdAt: Long = System.currentTimeMillis(),
+        custodianBank: String? = null,
+        dividendFrequency: String? = null,
+        assetClassOverride: String? = null
     ) : this(
         id = id,
         symbol = symbol,
@@ -63,7 +69,10 @@ data class StockHoldingEntity(
         pnlAdjustmentTwd = pnlAdjustmentTwd,
         lotSharesSpec = lotSharesSpec,
         lastUpdatedAt = lastUpdatedAt,
-        createdAt = createdAt
+        createdAt = createdAt,
+        custodianBank = custodianBank,
+        dividendFrequency = dividendFrequency,
+        assetClassOverride = assetClassOverride
     )
 
     val sharesDouble: Double

@@ -12,6 +12,7 @@ import com.example.accounting.data.local.dao.CategoryDao
 import com.example.accounting.data.local.dao.ManualRewardDao
 import com.example.accounting.data.local.dao.PaymentCardDao
 import com.example.accounting.data.local.dao.RecurringExpenseDao
+import com.example.accounting.data.local.dao.StockDividendDao
 import com.example.accounting.data.local.dao.StockHoldingDao
 import com.example.accounting.data.local.dao.SubcategoryDao
 import com.example.accounting.data.local.dao.TransactionDao
@@ -20,6 +21,7 @@ import com.example.accounting.data.local.entity.CategoryEntity
 import com.example.accounting.data.local.entity.ManualRewardEntity
 import com.example.accounting.data.local.entity.PaymentCardEntity
 import com.example.accounting.data.local.entity.RecurringExpenseEntity
+import com.example.accounting.data.local.entity.StockDividendEntity
 import com.example.accounting.data.local.entity.StockHoldingEntity
 import com.example.accounting.data.local.entity.SubcategoryEntity
 import com.example.accounting.data.local.entity.TransactionEntity
@@ -33,11 +35,12 @@ import com.example.accounting.data.local.entity.TransactionSplitEntity
         TransactionEntity::class,
         TransactionSplitEntity::class,
         StockHoldingEntity::class,
+        StockDividendEntity::class,
         PaymentCardEntity::class,
         RecurringExpenseEntity::class,
         ManualRewardEntity::class
     ],
-    version = 17,
+    version = 18,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -48,6 +51,7 @@ abstract class AccountingDatabase : RoomDatabase() {
     abstract fun subcategoryDao(): SubcategoryDao
     abstract fun transactionDao(): TransactionDao
     abstract fun stockHoldingDao(): StockHoldingDao
+    abstract fun stockDividendDao(): StockDividendDao
     abstract fun paymentCardDao(): PaymentCardDao
     abstract fun recurringExpenseDao(): RecurringExpenseDao
     abstract fun manualRewardDao(): ManualRewardDao
@@ -418,6 +422,51 @@ abstract class AccountingDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 投資與資產負債進階模組（v18）：
+         * 1. 於 `stock_holdings` 新增選配欄位：`custodianBank`、`dividendFrequency`、`assetClassOverride`。
+         * 2. 新增 `stock_dividends` 子表，外鍵關聯 `stock_holdings(id)`（`ON DELETE CASCADE`）、
+         *    `accounts(id)`（`ON DELETE SET NULL`）與 `transactions(id)`（`ON DELETE SET NULL`）。
+         */
+        private val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `stock_holdings` ADD COLUMN `custodianBank` TEXT")
+                db.execSQL("ALTER TABLE `stock_holdings` ADD COLUMN `dividendFrequency` TEXT")
+                db.execSQL("ALTER TABLE `stock_holdings` ADD COLUMN `assetClassOverride` TEXT")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `stock_dividends` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `holdingId` INTEGER NOT NULL,
+                        `symbol` TEXT NOT NULL,
+                        `exDividendDate` INTEGER NOT NULL,
+                        `paymentDate` INTEGER,
+                        `sharesHeldAtExDate` INTEGER NOT NULL,
+                        `dividendPerShare` REAL NOT NULL,
+                        `grossAmount` INTEGER NOT NULL,
+                        `remittanceFee` INTEGER NOT NULL,
+                        `healthInsuranceFee` INTEGER NOT NULL,
+                        `netAmount` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `isReinvested` INTEGER NOT NULL,
+                        `reinvestedShares` INTEGER,
+                        `depositAccountId` INTEGER,
+                        `recoveryTransactionId` INTEGER,
+                        `note` TEXT NOT NULL,
+                        FOREIGN KEY(`holdingId`) REFERENCES `stock_holdings`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`depositAccountId`) REFERENCES `accounts`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL,
+                        FOREIGN KEY(`recoveryTransactionId`) REFERENCES `transactions`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_stock_dividends_holdingId` ON `stock_dividends` (`holdingId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_stock_dividends_exDividendDate` ON `stock_dividends` (`exDividendDate`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_stock_dividends_status` ON `stock_dividends` (`status`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_stock_dividends_depositAccountId` ON `stock_dividends` (`depositAccountId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_stock_dividends_recoveryTransactionId` ON `stock_dividends` (`recoveryTransactionId`)")
+            }
+        }
+
         internal val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -434,7 +483,8 @@ abstract class AccountingDatabase : RoomDatabase() {
             MIGRATION_13_14,
             MIGRATION_14_15,
             MIGRATION_15_16,
-            MIGRATION_16_17
+            MIGRATION_16_17,
+            MIGRATION_17_18
         )
 
         internal const val DATABASE_NAME = "morandi_accounting.db"

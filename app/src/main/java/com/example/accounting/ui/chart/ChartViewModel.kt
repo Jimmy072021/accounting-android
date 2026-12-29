@@ -3,17 +3,24 @@ package com.example.accounting.ui.chart
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.accounting.AppContainer
+import com.example.accounting.data.local.AccountType
+import com.example.accounting.data.local.CardType
 import com.example.accounting.data.local.TransactionType
 import com.example.accounting.data.local.entity.CategoryEntity
 import com.example.accounting.data.local.entity.SubcategoryEntity
 import com.example.accounting.data.local.model.CategoryExpenseSummary
 import com.example.accounting.data.local.model.SubcategoryExpenseSummary
 import com.example.accounting.data.local.model.TransactionWithDetails
+import com.example.accounting.domain.calculator.AssetAllocationCalculator
+import com.example.accounting.domain.calculator.AssetAllocationSummary
+import com.example.accounting.domain.calculator.AssetAllocationTarget
 import com.example.accounting.domain.calculator.DailyExpenseSummary
 import com.example.accounting.domain.calculator.MonthlyBalanceSummary
 import com.example.accounting.domain.calculator.PieChartCalculator
 import com.example.accounting.domain.calculator.PieChartUiModel
 import com.example.accounting.domain.calculator.RolloverBalanceCalculator
+import com.example.accounting.domain.calculator.StockDividendCalculator
+import com.example.accounting.domain.calculator.StockValuationCalculator
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.domain.util.DateAndCurrencyUtils.toYearMonthInt
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -31,7 +38,8 @@ import java.time.YearMonth
 enum class ChartMode(val label: String) {
     EXPENSE("支出總表"),
     INCOME("收入總表"),
-    BALANCE("結餘佔比")
+    BALANCE("結餘佔比"),
+    ALLOCATION("資產配置")
 }
 
 data class DrillDownCategory(
@@ -66,7 +74,8 @@ data class ChartUiState(
     val drillDownSubcategory: DrillDownSubcategory? = null,
     val subcategoryTransactions: List<TransactionWithDetails> = emptyList(),
     val subcategoryTransactionGroups: List<SubcategoryTransactionDayGroup> = emptyList(),
-    val subcategoryTotalAmount: Long = 0L
+    val subcategoryTotalAmount: Long = 0L,
+    val assetAllocation: AssetAllocationSummary = AssetAllocationSummary()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -80,6 +89,7 @@ class ChartViewModel(
     private val selectedSliceIdFlow = MutableStateFlow<String?>(null)
     private val drillDownCategoryFlow = MutableStateFlow<DrillDownCategory?>(null)
     private val drillDownSubcategoryFlow = MutableStateFlow<DrillDownSubcategory?>(null)
+    private val rebalanceNewCapitalFlow = MutableStateFlow(30_000L)
 
     private val balanceSummaryFlow = monthFlow.flatMapLatest { ym ->
         val ymInt = ym.toYearMonthInt()
@@ -182,7 +192,47 @@ class ChartViewModel(
         )
     }
 
-    val uiState: StateFlow<ChartUiState> = combine(
+    private val stockPortfolioForAllocationFlow = combine(
+        repository.observeStockHoldings(),
+        repository.observeAllStockDividends(),
+        appContainer.stockValuationConfig
+    ) { holdings, dividends, valuationConfig ->
+        val receivedByHolding = StockDividendCalculator.sumReceivedNetDividendsByHolding(dividends)
+        StockValuationCalculator.summarize(
+            holdings = holdings,
+            config = valuationConfig,
+            receivedDividendsByHoldingId = receivedByHolding
+        )
+    }
+
+    private val currentCardsForAllocationFlow = monthFlow.flatMapLatest { ym ->
+        repository.observeCardsWithStats(ym.toYearMonthInt())
+    }
+
+    private val assetAllocationFlow = combine(
+        repository.observeAccountsWithBalance(),
+        currentCardsForAllocationFlow,
+        stockPortfolioForAllocationFlow,
+        appContainer.assetAllocationTarget,
+        rebalanceNewCapitalFlow
+    ) { accounts, cards, stockPortfolio, target, newCapitalTwd ->
+        val regularAccountBalances = accounts
+            .filter { it.account.type != AccountType.CREDIT_CARD }
+            .map { it.currentBalance }
+        val creditCardDebtTwd = cards
+            .filter { it.card.cardType == CardType.CREDIT }
+            .sumOf { it.usedCreditLimit }
+            .coerceAtLeast(0L)
+        AssetAllocationCalculator.calculateFromPortfolio(
+            regularAccountBalances = regularAccountBalances,
+            creditCardDebtTwd = creditCardDebtTwd,
+            stockValuations = stockPortfolio.items,
+            target = target,
+            newCapitalTwd = newCapitalTwd
+        )
+    }
+
+    private val chartCoreUiFlow = combine(
         monthFlow,
         modeFlow,
         balanceSummaryFlow,
@@ -225,8 +275,11 @@ class ChartViewModel(
                 }
             }
             ChartMode.BALANCE -> PieChartCalculator.buildBalanceRatioChart(summary)
+            ChartMode.ALLOCATION -> PieChartUiModel()
         }
-        val validSelection = selectedSliceId?.takeIf { id -> pieChart.slices.any { it.id == id } }
+        val validSelection = selectedSliceId?.takeIf { id ->
+            mode == ChartMode.ALLOCATION || pieChart.slices.any { it.id == id }
+        }
         val (activeSubTransactions, subAmountByTxId) = when {
             activeSubcategory == null || activeDrillDown == null -> emptyList<TransactionWithDetails>() to emptyMap()
             mode == ChartMode.EXPENSE -> PieChartCalculator.filterExpenseTransactionsForSubcategory(
@@ -269,11 +322,34 @@ class ChartViewModel(
             subcategoryTransactionGroups = subcategoryGroups,
             subcategoryTotalAmount = subcategoryTotalAmount
         )
+    }
+
+    val uiState: StateFlow<ChartUiState> = combine(
+        chartCoreUiFlow,
+        assetAllocationFlow
+    ) { core, allocation ->
+        val effectiveSelection = if (core.mode == ChartMode.ALLOCATION) {
+            core.selectedSliceId?.takeIf { id -> allocation.pieChart.slices.any { it.id == id } }
+        } else {
+            core.selectedSliceId
+        }
+        core.copy(
+            selectedSliceId = effectiveSelection,
+            assetAllocation = allocation
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = ChartUiState()
     )
+
+    fun updateRebalanceNewCapital(amountTwd: Long) {
+        rebalanceNewCapitalFlow.value = amountTwd.coerceIn(0L, 99_999_999_999L)
+    }
+
+    fun updateAssetAllocationTarget(target: AssetAllocationTarget) {
+        appContainer.setAssetAllocationTarget(target)
+    }
 
     fun selectMonth(yearMonth: YearMonth) {
         appContainer.selectYearMonth(yearMonth)

@@ -15,6 +15,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import com.example.accounting.MainActivity
 import com.example.accounting.R
+import com.example.accounting.domain.calculator.DividendReminderKind
+import com.example.accounting.domain.calculator.StockDividendReminderItem
 import com.example.accounting.domain.calculator.StockPortfolioSummary
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import java.time.ZonedDateTime
@@ -36,7 +38,11 @@ data class StockPnlNotificationText(
 
 object StockPnlNotificationFormatter {
 
-    fun format(summary: StockPortfolioSummary, isTest: Boolean = false): StockPnlNotificationText {
+    fun format(
+        summary: StockPortfolioSummary,
+        isTest: Boolean = false,
+        dividendReminders: List<StockDividendReminderItem> = emptyList()
+    ): StockPnlNotificationText {
         val prefix = if (isTest) "【測試】" else ""
 
         if (summary.items.isEmpty()) {
@@ -45,10 +51,29 @@ object StockPnlNotificationFormatter {
             return StockPnlNotificationText(title = title, shortBody = body, expandedBody = body)
         }
 
+        val reminderLines = dividendReminders.take(3).map { item ->
+            val div = item.dividend
+            val tag = when (item.kind) {
+                DividendReminderKind.EX_DIVIDEND_TOMORROW -> "明日除息"
+                DividendReminderKind.EX_DIVIDEND_TODAY -> "今日除息"
+                DividendReminderKind.PAYMENT_TODAY -> "今日發息"
+            }
+            val netText = DateAndCurrencyUtils.formatAmount(div.netAmount)
+            val custodianHint = item.custodianBank?.takeIf { it.isNotBlank() }
+                ?.let { "（保管行：$it）" }
+                .orEmpty()
+            "• [$tag] ${div.symbol} 預估實領 $netText$custodianHint"
+        }
+
         if (!summary.hasAnyCostBasis) {
             val title = "${prefix}股票總市值 ${DateAndCurrencyUtils.formatAmount(summary.totalMarketValueTwd)}"
-            val body = "共 ${summary.items.size} 檔持股，填寫平均買入成本後即可每日推送總賺賠金額與報酬率 %。"
-            return StockPnlNotificationText(title = title, shortBody = body, expandedBody = body)
+            val baseBody = "共 ${summary.items.size} 檔持股，填寫平均買入成本後即可每日推送總賺賠金額與報酬率 %。"
+            val expanded = if (reminderLines.isNotEmpty()) {
+                "$baseBody\n配息提醒：\n${reminderLines.joinToString("\n")}"
+            } else {
+                baseBody
+            }
+            return StockPnlNotificationText(title = title, shortBody = baseBody, expandedBody = expanded)
         }
 
         val pnl = summary.totalUnrealizedPnlTwd
@@ -73,9 +98,18 @@ object StockPnlNotificationFormatter {
             ""
         }
 
+        val dividendSummaryPart = if (summary.totalReceivedDividendNetTwd > 0L) {
+            val totalSign = if (summary.totalPnlWithDividendsTwd > 0L) "+" else ""
+            "｜含息 ${DateAndCurrencyUtils.formatSignedAmount(summary.totalPnlWithDividendsTwd, showCurrency = true)} ($totalSign${
+                String.format(Locale.US, "%.2f%%", summary.totalReturnWithDividendsPercent)
+            })"
+        } else {
+            ""
+        }
+
         val shortBody = "${dailyPart}市值 ${DateAndCurrencyUtils.formatAmount(summary.totalMarketValueTwd)}｜成本 ${
             DateAndCurrencyUtils.formatAmount(summary.totalCostBasisTwd)
-        }"
+        }$dividendSummaryPart"
 
         val topDetails = summary.items
             .filter { it.hasCostBasis }
@@ -88,16 +122,19 @@ object StockPnlNotificationFormatter {
                 "• ${item.holding.name} (${item.holding.symbol})：$itemPnl ($itemPct)"
             }
 
-        val expandedBody = if (topDetails.isNotEmpty()) {
-            "$shortBody\n$topDetails\n點擊查看完整股票損益圖表"
-        } else {
-            "$shortBody\n點擊查看完整股票損益圖表"
+        val expandedParts = buildList {
+            add(shortBody)
+            if (topDetails.isNotEmpty()) add(topDetails)
+            if (reminderLines.isNotEmpty()) {
+                add("配息／除息提醒：\n${reminderLines.joinToString("\n")}")
+            }
+            add("點擊查看完整股票損益與配息日曆")
         }
 
         return StockPnlNotificationText(
             title = title,
             shortBody = shortBody,
-            expandedBody = expandedBody
+            expandedBody = expandedParts.joinToString("\n")
         )
     }
 }
@@ -227,12 +264,17 @@ object StockPnlNotifier {
     fun showStockPnlNotification(
         context: Context,
         summary: StockPortfolioSummary,
-        isTest: Boolean = false
+        isTest: Boolean = false,
+        dividendReminders: List<StockDividendReminderItem> = emptyList()
     ): Boolean {
         if (!DailyReminderNotifier.hasNotificationPermission(context)) return false
         ensureChannel(context)
 
-        val formatted = StockPnlNotificationFormatter.format(summary, isTest = isTest)
+        val formatted = StockPnlNotificationFormatter.format(
+            summary = summary,
+            isTest = isTest,
+            dividendReminders = dividendReminders
+        )
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
             action = StockPnlScheduler.ACTION_STOCK_PNL_REMINDER

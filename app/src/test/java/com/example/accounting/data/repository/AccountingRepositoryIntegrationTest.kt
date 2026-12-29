@@ -12,7 +12,10 @@ import com.example.accounting.data.local.CardType
 import com.example.accounting.data.local.CategoryType
 import com.example.accounting.data.local.TransactionType
 import com.example.accounting.data.local.entity.RecurringExpenseEntity
+import com.example.accounting.data.local.entity.StockDividendEntity
 import com.example.accounting.data.local.entity.StockHoldingEntity
+import com.example.accounting.domain.calculator.AssetAllocationTarget
+import com.example.accounting.domain.calculator.StockValuationConfig
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -967,5 +970,111 @@ class AccountingRepositoryIntegrationTest {
         val refreshedParent = database.transactionDao().getById(parentTxId)!!
         repository.deleteTransaction(refreshedParent).getOrThrow()
         assertTrue(database.transactionDao().getSplitsByParentIdOnce(parentTxId).isEmpty())
+    }
+
+    @Test
+    fun stockDividendAndAssetAllocationBackup_endToEndWorkflow() = runTest {
+        var currentTarget = AssetAllocationTarget(15, 35, 50, 0, 6)
+        var restoredTarget: AssetAllocationTarget? = null
+        val repo = AccountingRepository(
+            database = database,
+            stockValuationConfigProvider = { StockValuationConfig.DEFAULT },
+            assetAllocationTargetProvider = { currentTarget },
+            onRestoreAssetAllocationTarget = { restoredTarget = it }
+        )
+        repo.ensureSeeded()
+
+        val bank = database.accountDao().getAllOnce().first { it.type == AccountType.BANK }
+        database.accountDao().update(bank.copy(initialBalance = 50_000L))
+
+        val holdingId = database.stockHoldingDao().insert(
+            StockHoldingEntity(
+                symbol = "0056",
+                resolvedSymbol = "0056.TW",
+                name = "元大高股息",
+                shares = BigDecimal("1000"),
+                averageCost = BigDecimal("35"),
+                lastPrice = 36.0,
+                previousClose = 35.9,
+                currency = "TWD",
+                exchangeRateToTwd = 1.0,
+                custodianBank = "華南銀行",
+                dividendFrequency = "QUARTERLY",
+                assetClassOverride = "ETF"
+            )
+        )
+
+        val exTs = DateAndCurrencyUtils.localDateToTimestamp(LocalDate.of(2026, 4, 15))
+        val payTs = DateAndCurrencyUtils.localDateToTimestamp(LocalDate.of(2026, 5, 10))
+        val savedDiv = repo.saveStockDividend(
+            holdingId = holdingId,
+            exDividendDate = exTs,
+            paymentDate = payTs,
+            sharesHeldAtExDate = 1_000L,
+            dividendPerShare = 1.07,
+            remittanceFee = 10L,
+            healthInsuranceFee = 0L,
+            note = "Q2 配息"
+        ).getOrThrow()
+        assertEquals(1_070L, savedDiv.grossAmount)
+        assertEquals(1_060L, savedDiv.netAmount)
+        assertEquals(StockDividendEntity.STATUS_ESTIMATED, savedDiv.status)
+
+        // 標記已入帳並自動建立股利收入交易
+        val receiveResult = repo.markDividendReceived(
+            dividendId = savedDiv.id,
+            depositAccountId = bank.id,
+            remittanceFee = 10L,
+            healthInsuranceFee = 0L,
+            createIncomeTransaction = true
+        ).getOrThrow()
+        assertEquals(1_060L, receiveResult.netAmountTwd)
+        assertTrue(receiveResult.recoveryTransactionId != null)
+
+        // 銀行餘額增加 +1,060，持股含息總報酬包含這筆實領淨股利
+        val bankAfterReceive = repo.observeAccountsWithBalance().first()
+            .first { it.account.id == bank.id }.currentBalance
+        assertEquals(51_060L, bankAfterReceive)
+        val summaryAfterReceive = repo.getStockPortfolioSummaryOnce()
+        assertEquals(1_060L, summaryAfterReceive.totalReceivedDividendNetTwd)
+        assertEquals(
+            summaryAfterReceive.totalUnrealizedPnlTwd + 1_060L,
+            summaryAfterReceive.totalPnlWithDividendsTwd
+        )
+
+        // 股利再投入 +30 股（成本 1,060 元）-> 持股應變為 1,030 股
+        val reinvestResult = repo.reinvestDividend(
+            dividendId = savedDiv.id,
+            reinvestedShares = 30L,
+            reinvestTotalCostOriginal = 1_060.0
+        ).getOrThrow()
+        assertEquals(0, reinvestResult.holding.shares.compareTo(BigDecimal("1030")))
+        assertTrue(database.stockDividendDao().getById(savedDiv.id)!!.isReinvested)
+
+        // FullBackup v3 備份 → 重置 → 還原：完整保留配息紀錄、持股新欄位與資產配置目標
+        val json = repo.buildFullBackupJson()
+        val parsed = repo.parseFullBackupJson(json).getOrThrow()
+        assertEquals(3, parsed.backupVersion)
+        assertEquals(1, parsed.stockDividends.size)
+        assertEquals(currentTarget, parsed.assetAllocationTarget)
+
+        currentTarget = AssetAllocationTarget.DEFAULT
+        repo.resetAllData()
+        assertTrue(database.stockDividendDao().getAllOnce().isEmpty())
+
+        val restoreReport = repo.restoreFromFullBackup(parsed).getOrThrow()
+        assertEquals(0, restoreReport.droppedStockDividends)
+        assertEquals(AssetAllocationTarget(15, 35, 50, 0, 6), restoredTarget)
+        val restoredDiv = database.stockDividendDao().getAllOnce().single()
+        assertTrue(restoredDiv.isReceived)
+        assertTrue(restoredDiv.isReinvested)
+        assertEquals(30L, restoredDiv.reinvestedShares)
+
+        // 取消入帳並刪除股利收入交易 -> 銀行餘額回到 50,000，配息恢復預估狀態
+        repo.unmarkDividendReceived(restoredDiv.id, deleteIncomeTransaction = true).getOrThrow()
+        val bankAfterUnmark = repo.observeAccountsWithBalance().first()
+            .first { it.account.id == bank.id }.currentBalance
+        assertEquals(50_000L, bankAfterUnmark)
+        assertFalse(database.stockDividendDao().getById(restoredDiv.id)!!.isReceived)
     }
 }

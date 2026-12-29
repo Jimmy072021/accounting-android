@@ -4,6 +4,7 @@ import com.example.accounting.data.local.AccountingDatabase
 import com.example.accounting.data.local.entity.StockHoldingEntity
 import com.example.accounting.data.remote.StockPriceService
 import com.example.accounting.data.remote.StockQuote
+import com.example.accounting.domain.calculator.StockDividendCalculator
 import com.example.accounting.domain.calculator.StockPortfolioSummary
 import com.example.accounting.domain.calculator.StockValuationCalculator
 import com.example.accounting.domain.calculator.StockValuationConfig
@@ -22,16 +23,23 @@ internal class StockHoldingRepositoryHelper(
     private val stockValuationConfigProvider: () -> StockValuationConfig = { StockValuationConfig.DEFAULT }
 ) {
     private val stockHoldingDao = database.stockHoldingDao()
+    private val stockDividendDao = database.stockDividendDao()
     private val stockRefreshMutex = Mutex()
 
     fun observeStockHoldings(): Flow<List<StockHoldingEntity>> =
         stockHoldingDao.observeAll()
 
-    suspend fun getStockPortfolioSummaryOnce(): StockPortfolioSummary =
-        StockValuationCalculator.summarize(
-            holdings = stockHoldingDao.getAllOnce(),
-            config = stockValuationConfigProvider()
+    suspend fun getStockPortfolioSummaryOnce(): StockPortfolioSummary {
+        val holdings = stockHoldingDao.getAllOnce()
+        val receivedDividendsByHolding = StockDividendCalculator.sumReceivedNetDividendsByHolding(
+            stockDividendDao.getAllOnce()
         )
+        return StockValuationCalculator.summarize(
+            holdings = holdings,
+            config = stockValuationConfigProvider(),
+            receivedDividendsByHoldingId = receivedDividendsByHolding
+        )
+    }
 
     suspend fun lookupStockQuote(symbolInput: String): Result<StockQuote> =
         stockPriceService.fetchQuote(symbolInput)
@@ -45,6 +53,10 @@ internal class StockHoldingRepositoryHelper(
         marketValueAdjustmentTwd: Long = 0L,
         pnlAdjustmentTwd: Long = 0L,
         lotSharesSpec: String = "",
+        custodianBank: String? = null,
+        dividendFrequency: String? = null,
+        assetClassOverride: String? = null,
+        preserveExistingMetadataWhenNull: Boolean = false,
         prefetchedQuote: StockQuote? = null
     ): Result<StockHoldingEntity> = runCatchingCancellable {
         val normalizedSymbol = symbolInput.trim().uppercase()
@@ -67,6 +79,12 @@ internal class StockHoldingRepositoryHelper(
         val normalizedLotsSpec = StockValuationCalculator.formatLotSharesSpec(
             StockValuationCalculator.parseLotSharesSpec(lotSharesSpec)
         )
+        val resolvedCustodian = custodianBank?.trim()?.take(40)?.ifEmpty { null }
+            ?: if (preserveExistingMetadataWhenNull) existing?.custodianBank else null
+        val resolvedFrequency = dividendFrequency?.trim()?.uppercase()?.take(20)?.ifEmpty { null }
+            ?: if (preserveExistingMetadataWhenNull) existing?.dividendFrequency else null
+        val resolvedAssetOverride = assetClassOverride?.trim()?.uppercase()?.take(20)?.ifEmpty { null }
+            ?: if (preserveExistingMetadataWhenNull) existing?.assetClassOverride else null
 
         val entity = StockHoldingEntity(
             id = id,
@@ -82,6 +100,9 @@ internal class StockHoldingRepositoryHelper(
             marketValueAdjustmentTwd = marketValueAdjustmentTwd,
             pnlAdjustmentTwd = pnlAdjustmentTwd,
             lotSharesSpec = normalizedLotsSpec,
+            custodianBank = resolvedCustodian,
+            dividendFrequency = resolvedFrequency,
+            assetClassOverride = resolvedAssetOverride,
             lastUpdatedAt = quote?.fetchedAt ?: fallbackExisting?.lastUpdatedAt ?: 0L,
             createdAt = existing?.createdAt ?: System.currentTimeMillis()
         )
@@ -197,6 +218,9 @@ internal class StockHoldingRepositoryHelper(
                 marketValueAdjustmentTwd = mvAdj,
                 pnlAdjustmentTwd = pnlAdj,
                 lotSharesSpec = preservedLotSpec,
+                custodianBank = existing?.custodianBank,
+                dividendFrequency = existing?.dividendFrequency,
+                assetClassOverride = existing?.assetClassOverride,
                 lastUpdatedAt = quote?.fetchedAt ?: System.currentTimeMillis(),
                 createdAt = existing?.createdAt ?: System.currentTimeMillis()
             )

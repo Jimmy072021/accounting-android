@@ -565,7 +565,7 @@ internal fun AccountScreenDialogsHost(
             showScreenshotOcr = stockOcrBetaEnabled,
             onLookupQuote = viewModel::lookupStockQuote,
             onDismiss = onDismissAddStock,
-            onConfirm = { symbol, name, shares, avgCost, mvAdjustmentTwd, pnlAdjustmentTwd, lotSharesSpec, quote, onFinished ->
+            onConfirm = { symbol, name, shares, avgCost, mvAdjustmentTwd, pnlAdjustmentTwd, lotSharesSpec, custodianBank, dividendFrequency, assetClassOverride, quote, onFinished ->
                 viewModel.saveStockHolding(
                     symbolInput = symbol,
                     customName = name,
@@ -574,6 +574,9 @@ internal fun AccountScreenDialogsHost(
                     marketValueAdjustmentTwd = mvAdjustmentTwd,
                     pnlAdjustmentTwd = pnlAdjustmentTwd,
                     lotSharesSpec = lotSharesSpec,
+                    custodianBank = custodianBank,
+                    dividendFrequency = dividendFrequency,
+                    assetClassOverride = assetClassOverride,
                     prefetchedQuote = quote,
                     onDone = { success ->
                         onFinished()
@@ -591,7 +594,7 @@ internal fun AccountScreenDialogsHost(
             showScreenshotOcr = stockOcrBetaEnabled,
             onLookupQuote = viewModel::lookupStockQuote,
             onDismiss = onDismissEditStock,
-            onConfirm = { symbol, name, shares, avgCost, mvAdjustmentTwd, pnlAdjustmentTwd, lotSharesSpec, quote, onFinished ->
+            onConfirm = { symbol, name, shares, avgCost, mvAdjustmentTwd, pnlAdjustmentTwd, lotSharesSpec, custodianBank, dividendFrequency, assetClassOverride, quote, onFinished ->
                 viewModel.saveStockHolding(
                     id = stock.id,
                     symbolInput = symbol,
@@ -601,6 +604,9 @@ internal fun AccountScreenDialogsHost(
                     marketValueAdjustmentTwd = mvAdjustmentTwd,
                     pnlAdjustmentTwd = pnlAdjustmentTwd,
                     lotSharesSpec = lotSharesSpec,
+                    custodianBank = custodianBank,
+                    dividendFrequency = dividendFrequency,
+                    assetClassOverride = assetClassOverride,
                     prefetchedQuote = quote,
                     onDone = { success ->
                         onFinished()

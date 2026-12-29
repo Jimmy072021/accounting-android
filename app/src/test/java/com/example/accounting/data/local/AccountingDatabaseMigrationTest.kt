@@ -10,6 +10,7 @@ import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.accounting.data.local.entity.ManualRewardEntity
+import com.example.accounting.data.local.entity.StockDividendEntity
 import com.example.accounting.data.local.entity.StockHoldingEntity
 import com.example.accounting.data.local.entity.TransactionSplitEntity
 import kotlinx.coroutines.test.runTest
@@ -185,7 +186,7 @@ class AccountingDatabaseMigrationTest {
             )
             assertEquals(2, migratedDb.transactionDao().getSplitsByParentIdOnce(tx.id).size)
 
-            // 確認後續版本新增的資料表皆可正常讀寫
+            // 確認後續版本新增的資料表皆可正常讀寫（含 v18 stock_dividends 與新持股欄位）
             val stockId = migratedDb.stockHoldingDao().insert(
                 StockHoldingEntity(
                     symbol = "0050",
@@ -194,11 +195,32 @@ class AccountingDatabaseMigrationTest {
                     shares = 51.0,
                     averageCost = 91.98,
                     lastPrice = 91.3,
-                    lotSharesSpec = "10, 20, 21"
+                    lotSharesSpec = "10, 20, 21",
+                    custodianBank = "中國信託",
+                    dividendFrequency = "SEMIANNUAL",
+                    assetClassOverride = "ETF"
                 )
             )
             assertTrue(stockId > 0L)
-            assertEquals("10, 20, 21", migratedDb.stockHoldingDao().getById(stockId)?.lotSharesSpec)
+            val savedStock = migratedDb.stockHoldingDao().getById(stockId)
+            assertEquals("10, 20, 21", savedStock?.lotSharesSpec)
+            assertEquals("中國信託", savedStock?.custodianBank)
+
+            val divId = migratedDb.stockDividendDao().insert(
+                StockDividendEntity(
+                    holdingId = stockId,
+                    symbol = "0050",
+                    exDividendDate = 1700000500000L,
+                    sharesHeldAtExDate = 51L,
+                    dividendPerShare = 2.0,
+                    grossAmount = 102L,
+                    remittanceFee = 10L,
+                    healthInsuranceFee = 0L,
+                    netAmount = 92L
+                )
+            )
+            assertTrue(divId > 0L)
+            assertEquals(1, migratedDb.stockDividendDao().getAllOnce().size)
 
             val rewardId = migratedDb.manualRewardDao().insert(
                 ManualRewardEntity(
@@ -390,6 +412,76 @@ class AccountingDatabaseMigrationTest {
             assertEquals(0, c.getInt(0))
         }
         db17.close()
+    }
+
+    @Test
+    fun migrate17To18_preservesHoldingsAndEnforcesDividendCascade() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_helper_17_to_18.db"
+        createdDbNames.add(dbName)
+        val dbPath = context.getDatabasePath(dbName).apply { parentFile?.mkdirs() }.absolutePath
+
+        migrationTestHelper.createDatabase(dbPath, 17).apply {
+            execSQL(
+                """
+                INSERT INTO `stock_holdings` (
+                    `id`, `symbol`, `resolvedSymbol`, `name`, `shares`, `averageCost`,
+                    `lastPrice`, `previousClose`, `currency`, `exchangeRateToTwd`,
+                    `marketValueAdjustmentTwd`, `pnlAdjustmentTwd`, `lotSharesSpec`, `lastUpdatedAt`, `createdAt`
+                ) VALUES (
+                    88, '0056', '0056.TW', '元大高股息', '1000', '35.5',
+                    36.2, 36.0, 'TWD', 1.0,
+                    0, 0, '', 1700000000000, 1700000000000
+                )
+                """.trimIndent()
+            )
+            close()
+        }
+
+        val db18 = migrationTestHelper.runMigrationsAndValidate(
+            dbPath,
+            18,
+            true,
+            *AccountingDatabase.ALL_MIGRATIONS
+        )
+        db18.execSQL("PRAGMA foreign_keys=ON")
+
+        // 既有持股資料完整保留且 3 個新可選欄位預設為 NULL
+        db18.query("SELECT symbol, custodianBank, dividendFrequency, assetClassOverride FROM stock_holdings WHERE id = 88").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("0056", c.getString(0))
+            assertTrue(c.isNull(1))
+            assertTrue(c.isNull(2))
+            assertTrue(c.isNull(3))
+        }
+
+        // 新增配息紀錄並驗證刪除持股時 ON DELETE CASCADE 自動清理
+        db18.execSQL(
+            """
+            INSERT INTO `stock_dividends` (
+                `holdingId`, `symbol`, `exDividendDate`, `paymentDate`, `sharesHeldAtExDate`,
+                `dividendPerShare`, `grossAmount`, `remittanceFee`, `healthInsuranceFee`,
+                `netAmount`, `status`, `isReinvested`, `reinvestedShares`,
+                `depositAccountId`, `recoveryTransactionId`, `note`
+            ) VALUES (
+                88, '0056', 1750000000000, NULL, 1000,
+                1.07, 1070, 10, 0,
+                1060, 'ESTIMATED', 0, NULL,
+                NULL, NULL, 'v18 配息測試'
+            )
+            """.trimIndent()
+        )
+        db18.query("SELECT COUNT(*) FROM stock_dividends WHERE holdingId = 88").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(1, c.getInt(0))
+        }
+
+        db18.execSQL("DELETE FROM stock_holdings WHERE id = 88")
+        db18.query("SELECT COUNT(*) FROM stock_dividends WHERE holdingId = 88").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(0, c.getInt(0))
+        }
+        db18.close()
     }
 
     private fun createSqliteDbAtVersion(

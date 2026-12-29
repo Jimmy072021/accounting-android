@@ -13,6 +13,7 @@ import com.example.accounting.data.remote.CardPresetSyncManager
 import com.example.accounting.data.remote.RewardExclusionRuleManager
 import com.example.accounting.data.remote.StockTaxRuleSyncManager
 import com.example.accounting.data.repository.AccountingRepository
+import com.example.accounting.domain.calculator.AssetAllocationTarget
 import com.example.accounting.domain.calculator.StockValuationConfig
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.domain.util.runCatchingCancellable
@@ -29,6 +30,7 @@ import com.example.accounting.notification.RecurringExpenseScheduler
 import com.example.accounting.notification.StockPnlNotifier
 import com.example.accounting.notification.StockPnlScheduler
 import com.example.accounting.security.AppSecurityPreferences
+import com.example.accounting.security.AssetAllocationPreferences
 import com.example.accounting.security.AutoBackupPasswordVault
 import com.example.accounting.security.DatabaseKeyUnwrapException
 import com.example.accounting.security.NavBarAutoHideOption
@@ -67,6 +69,9 @@ class AppContainer(
     private val _stockValuationConfig = MutableStateFlow(AppSecurityPreferences.getStockValuationConfig(application))
     val stockValuationConfig: StateFlow<StockValuationConfig> = _stockValuationConfig.asStateFlow()
 
+    private val _assetAllocationTarget = MutableStateFlow(AssetAllocationPreferences.getTarget(application))
+    val assetAllocationTarget: StateFlow<AssetAllocationTarget> = _assetAllocationTarget.asStateFlow()
+
     val repository: AccountingRepository = AccountingRepository(
         database = database,
         onTransactionsChanged = {
@@ -75,7 +80,13 @@ class AppContainer(
         },
         savePreRestoreSnapshot = { json -> savePreRestoreSnapshotToInternalStorage(json) },
         clearPreRestoreSnapshots = { clearPreRestoreSnapshotsFromInternalStorage() },
-        stockValuationConfigProvider = { _stockValuationConfig.value }
+        stockValuationConfigProvider = { _stockValuationConfig.value },
+        assetAllocationTargetProvider = { _assetAllocationTarget.value },
+        onRestoreAssetAllocationTarget = { restored ->
+            val sanitized = restored.sanitizedOrDefault()
+            _assetAllocationTarget.value = sanitized
+            AssetAllocationPreferences.setTarget(application, sanitized)
+        }
     )
     val rewardExclusionRuleManager: RewardExclusionRuleManager = RewardExclusionRuleManager(application)
     val cardPresetSyncManager: CardPresetSyncManager = CardPresetSyncManager(application)
@@ -203,6 +214,13 @@ class AppContainer(
         val sanitized = config.sanitized()
         _stockValuationConfig.value = sanitized
         AppSecurityPreferences.setStockValuationConfig(application, sanitized)
+    }
+
+    fun setAssetAllocationTarget(target: AssetAllocationTarget) {
+        val sanitized = target.sanitizedOrDefault()
+        _assetAllocationTarget.value = sanitized
+        AssetAllocationPreferences.setTarget(application, sanitized)
+        AutoBackupPreferences.markDataMutated(application)
     }
 
     fun postGlobalNotice(message: String) {

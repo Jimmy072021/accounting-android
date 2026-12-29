@@ -7,6 +7,8 @@ import com.example.accounting.data.local.AccountType
 import com.example.accounting.data.local.AccountingDatabase
 import com.example.accounting.data.local.DefaultSeedData
 import com.example.accounting.data.local.TransactionType
+import com.example.accounting.domain.calculator.AssetAllocationTarget
+import com.example.accounting.domain.calculator.StockDividendCalculator
 import com.example.accounting.domain.calculator.StockValuationCalculator
 import com.example.accounting.domain.calculator.StockValuationConfig
 import com.example.accounting.domain.util.DateAndCurrencyUtils
@@ -23,12 +25,13 @@ data class RestoreBackupReport(
     val droppedRecurringExpenses: Int = 0,
     val droppedTransactions: Int = 0,
     val droppedTransactionSplits: Int = 0,
+    val droppedStockDividends: Int = 0,
     val duplicateIdsCollapsed: Int = 0,
     val preRestoreSnapshotPath: String? = null
 ) {
     val totalDroppedCount: Int
         get() = droppedSubcategories + droppedCards + droppedRecurringExpenses +
-            droppedTransactions + droppedTransactionSplits
+            droppedTransactions + droppedTransactionSplits + droppedStockDividends
 
     val regularAccountCount: Int
         get() = restoredSnapshot.regularAccountCount
@@ -52,13 +55,16 @@ internal class AccountingBackupAndExportHelper(
     private val onTransactionsChanged: () -> Unit,
     private val savePreRestoreSnapshot: (suspend (String) -> String?)? = null,
     private val clearPreRestoreSnapshots: (suspend () -> Unit)? = null,
-    private val stockValuationConfigProvider: () -> StockValuationConfig = { StockValuationConfig.DEFAULT }
+    private val stockValuationConfigProvider: () -> StockValuationConfig = { StockValuationConfig.DEFAULT },
+    private val assetAllocationTargetProvider: () -> AssetAllocationTarget = { AssetAllocationTarget.DEFAULT },
+    private val onRestoreAssetAllocationTarget: ((AssetAllocationTarget) -> Unit)? = null
 ) {
     private val accountDao = database.accountDao()
     private val categoryDao = database.categoryDao()
     private val subcategoryDao = database.subcategoryDao()
     private val transactionDao = database.transactionDao()
     private val stockHoldingDao = database.stockHoldingDao()
+    private val stockDividendDao = database.stockDividendDao()
     private val paymentCardDao = database.paymentCardDao()
     private val recurringExpenseDao = database.recurringExpenseDao()
     private val manualRewardDao = database.manualRewardDao()
@@ -73,10 +79,12 @@ internal class AccountingBackupAndExportHelper(
                 subcategories = subcategoryDao.getAllOnce(),
                 paymentCards = paymentCardDao.getAllOnce(),
                 stockHoldings = stockHoldingDao.getAllOnce(),
+                stockDividends = stockDividendDao.getAllOnce(),
                 recurringExpenses = recurringExpenseDao.getAllOnce(),
                 transactions = transactionDao.getAllOnce(),
                 transactionSplits = transactionDao.getAllSplitsOnce(),
-                manualRewards = manualRewardDao.getAllOnce()
+                manualRewards = manualRewardDao.getAllOnce(),
+                assetAllocationTarget = assetAllocationTargetProvider().sanitizedOrDefault()
             )
         }
         return FullBackupSerializer.encode(snapshot)
@@ -116,11 +124,13 @@ internal class AccountingBackupAndExportHelper(
             var droppedRecurring = 0
             var droppedTransactions = 0
             var droppedTransactionSplits = 0
+            var droppedStockDividends = 0
             var duplicateIdsCollapsed = 0
             lateinit var actualRestored: FullBackupSnapshot
 
             database.withTransaction {
                 // 先依外鍵相依順序（子表 -> 父表）清空既有資料
+                stockDividendDao.deleteAll()
                 transactionDao.deleteAllSplits()
                 transactionDao.deleteAll()
                 recurringExpenseDao.deleteAll()
@@ -174,6 +184,7 @@ internal class AccountingBackupAndExportHelper(
                     stockHoldingDao.insertAll(dedupStocks)
                 }
                 val insertedStocks = stockHoldingDao.getAllOnce()
+                val validStockIds = insertedStocks.map { it.id }.toSet()
 
                 val (dedupRecurring, dupRec) = deduplicateByPositiveId(snapshot.recurringExpenses) { it.id }
                 duplicateIdsCollapsed += dupRec
@@ -235,6 +246,23 @@ internal class AccountingBackupAndExportHelper(
                 }
                 val insertedSplits = transactionDao.getAllSplitsOnce()
 
+                val (dedupDividends, dupDividends) = deduplicateByPositiveId(snapshot.stockDividends) { it.id }
+                duplicateIdsCollapsed += dupDividends
+                val validDividends = dedupDividends
+                    .filter { div -> div.holdingId in validStockIds }
+                    .map { div ->
+                        div.copy(
+                            depositAccountId = div.depositAccountId?.takeIf { it in validAccountIds },
+                            recoveryTransactionId = div.recoveryTransactionId
+                                ?.takeIf { div.isReceived && it in validTransactionIds }
+                        )
+                    }
+                droppedStockDividends = dedupDividends.size - validDividends.size
+                if (validDividends.isNotEmpty()) {
+                    stockDividendDao.insertAll(validDividends)
+                }
+                val insertedDividends = stockDividendDao.getAllOnce()
+
                 val (dedupRewards, dupRew) = deduplicateByPositiveId(snapshot.manualRewards) { it.id }
                 duplicateIdsCollapsed += dupRew
                 if (dedupRewards.isNotEmpty()) {
@@ -250,11 +278,16 @@ internal class AccountingBackupAndExportHelper(
                     subcategories = insertedSubcategories,
                     paymentCards = insertedCards,
                     stockHoldings = insertedStocks,
+                    stockDividends = insertedDividends,
                     recurringExpenses = insertedRecurring,
                     transactions = insertedTransactions,
                     transactionSplits = insertedSplits,
-                    manualRewards = insertedRewards
+                    manualRewards = insertedRewards,
+                    assetAllocationTarget = snapshot.assetAllocationTarget?.takeIf { it.isValid }
                 )
+            }
+            snapshot.assetAllocationTarget?.takeIf { it.isValid }?.let { restoredTarget ->
+                onRestoreAssetAllocationTarget?.invoke(restoredTarget)
             }
             onTransactionsChanged()
             RestoreBackupReport(
@@ -264,6 +297,7 @@ internal class AccountingBackupAndExportHelper(
                 droppedRecurringExpenses = droppedRecurring,
                 droppedTransactions = droppedTransactions,
                 droppedTransactionSplits = droppedTransactionSplits,
+                droppedStockDividends = droppedStockDividends,
                 duplicateIdsCollapsed = duplicateIdsCollapsed,
                 preRestoreSnapshotPath = preRestorePath
             )
@@ -353,13 +387,20 @@ internal class AccountingBackupAndExportHelper(
             )
         }
 
-        // 4. 股票持股（N3：改用 StockValuationCalculator 與 App 顯示一致，包含分批零股與校準值）
+        // 4. 股票持股（N3：改用 StockValuationCalculator 與 App 顯示一致，包含分批零股、校準值與已領配息）
         sb.appendLine()
         sb.appendLine("【股票持股】")
         sb.appendLine("代碼,報價代碼,名稱,股數,平均成本,最新現價,幣別,換算匯率,約當台幣市值")
         val valuationConfig = stockValuationConfigProvider()
+        val receivedDividendsByHolding = StockDividendCalculator.sumReceivedNetDividendsByHolding(
+            stockDividendDao.getAllOnce()
+        )
         stocks.forEach { stock ->
-            val twdValue = StockValuationCalculator.evaluate(stock, valuationConfig).marketValueTwd
+            val twdValue = StockValuationCalculator.evaluate(
+                holding = stock,
+                config = valuationConfig,
+                receivedDividendNetTwd = receivedDividendsByHolding[stock.id] ?: 0L
+            ).marketValueTwd
             sb.appendLine(
                 listOf(
                     escapeCsvCell(stock.symbol),
@@ -419,6 +460,7 @@ internal class AccountingBackupAndExportHelper(
 
     suspend fun resetAllData() {
         database.withTransaction {
+            stockDividendDao.deleteAll()
             transactionDao.deleteAllSplits()
             transactionDao.deleteAll()
             recurringExpenseDao.deleteAll()

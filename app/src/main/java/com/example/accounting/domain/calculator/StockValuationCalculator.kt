@@ -101,7 +101,10 @@ data class StockHoldingValuation(
     val dailyChangePercent: Double,
     val dailyPnlTwd: Long = 0L,
     val hasDailyChange: Boolean = false,
-    val allocationPercent: Double = 0.0
+    val allocationPercent: Double = 0.0,
+    val receivedDividendNetTwd: Long = 0L,
+    val totalPnlWithDividendsTwd: Long = unrealizedPnlTwd,
+    val totalReturnWithDividendsPercent: Double = unrealizedPnlPercent
 ) {
     val estimatedSellCostTwd: Long
         get() = estimatedSellFeeTwd + estimatedSellTaxTwd
@@ -114,6 +117,9 @@ data class StockPortfolioSummary(
     val totalEstimatedSellCostTwd: Long = 0L,
     val totalUnrealizedPnlTwd: Long = 0L,
     val totalUnrealizedPnlPercent: Double = 0.0,
+    val totalReceivedDividendNetTwd: Long = 0L,
+    val totalPnlWithDividendsTwd: Long = 0L,
+    val totalReturnWithDividendsPercent: Double = 0.0,
     val totalDailyPnlTwd: Long = 0L,
     val totalDailyChangePercent: Double = 0.0,
     val hasAnyCostBasis: Boolean = false,
@@ -279,7 +285,8 @@ object StockValuationCalculator {
 
     fun evaluate(
         holding: StockHoldingEntity,
-        config: StockValuationConfig = StockValuationConfig.DEFAULT
+        config: StockValuationConfig = StockValuationConfig.DEFAULT,
+        receivedDividendNetTwd: Long = 0L
     ): StockHoldingValuation {
         val sharesBd = holding.shares.takeIf { it > BigDecimal.ZERO } ?: BigDecimal.ZERO
         val avgCostBd = holding.averageCost.takeIf { it > BigDecimal.ZERO } ?: BigDecimal.ZERO
@@ -416,6 +423,18 @@ object StockValuationCalculator {
             0L
         }
 
+        val safeReceivedDividend = receivedDividendNetTwd.coerceAtLeast(0L)
+        val totalPnlWithDividends = if (hasValidCostComparison) {
+            unrealizedPnlTwd + safeReceivedDividend
+        } else {
+            safeReceivedDividend
+        }
+        val totalReturnWithDividendsPct = if (hasValidCostComparison && costBasisTwd > 0L) {
+            (totalPnlWithDividends.toDouble() / costBasisTwd.toDouble()) * 100.0
+        } else {
+            unrealizedPnlPercent
+        }
+
         return StockHoldingValuation(
             holding = holding,
             marketValueOriginal = marketValueOriginal,
@@ -432,15 +451,25 @@ object StockValuationCalculator {
             dailyChange = dailyChange,
             dailyChangePercent = dailyChangePercent,
             dailyPnlTwd = dailyPnlTwd,
-            hasDailyChange = hasPrevClose
+            hasDailyChange = hasPrevClose,
+            receivedDividendNetTwd = safeReceivedDividend,
+            totalPnlWithDividendsTwd = totalPnlWithDividends,
+            totalReturnWithDividendsPercent = totalReturnWithDividendsPct
         )
     }
 
     fun summarize(
         holdings: List<StockHoldingEntity>,
-        config: StockValuationConfig = StockValuationConfig.DEFAULT
+        config: StockValuationConfig = StockValuationConfig.DEFAULT,
+        receivedDividendsByHoldingId: Map<Long, Long> = emptyMap()
     ): StockPortfolioSummary {
-        val rawEvaluated = holdings.map { evaluate(it, config) }
+        val rawEvaluated = holdings.map { holding ->
+            evaluate(
+                holding = holding,
+                config = config,
+                receivedDividendNetTwd = receivedDividendsByHoldingId[holding.id] ?: 0L
+            )
+        }
         val totalMarketValue = rawEvaluated.sumOf { it.marketValueTwd }
         val evaluated = rawEvaluated.map { item ->
             val pct = if (totalMarketValue > 0L && item.marketValueTwd > 0L) {
@@ -456,6 +485,18 @@ object StockValuationCalculator {
         val totalPnl = withCost.sumOf { it.unrealizedPnlTwd }
         val totalPnlPercent = if (totalCost > 0L) {
             (totalPnl.toDouble() / totalCost.toDouble()) * 100.0
+        } else {
+            0.0
+        }
+        val totalReceivedDividend = evaluated.sumOf { it.receivedDividendNetTwd }
+        val totalPnlWithDiv = if (withCost.isNotEmpty()) {
+            withCost.sumOf { it.totalPnlWithDividendsTwd } +
+                evaluated.filterNot { it.hasCostBasis }.sumOf { it.receivedDividendNetTwd }
+        } else {
+            totalReceivedDividend
+        }
+        val totalReturnWithDivPct = if (totalCost > 0L) {
+            (totalPnlWithDiv.toDouble() / totalCost.toDouble()) * 100.0
         } else {
             0.0
         }
@@ -481,6 +522,9 @@ object StockValuationCalculator {
             totalEstimatedSellCostTwd = totalSellCost,
             totalUnrealizedPnlTwd = totalPnl,
             totalUnrealizedPnlPercent = totalPnlPercent,
+            totalReceivedDividendNetTwd = totalReceivedDividend,
+            totalPnlWithDividendsTwd = totalPnlWithDiv,
+            totalReturnWithDividendsPercent = totalReturnWithDivPct,
             totalDailyPnlTwd = totalDailyPnl,
             totalDailyChangePercent = totalDailyChangePct,
             hasAnyCostBasis = withCost.isNotEmpty(),

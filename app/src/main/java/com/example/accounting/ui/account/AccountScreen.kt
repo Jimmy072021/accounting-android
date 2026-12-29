@@ -27,12 +27,14 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Balance
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,6 +61,7 @@ import com.example.accounting.R
 import com.example.accounting.data.local.entity.AccountEntity
 import com.example.accounting.data.local.entity.ManualRewardEntity
 import com.example.accounting.data.local.entity.PaymentCardEntity
+import com.example.accounting.data.local.entity.StockDividendEntity
 import com.example.accounting.data.local.entity.StockHoldingEntity
 import com.example.accounting.data.local.model.ReimbursableSplitWithParent
 import com.example.accounting.data.local.model.TransactionWithDetails
@@ -125,6 +128,13 @@ fun AccountScreen(
     var showStockValuationConfigDialog by remember { mutableStateOf(false) }
     var isScanningPortfolioOcr by remember { mutableStateOf(false) }
     var portfolioOcrResult by remember { mutableStateOf<StockPortfolioOcrResult?>(null) }
+
+    var showAddDividendDialog by remember { mutableStateOf(false) }
+    var editingDividend by remember { mutableStateOf<StockDividendEntity?>(null) }
+    var deletingDividend by remember { mutableStateOf<StockDividendEntity?>(null) }
+    var receivingDividend by remember { mutableStateOf<StockDividendEntity?>(null) }
+    var unmarkingDividend by remember { mutableStateOf<StockDividendEntity?>(null) }
+    var reinvestingDividend by remember { mutableStateOf<StockDividendEntity?>(null) }
 
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -525,6 +535,12 @@ fun AccountScreen(
             }
 
             AssetSectionTab.STOCKS -> {
+                val holdingsList = remember(uiState.stockPortfolio.items) {
+                    uiState.stockPortfolio.items.map { it.holding }
+                }
+                val holdingsById = remember(holdingsList) {
+                    holdingsList.associateBy { it.id }
+                }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
@@ -559,6 +575,20 @@ fun AccountScreen(
                             )
                         }
                     } else {
+                        item(key = "stock_dividend_calendar") {
+                            StockDividendCalendarCard(
+                                dividends = uiState.stockDividends,
+                                holdingsById = holdingsById,
+                                annualSummary = uiState.annualDividendSummary,
+                                hasHoldings = holdingsList.isNotEmpty(),
+                                onAddDividend = { showAddDividendDialog = true },
+                                onEditDividend = { editingDividend = it },
+                                onDeleteDividend = { deletingDividend = it },
+                                onMarkReceived = { receivingDividend = it },
+                                onUnmarkReceived = { unmarkingDividend = it },
+                                onReinvestDividend = { reinvestingDividend = it }
+                            )
+                        }
                         item(key = "stock_allocation_chart") {
                             StockAllocationCard(portfolio = uiState.stockPortfolio)
                         }
@@ -834,6 +864,147 @@ fun AccountScreen(
                     splitId = splitItem.split.id,
                     deleteRecoveryTransaction = deleteRecoveryTx
                 )
+            }
+        )
+    }
+
+    val allHoldings = remember(uiState.stockPortfolio.items) {
+        uiState.stockPortfolio.items.map { it.holding }
+    }
+    val allHoldingsById = remember(allHoldings) { allHoldings.associateBy { it.id } }
+
+    if (showAddDividendDialog && allHoldings.isNotEmpty()) {
+        StockDividendEditorDialog(
+            holdings = allHoldings,
+            initialDividend = null,
+            onDismiss = { showAddDividendDialog = false },
+            onConfirm = { id, holdingId, exDate, payDate, shares, divPerShare, remittanceFee, nhiFee, note ->
+                showAddDividendDialog = false
+                viewModel.saveStockDividend(
+                    id = id,
+                    holdingId = holdingId,
+                    exDividendDate = exDate,
+                    paymentDate = payDate,
+                    sharesHeldAtExDate = shares,
+                    dividendPerShare = divPerShare,
+                    remittanceFee = remittanceFee,
+                    healthInsuranceFee = nhiFee,
+                    note = note
+                )
+            }
+        )
+    }
+
+    editingDividend?.let { div ->
+        StockDividendEditorDialog(
+            holdings = allHoldings,
+            initialDividend = div,
+            onDismiss = { editingDividend = null },
+            onConfirm = { id, holdingId, exDate, payDate, shares, divPerShare, remittanceFee, nhiFee, note ->
+                editingDividend = null
+                viewModel.saveStockDividend(
+                    id = id,
+                    holdingId = holdingId,
+                    exDividendDate = exDate,
+                    paymentDate = payDate,
+                    sharesHeldAtExDate = shares,
+                    dividendPerShare = divPerShare,
+                    remittanceFee = remittanceFee,
+                    healthInsuranceFee = nhiFee,
+                    note = note
+                )
+            }
+        )
+    }
+
+    receivingDividend?.let { div ->
+        MarkDividendReceivedDialog(
+            dividend = div,
+            holding = allHoldingsById[div.holdingId],
+            accounts = uiState.accounts,
+            onDismiss = { receivingDividend = null },
+            onConfirm = { depositAccountId, remittanceFee, nhiFee, grossOverride, createIncomeTx ->
+                receivingDividend = null
+                viewModel.markDividendReceived(
+                    dividendId = div.id,
+                    depositAccountId = depositAccountId,
+                    remittanceFee = remittanceFee,
+                    healthInsuranceFee = nhiFee,
+                    grossAmountOverride = grossOverride,
+                    createIncomeTransaction = createIncomeTx
+                )
+            }
+        )
+    }
+
+    reinvestingDividend?.let { div ->
+        ReinvestDividendDialog(
+            dividend = div,
+            holding = allHoldingsById[div.holdingId],
+            onDismiss = { reinvestingDividend = null },
+            onConfirm = { shares, totalCost ->
+                reinvestingDividend = null
+                viewModel.reinvestDividend(
+                    dividendId = div.id,
+                    reinvestedShares = shares,
+                    reinvestTotalCostOriginal = totalCost
+                )
+            }
+        )
+    }
+
+    unmarkingDividend?.let { div ->
+        val hasIncomeTx = div.recoveryTransactionId != null
+        AlertDialog(
+            onDismissRequest = { unmarkingDividend = null },
+            title = { Text("取消 ${div.symbol} 配息入帳？") },
+            text = {
+                Text(
+                    if (hasIncomeTx) {
+                        "此筆配息已連動股利收入交易（${DateAndCurrencyUtils.formatAmount(div.netAmount)}），取消入帳時是否一併刪除該筆股利收入交易並扣回帳戶餘額？"
+                    } else {
+                        "確定要將此筆配息恢復為「預估」狀態嗎？"
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        unmarkingDividend = null
+                        viewModel.unmarkDividendReceived(
+                            dividendId = div.id,
+                            deleteIncomeTransaction = hasIncomeTx
+                        )
+                    }
+                ) {
+                    Text(if (hasIncomeTx) "取消並刪除入帳交易" else "確認取消", color = ext.expense)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { unmarkingDividend = null }) { Text("返回") }
+            }
+        )
+    }
+
+    deletingDividend?.let { div ->
+        AlertDialog(
+            onDismissRequest = { deletingDividend = null },
+            title = { Text("刪除 ${div.symbol} 配息紀錄？") },
+            text = {
+                Text("確定要刪除除息日 ${DateAndCurrencyUtils.formatFullDate(div.exDividendDate)} 的配息紀錄嗎？")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        deletingDividend = null
+                        viewModel.deleteStockDividend(div)
+                    }
+                ) {
+                    Text("確定刪除", color = ext.expense)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingDividend = null }) { Text("取消") }
             }
         )
     }

@@ -13,6 +13,7 @@ import com.example.accounting.data.local.CardType
 import com.example.accounting.data.local.entity.AccountEntity
 import com.example.accounting.data.local.entity.ManualRewardEntity
 import com.example.accounting.data.local.entity.PaymentCardEntity
+import com.example.accounting.data.local.entity.StockDividendEntity
 import com.example.accounting.data.local.entity.StockHoldingEntity
 import com.example.accounting.data.local.model.AccountWithBalance
 import com.example.accounting.data.local.model.CardPortfolioSummary
@@ -24,6 +25,8 @@ import com.example.accounting.data.local.model.TransactionWithDetails
 import com.example.accounting.data.remote.StockQuote
 import com.example.accounting.data.repository.AccountingRepository
 import com.example.accounting.data.repository.ReconcileMode
+import com.example.accounting.domain.calculator.AnnualDividendSummary
+import com.example.accounting.domain.calculator.StockDividendCalculator
 import com.example.accounting.domain.calculator.StockPortfolioSummary
 import com.example.accounting.domain.calculator.StockValuationCalculator
 import com.example.accounting.domain.calculator.StockValuationConfig
@@ -60,6 +63,10 @@ data class AccountUiState(
     val rewardHub: RewardHubSummary = RewardHubSummary(),
     val creditCardDebt: Long = 0L,
     val stockPortfolio: StockPortfolioSummary = StockPortfolioSummary(),
+    val stockDividends: List<StockDividendEntity> = emptyList(),
+    val annualDividendSummary: AnnualDividendSummary = AnnualDividendSummary(
+        year = DateAndCurrencyUtils.currentDate().year
+    ),
     val totalAssets: Long = 0L,
     val isRefreshingStocks: Boolean = false,
     val isSyncingAccounts: Boolean = false,
@@ -132,20 +139,35 @@ class AccountViewModel(
         )
     }
 
-    private val stockPortfolioFlow = combine(
+    private val stockBundleFlow = combine(
         repository.observeStockHoldings(),
+        repository.observeAllStockDividends(),
         stockValuationConfig
-    ) { stockEntities, valuationConfig ->
-        StockValuationCalculator.summarize(stockEntities, valuationConfig)
+    ) { stockEntities, dividends, valuationConfig ->
+        val receivedByHolding = StockDividendCalculator.sumReceivedNetDividendsByHolding(dividends)
+        val portfolio = StockValuationCalculator.summarize(
+            holdings = stockEntities,
+            config = valuationConfig,
+            receivedDividendsByHoldingId = receivedByHolding
+        )
+        val annualSummary = StockDividendCalculator.summarizeAnnualDividends(
+            dividends = dividends,
+            year = DateAndCurrencyUtils.currentDate().year
+        )
+        StockBundle(
+            portfolio = portfolio,
+            dividends = dividends,
+            annualDividendSummary = annualSummary
+        )
     }
 
     private val baseAssetsFlow = combine(
         activeTabFlow,
         repository.observeAccountsWithBalance(),
         cardsWithStatsFlow,
-        stockPortfolioFlow,
+        stockBundleFlow,
         refreshBundleFlow
-    ) { tab, allAccounts, cards, stockPortfolio, refresh ->
+    ) { tab, allAccounts, cards, stockBundle, refresh ->
         val regularAccounts = allAccounts.filter { it.account.type != AccountType.CREDIT_CARD }
         val cardSummary = CardPortfolioSummary(
             cards = cards,
@@ -158,7 +180,9 @@ class AccountViewModel(
             tab = tab,
             regularAccounts = regularAccounts,
             cardSummary = cardSummary,
-            stockPortfolio = stockPortfolio,
+            stockPortfolio = stockBundle.portfolio,
+            stockDividends = stockBundle.dividends,
+            annualDividendSummary = stockBundle.annualDividendSummary,
             refreshingStocks = refresh.refreshingStocks,
             accountSync = refresh.accountSync
         )
@@ -215,6 +239,8 @@ class AccountViewModel(
             rewardHub = rewardHub,
             creditCardDebt = creditDebt,
             stockPortfolio = assets.stockPortfolio,
+            stockDividends = assets.stockDividends,
+            annualDividendSummary = assets.annualDividendSummary,
             totalAssets = accountTotal + stockTotal - creditDebt,
             isRefreshingStocks = assets.refreshingStocks,
             isSyncingAccounts = assets.accountSync.isSyncing,
@@ -254,11 +280,19 @@ class AccountViewModel(
         val accountSync: AccountSyncState
     )
 
+    private data class StockBundle(
+        val portfolio: StockPortfolioSummary,
+        val dividends: List<StockDividendEntity>,
+        val annualDividendSummary: AnnualDividendSummary
+    )
+
     private data class AssetsBundle(
         val tab: AssetSectionTab,
         val regularAccounts: List<AccountWithBalance>,
         val cardSummary: CardPortfolioSummary,
         val stockPortfolio: StockPortfolioSummary,
+        val stockDividends: List<StockDividendEntity>,
+        val annualDividendSummary: AnnualDividendSummary,
         val refreshingStocks: Boolean,
         val accountSync: AccountSyncState
     )
@@ -788,6 +822,9 @@ class AccountViewModel(
         marketValueAdjustmentTwd: Long = 0L,
         pnlAdjustmentTwd: Long = 0L,
         lotSharesSpec: String = "",
+        custodianBank: String? = null,
+        dividendFrequency: String? = null,
+        assetClassOverride: String? = null,
         prefetchedQuote: StockQuote?,
         onDone: (Boolean) -> Unit = {}
     ) {
@@ -802,6 +839,9 @@ class AccountViewModel(
                     marketValueAdjustmentTwd = marketValueAdjustmentTwd,
                     pnlAdjustmentTwd = pnlAdjustmentTwd,
                     lotSharesSpec = lotSharesSpec,
+                    custodianBank = custodianBank,
+                    dividendFrequency = dividendFrequency,
+                    assetClassOverride = assetClassOverride,
                     prefetchedQuote = prefetchedQuote
                 ).onSuccess { saved ->
                     val priceInfo = if (saved.lastPrice > 0.0) {
@@ -815,6 +855,114 @@ class AccountViewModel(
                     feedbackMessageFlow.value = it.message ?: "儲存持股失敗"
                     onDone(false)
                 }
+            }
+        }
+    }
+
+    // ===== Stock Dividend Actions =====
+
+    fun saveStockDividend(
+        id: Long = 0L,
+        holdingId: Long,
+        exDividendDate: Long,
+        paymentDate: Long?,
+        sharesHeldAtExDate: Long,
+        dividendPerShare: Double,
+        remittanceFee: Long,
+        healthInsuranceFee: Long,
+        note: String
+    ) {
+        viewModelScope.launch {
+            repository.saveStockDividend(
+                id = id,
+                holdingId = holdingId,
+                exDividendDate = exDividendDate,
+                paymentDate = paymentDate,
+                sharesHeldAtExDate = sharesHeldAtExDate,
+                dividendPerShare = dividendPerShare,
+                remittanceFee = remittanceFee,
+                healthInsuranceFee = healthInsuranceFee,
+                note = note
+            ).onSuccess { saved ->
+                feedbackMessageFlow.value = "已儲存 ${saved.symbol} 配息紀錄（預估實領 ${DateAndCurrencyUtils.formatAmount(saved.netAmount)}）"
+            }.onFailure {
+                feedbackMessageFlow.value = it.message ?: "儲存配息紀錄失敗"
+            }
+        }
+    }
+
+    fun deleteStockDividend(dividend: StockDividendEntity) {
+        viewModelScope.launch {
+            repository.deleteStockDividend(dividend)
+                .onSuccess { feedbackMessageFlow.value = "已刪除 ${dividend.symbol} 配息紀錄" }
+                .onFailure { feedbackMessageFlow.value = it.message ?: "刪除配息紀錄失敗" }
+        }
+    }
+
+    fun markDividendReceived(
+        dividendId: Long,
+        depositAccountId: Long?,
+        remittanceFee: Long,
+        healthInsuranceFee: Long,
+        grossAmountOverride: Long?,
+        createIncomeTransaction: Boolean
+    ) {
+        viewModelScope.launch {
+            repository.markDividendReceived(
+                dividendId = dividendId,
+                depositAccountId = depositAccountId,
+                remittanceFee = remittanceFee,
+                healthInsuranceFee = healthInsuranceFee,
+                grossAmountOverride = grossAmountOverride,
+                createIncomeTransaction = createIncomeTransaction
+            ).onSuccess { result ->
+                val netStr = DateAndCurrencyUtils.formatAmount(result.netAmountTwd)
+                feedbackMessageFlow.value = if (result.recoveryTransactionId != null) {
+                    "已標記配息入帳 $netStr，並自動寫入股利收入交易"
+                } else {
+                    "已標記配息入帳 $netStr（計入含息報酬）"
+                }
+            }.onFailure {
+                feedbackMessageFlow.value = it.message ?: "標記配息入帳失敗"
+            }
+        }
+    }
+
+    fun unmarkDividendReceived(
+        dividendId: Long,
+        deleteIncomeTransaction: Boolean
+    ) {
+        viewModelScope.launch {
+            repository.unmarkDividendReceived(
+                dividendId = dividendId,
+                deleteIncomeTransaction = deleteIncomeTransaction
+            ).onSuccess {
+                feedbackMessageFlow.value = if (deleteIncomeTransaction) {
+                    "已取消配息入帳，並刪除對應股利收入交易"
+                } else {
+                    "已取消配息入帳，恢復為預估狀態"
+                }
+            }.onFailure {
+                feedbackMessageFlow.value = it.message ?: "取消配息入帳失敗"
+            }
+        }
+    }
+
+    fun reinvestDividend(
+        dividendId: Long,
+        reinvestedShares: Long,
+        reinvestTotalCostOriginal: Double?
+    ) {
+        viewModelScope.launch {
+            repository.reinvestDividend(
+                dividendId = dividendId,
+                reinvestedShares = reinvestedShares,
+                reinvestTotalCostOriginal = reinvestTotalCostOriginal
+            ).onSuccess { result ->
+                feedbackMessageFlow.value =
+                    "已完成 ${result.holding.symbol} 股利再投入 +${result.reinvestedShares} 股（最新共 ${result.holding.shares.stripTrailingZeros().toPlainString()} 股）"
+            }.onFailure {
+                feedbackMessageFlow.value = it.message ?: "股利再投入失敗"
             }
         }
     }

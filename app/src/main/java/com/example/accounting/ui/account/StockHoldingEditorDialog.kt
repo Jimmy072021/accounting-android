@@ -53,6 +53,8 @@ import androidx.compose.ui.unit.dp
 import com.example.accounting.data.local.entity.StockHoldingEntity
 import com.example.accounting.data.ocr.StockScreenshotOcrEngine
 import com.example.accounting.data.remote.StockQuote
+import com.example.accounting.domain.calculator.AssetAllocationClass
+import com.example.accounting.domain.calculator.DividendFrequency
 import com.example.accounting.domain.calculator.StockValuationCalculator
 import com.example.accounting.domain.calculator.StockValuationConfig
 import com.example.accounting.domain.util.DateAndCurrencyUtils
@@ -62,6 +64,7 @@ import java.util.Locale
 import kotlin.math.abs
 
 private val QuickStockSymbols = listOf("2330", "0050", "0056", "00878", "00919", "006208", "AAPL", "NVDA")
+private val QuickCustodianBanks = listOf("中國信託", "華南銀行", "永豐銀行", "元大銀行", "台灣銀行", "兆豐銀行", "台北富邦")
 
 internal enum class StockCostInputMode(val label: String) {
     TOTAL_COST("輸入總成本"),
@@ -83,6 +86,9 @@ fun StockHoldingEditorDialog(
         marketValueAdjustmentTwd: Long,
         pnlAdjustmentTwd: Long,
         lotSharesSpec: String,
+        custodianBank: String?,
+        dividendFrequency: String?,
+        assetClassOverride: String?,
         prefetchedQuote: StockQuote?,
         onFinished: () -> Unit
     ) -> Unit
@@ -106,6 +112,15 @@ fun StockHoldingEditorDialog(
     }
     var lotSharesText by remember(initialHolding?.id) {
         mutableStateOf(initialHolding?.lotSharesSpec.orEmpty())
+    }
+    var custodianBankText by remember(initialHolding?.id) {
+        mutableStateOf(initialHolding?.custodianBank.orEmpty())
+    }
+    var dividendFrequencyKey by remember(initialHolding?.id) {
+        mutableStateOf(initialHolding?.dividendFrequency)
+    }
+    var assetClassOverrideKey by remember(initialHolding?.id) {
+        mutableStateOf(initialHolding?.assetClassOverride)
     }
     var isScanningLotOcr by remember { mutableStateOf(false) }
     var appendNextLotScan by remember { mutableStateOf(false) }
@@ -743,6 +758,118 @@ fun StockHoldingEditorDialog(
                         savedPnlAdjustmentTwd = 0L
                     }
                 )
+
+                // 配息與資產配置進階設定（選填）
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = ext.contentCard,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "配息與資產配置設定（選填）",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        OutlinedTextField(
+                            value = custodianBankText,
+                            onValueChange = { custodianBankText = it.take(40) },
+                            label = { Text("保管銀行（跨行匯費判斷用）") },
+                            placeholder = { Text("例：中國信託、華南銀行") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = ext.sageDark)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            QuickCustodianBanks.forEach { bank ->
+                                val selected = custodianBankText.trim() == bank
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (selected) ext.headerBackground else ext.sageLight)
+                                        .clickable {
+                                            custodianBankText = if (selected) "" else bank
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = bank,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                        color = if (selected) Color.White else ext.sageDark
+                                    )
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = "配息頻率",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            val freqOptions = listOf<Pair<String?, String>>(null to "未設定") +
+                                DividendFrequency.entries.map { it.storageKey to it.label }
+                            freqOptions.forEach { option ->
+                                val selected = dividendFrequencyKey == option.first
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (selected) ext.headerBackground else ext.sageLight)
+                                        .clickable { dividendFrequencyKey = option.first }
+                                        .padding(horizontal = 9.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = option.second,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (selected) Color.White else ext.sageDark
+                                    )
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = "資產配置分類（預設依代碼自動辨識 ETF / 個股）",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val classOptions = listOf<Pair<String?, String>>(
+                                null to "自動判斷",
+                                AssetAllocationClass.ETF.storageKey to "ETF",
+                                AssetAllocationClass.TW_STOCK.storageKey to "個股"
+                            )
+                            classOptions.forEach { option ->
+                                val selected = assetClassOverrideKey == option.first
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (selected) ext.headerBackground else ext.sageLight)
+                                        .clickable { assetClassOverrideKey = option.first }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = option.second,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (selected) Color.White else ext.sageDark
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
@@ -758,6 +885,9 @@ fun StockHoldingEditorDialog(
                         effectiveMarketValueAdjustmentTwd,
                         effectivePnlAdjustmentTwd,
                         lotSharesText,
+                        custodianBankText.trim().ifEmpty { null },
+                        dividendFrequencyKey,
+                        assetClassOverrideKey,
                         fetchedQuote
                     ) {
                         isSubmitting = false
