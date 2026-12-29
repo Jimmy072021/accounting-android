@@ -20,6 +20,7 @@ import com.example.accounting.data.local.entity.RecurringExpenseEntity
 import com.example.accounting.data.local.entity.StockHoldingEntity
 import com.example.accounting.data.local.entity.SubcategoryEntity
 import com.example.accounting.data.local.entity.TransactionEntity
+import com.example.accounting.data.local.entity.TransactionSplitEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -391,6 +392,22 @@ class FullBackupSerializerTest {
             ),
             recurringExpenses = listOf(RecurringExpenseEntity(id = 1L, name = "房租", amount = 10_000L, billingDay = 1, accountId = 1L, categoryId = 1L)),
             transactions = listOf(TransactionEntity(id = 1L, type = TransactionType.EXPENSE, amount = 100L, accountId = 1L, categoryId = 1L, timestamp = 1L, yearMonth = 202601)),
+            transactionSplits = listOf(
+                TransactionSplitEntity(
+                    id = 1L,
+                    parentTransactionId = 1L,
+                    categoryId = 1L,
+                    subcategoryId = 1L,
+                    amount = 100L,
+                    note = "拆分測試",
+                    isReimbursable = true,
+                    counterpartyName = "室友",
+                    isSettled = false,
+                    settledAt = null,
+                    settlementTransactionId = null,
+                    sortOrder = 0
+                )
+            ),
             manualRewards = listOf(ManualRewardEntity(id = 1L, rewardType = CardRewardType.CASHBACK, rewardName = "現金", amount = 50L, timestamp = 1L, yearMonth = 202601))
         )
 
@@ -405,6 +422,7 @@ class FullBackupSerializerTest {
             "stockHoldings" to StockHoldingEntity::class.java,
             "recurringExpenses" to RecurringExpenseEntity::class.java,
             "transactions" to TransactionEntity::class.java,
+            "transactionSplits" to TransactionSplitEntity::class.java,
             "manualRewards" to ManualRewardEntity::class.java
         )
 
@@ -466,5 +484,100 @@ class FullBackupSerializerTest {
         assertEquals(30_000, decoded.transactions.size)
         assertEquals(txs.first(), decoded.transactions.first())
         assertEquals(txs.last(), decoded.transactions.last())
+    }
+
+    @Test
+    fun splitTransactions_roundTripAndLegacyV1BackwardCompatibility() {
+        val snapshot = FullBackupSnapshot(
+            backupVersion = FullBackupSnapshot.CURRENT_BACKUP_VERSION,
+            exportedAt = 1_765_000_000_000L,
+            accounts = listOf(AccountEntity(id = 1L, name = "現金", type = AccountType.CASH)),
+            categories = listOf(CategoryEntity(id = 1L, name = "餐飲", type = CategoryType.EXPENSE, iconKey = "restaurant", colorHex = 0xFF8A9A86)),
+            transactions = listOf(
+                TransactionEntity(
+                    id = 10L,
+                    type = TransactionType.EXPENSE,
+                    amount = 1_200L,
+                    accountId = 1L,
+                    categoryId = 1L,
+                    timestamp = 1_765_000_000_000L,
+                    yearMonth = 202612,
+                    note = "聚餐代墊"
+                ),
+                TransactionEntity(
+                    id = 11L,
+                    type = TransactionType.INCOME,
+                    amount = 700L,
+                    accountId = 1L,
+                    categoryId = null,
+                    timestamp = 1_765_000_500_000L,
+                    yearMonth = 202612,
+                    note = "代墊收回（室友）",
+                    isReimbursementSettlement = true
+                )
+            ),
+            transactionSplits = listOf(
+                TransactionSplitEntity(
+                    id = 100L,
+                    parentTransactionId = 10L,
+                    categoryId = 1L,
+                    subcategoryId = null,
+                    amount = 500L,
+                    note = "自己吃",
+                    isReimbursable = false,
+                    counterpartyName = null,
+                    isSettled = false,
+                    settledAt = null,
+                    settlementTransactionId = null,
+                    sortOrder = 0
+                ),
+                TransactionSplitEntity(
+                    id = 101L,
+                    parentTransactionId = 10L,
+                    categoryId = 1L,
+                    subcategoryId = null,
+                    amount = 700L,
+                    note = "幫室友墊",
+                    isReimbursable = true,
+                    counterpartyName = "室友",
+                    isSettled = true,
+                    settledAt = 1_765_000_500_000L,
+                    settlementTransactionId = 11L,
+                    sortOrder = 1
+                )
+            )
+        )
+
+        val encoded = FullBackupSerializer.encode(snapshot)
+        val decoded = FullBackupSerializer.decode(encoded).getOrThrow()
+        assertEquals(snapshot, decoded)
+        assertTrue(decoded.transactions[1].isReimbursementSettlement)
+        assertEquals(2, decoded.transactionSplits.size)
+        assertEquals(11L, decoded.transactionSplits[1].settlementTransactionId)
+
+        // 向下相容：舊版 v1 備份完全沒有 transactionSplits 與 isReimbursementSettlement 欄位
+        val legacyV1Json = """
+            {
+              "backupVersion": 1,
+              "accounts": [{"id": 1, "name": "現金", "type": "CASH"}],
+              "categories": [{"id": 1, "name": "餐飲", "type": "EXPENSE"}],
+              "transactions": [
+                {
+                  "id": 20,
+                  "type": "EXPENSE",
+                  "amount": 350,
+                  "accountId": 1,
+                  "categoryId": 1,
+                  "timestamp": 1700000000000,
+                  "yearMonth": 202311,
+                  "note": "舊版交易"
+                }
+              ]
+            }
+        """.trimIndent()
+        val legacyDecoded = FullBackupSerializer.decode(legacyV1Json).getOrThrow()
+        assertEquals(1, legacyDecoded.backupVersion)
+        assertTrue(legacyDecoded.transactionSplits.isEmpty())
+        assertFalse(legacyDecoded.transactions.single().isReimbursementSettlement)
     }
 }

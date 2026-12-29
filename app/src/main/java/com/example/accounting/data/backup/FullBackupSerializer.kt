@@ -17,11 +17,12 @@ import com.example.accounting.data.local.entity.RecurringExpenseEntity
 import com.example.accounting.data.local.entity.StockHoldingEntity
 import com.example.accounting.data.local.entity.SubcategoryEntity
 import com.example.accounting.data.local.entity.TransactionEntity
+import com.example.accounting.data.local.entity.TransactionSplitEntity
 import java.math.BigDecimal
 
 /**
  * 完整帳本備份快照，涵蓋所有資料庫表格：
- * 銀行/現金帳戶、大分類、小分類、信用卡/簽帳卡、股票持股、固定開支、交易明細、手動回饋紀錄。
+ * 銀行/現金帳戶、大分類、小分類、信用卡/簽帳卡、股票持股、固定開支、交易明細、交易拆分明細、手動回饋紀錄。
  */
 data class FullBackupSnapshot(
     val backupVersion: Int = CURRENT_BACKUP_VERSION,
@@ -33,13 +34,14 @@ data class FullBackupSnapshot(
     val stockHoldings: List<StockHoldingEntity> = emptyList(),
     val recurringExpenses: List<RecurringExpenseEntity> = emptyList(),
     val transactions: List<TransactionEntity> = emptyList(),
+    val transactionSplits: List<TransactionSplitEntity> = emptyList(),
     val manualRewards: List<ManualRewardEntity> = emptyList()
 ) {
     val regularAccountCount: Int
         get() = accounts.count { it.type != AccountType.CREDIT_CARD }
 
     companion object {
-        const val CURRENT_BACKUP_VERSION = 1
+        const val CURRENT_BACKUP_VERSION = 2
         const val APP_SIGNATURE = "com.example.accounting.backup"
     }
 }
@@ -175,8 +177,25 @@ object FullBackupSerializer {
                     "isRewardEligible" to tx.isRewardEligible,
                     "discountAmount" to tx.discountAmount,
                     "discountLabel" to tx.discountLabel,
+                    "isReimbursementSettlement" to tx.isReimbursementSettlement,
                     "createdAt" to tx.createdAt,
                     "updatedAt" to tx.updatedAt
+                )
+            },
+            "transactionSplits" to snapshot.transactionSplits.map { split ->
+                linkedMapOf<String, Any?>(
+                    "id" to split.id,
+                    "parentTransactionId" to split.parentTransactionId,
+                    "categoryId" to split.categoryId,
+                    "subcategoryId" to split.subcategoryId,
+                    "amount" to split.amount,
+                    "note" to split.note,
+                    "isReimbursable" to split.isReimbursable,
+                    "counterpartyName" to split.counterpartyName,
+                    "isSettled" to split.isSettled,
+                    "settledAt" to split.settledAt,
+                    "settlementTransactionId" to split.settlementTransactionId,
+                    "sortOrder" to split.sortOrder
                 )
             },
             "manualRewards" to snapshot.manualRewards.map { reward ->
@@ -432,6 +451,8 @@ object FullBackupSerializer {
                 isRewardEligible = obj.booleanOrDefault("isRewardEligible", true),
                 discountAmount = safeDiscount,
                 discountLabel = safeDiscountLabel,
+                isReimbursementSettlement = (type == TransactionType.INCOME) &&
+                    obj.booleanOrDefault("isReimbursementSettlement", false),
                 createdAt = obj.longOrDefault("createdAt", System.currentTimeMillis()),
                 updatedAt = obj.longOrDefault("updatedAt", System.currentTimeMillis())
             )
@@ -439,6 +460,32 @@ object FullBackupSerializer {
             it.accountId > 0L && (
                 it.amount > 0L || (it.type == TransactionType.EXPENSE && it.discountAmount > 0L)
                 )
+        }
+
+        val transactionSplits = root.objectList("transactionSplits").mapNotNull { obj ->
+            val parentTxId = obj.longOrDefault("parentTransactionId", 0L)
+            val amount = obj.longOrDefault("amount", 0L).coerceIn(0L, MAX_MONETARY_AMOUNT)
+            if (parentTxId <= 0L || amount <= 0L) return@mapNotNull null
+            val isReimbursable = obj.booleanOrDefault("isReimbursable", false)
+            val isSettled = isReimbursable && obj.booleanOrDefault("isSettled", false)
+            TransactionSplitEntity(
+                id = obj.longOrDefault("id", 0L),
+                parentTransactionId = parentTxId,
+                categoryId = obj.nullableLong("categoryId"),
+                subcategoryId = obj.nullableLong("subcategoryId"),
+                amount = amount,
+                note = obj.stringOrDefault("note", "").trim().take(200),
+                isReimbursable = isReimbursable,
+                counterpartyName = if (isReimbursable) {
+                    obj.nullableString("counterpartyName")?.trim()?.take(40)?.ifEmpty { null }
+                } else {
+                    null
+                },
+                isSettled = isSettled,
+                settledAt = if (isSettled) obj.nullableLong("settledAt") else null,
+                settlementTransactionId = if (isSettled) obj.nullableLong("settlementTransactionId") else null,
+                sortOrder = obj.intOrDefault("sortOrder", 0).coerceAtLeast(0)
+            )
         }
 
         val manualRewards = root.objectList("manualRewards").mapNotNull { obj ->
@@ -470,6 +517,7 @@ object FullBackupSerializer {
             stockHoldings = stockHoldings,
             recurringExpenses = recurringExpenses,
             transactions = transactions,
+            transactionSplits = transactionSplits,
             manualRewards = manualRewards
         )
     }

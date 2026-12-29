@@ -2,6 +2,23 @@
 
 本專案依循 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/) 格式與 [語意化版本（SemVer）](https://semver.org/lang/zh-TW/) 紀錄變更。
 
+## [1.1.7] - 2026-12-30
+
+### Added
+- **拆分記帳與代墊追蹤（Split Transaction & Reimbursement Tracking）**：
+  - **Room Schema v16 → v17**：新增 [`TransactionSplitEntity.kt`](app/src/main/java/com/example/accounting/data/local/entity/TransactionSplitEntity.kt)（`transaction_splits`，`parentTransactionId` 具 `ON DELETE CASCADE` 外鍵與複合索引），於 [`TransactionEntity.kt`](app/src/main/java/com/example/accounting/data/local/entity/TransactionEntity.kt) 新增 `isReimbursementSettlement` 欄位，並於 [`AccountingDatabase.kt`](app/src/main/java/com/example/accounting/data/local/AccountingDatabase.kt) 新增 `MIGRATION_16_17` 與匯出 [`17.json`](app/schemas/com.example.accounting.data.local.AccountingDatabase/17.json)。
+  - **完整備份 v2 與向下相容**：[`FullBackupSerializer.kt`](app/src/main/java/com/example/accounting/data/backup/FullBackupSerializer.kt)（`CURRENT_BACKUP_VERSION = 2`）與 [`AccountingBackupAndExportHelper.kt`](app/src/main/java/com/example/accounting/data/repository/AccountingBackupAndExportHelper.kt) 完整納入 `transactionSplits` 與 `isReimbursementSettlement`，並確保無拆分欄位之舊版 v1 備份檔可無縫還原。
+  - **拆分感知統計與不扭曲信用卡回饋**：[`PieChartCalculator.kt`](app/src/main/java/com/example/accounting/domain/calculator/PieChartCalculator.kt)、[`TransactionDao.kt`](app/src/main/java/com/example/accounting/data/local/dao/TransactionDao.kt)、[`ChartViewModel.kt`](app/src/main/java/com/example/accounting/ui/chart/ChartViewModel.kt)、[`ChartScreen.kt`](app/src/main/java/com/example/accounting/ui/chart/ChartScreen.kt) 與 [`HomeViewModel.kt`](app/src/main/java/com/example/accounting/ui/home/HomeViewModel.kt) 於支出圖表與月度個人統計改依各拆分明細歸類且預設排除應收代墊款，同時維持帳戶餘額與信用卡回饋以母筆總刷卡金額計算。
+  - **一鍵結清、取消結清與已結清編輯保護**：[`AccountingRepository.kt`](app/src/main/java/com/example/accounting/data/repository/AccountingRepository.kt) 實作原子化 `upsertTransactionWithSplits`、`settleReimbursableSplit`（可選建立不計入個人月度收入之 `isReimbursementSettlement` 沖銷入帳紀錄回補帳戶餘額）與 `unsettleReimbursableSplit`（支援回滾狀態並選擇刪除對應沖銷紀錄），並對已結清子項與含已結清子項之母筆交易施加防呆保護，防止產生孤兒沖銷帳。
+  - **拆分編輯器、列表徽章與帳戶頁代墊追蹤卡片**：新增 [`TransactionSplitEditorSection.kt`](app/src/main/java/com/example/accounting/ui/components/TransactionSplitEditorSection.kt) 與 [`ReimbursableSplitsCard.kt`](app/src/main/java/com/example/accounting/ui/account/ReimbursableSplitsCard.kt)，整合至 [`AddEditTransactionSheet.kt`](app/src/main/java/com/example/accounting/ui/components/AddEditTransactionSheet.kt)、[`TransactionListItem.kt`](app/src/main/java/com/example/accounting/ui/components/TransactionListItem.kt)、[`AccountViewModel.kt`](app/src/main/java/com/example/accounting/ui/account/AccountViewModel.kt) 與 [`AccountScreen.kt`](app/src/main/java/com/example/accounting/ui/account/AccountScreen.kt)。
+  - 新增 [`SplitTransactionPieChartTest.kt`](app/src/test/java/com/example/accounting/domain/calculator/SplitTransactionPieChartTest.kt) 並擴充 [`AccountingDatabaseMigrationTest.kt`](app/src/test/java/com/example/accounting/data/local/AccountingDatabaseMigrationTest.kt)、[`FullBackupSerializerTest.kt`](app/src/test/java/com/example/accounting/FullBackupSerializerTest.kt) 與 [`AccountingRepositoryIntegrationTest.kt`](app/src/test/java/com/example/accounting/data/repository/AccountingRepositoryIntegrationTest.kt)（單元測試達 **183 項**）。
+
+### Security
+- **App 更新檢查補齊 APK SHA-256 雜湊解析與顯示**：[`AppUpdateChecker.kt`](app/src/main/java/com/example/accounting/data/remote/AppUpdateChecker.kt)、[`SettingsDialogsAndDataCard.kt`](app/src/main/java/com/example/accounting/ui/settings/SettingsDialogsAndDataCard.kt) 與 [`AppUpdateNotificationManager.kt`](app/src/main/java/com/example/accounting/notification/AppUpdateNotificationManager.kt) 支援解析 GitHub Release `digest`／`SHA256SUMS.txt` 並於更新介面展示對應變體之官方 SHA-256 供使用者比對。
+- **解密暫存明文位元組清零**：[`BackupCrypto.kt`](app/src/main/java/com/example/accounting/data/backup/BackupCrypto.kt) 於解密轉出字串後在 `finally` 區塊即時歸零 `decryptedBytes` 與 `plainBytes`。
+- **縮短外部檔案選擇器免重鎖寬限期**：[`AccountingApplication.kt`](app/src/main/java/com/example/accounting/AccountingApplication.kt) 將 `EXTERNAL_PICKER_GRACE_MS` 由 3 分鐘收斂至 60 秒單次消費。
+- **補齊明文遷移註記、自訂遠端規則雜湊提示與 R8 規則維護說明**：更新 [`DatabaseEncryptionHelper.kt`](app/src/main/java/com/example/accounting/data/local/DatabaseEncryptionHelper.kt)、[`PaymentCardGuidesAndPresetsDialogs.kt`](app/src/main/java/com/example/accounting/ui/account/PaymentCardGuidesAndPresetsDialogs.kt)、[`SettingsScreen.kt`](app/src/main/java/com/example/accounting/ui/settings/SettingsScreen.kt) 與 [`rules.keep`](app/src/main/keepRules/rules.keep)。
+
 ## [1.1.6] - 2026-12-28
 
 ### Added

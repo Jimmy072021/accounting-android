@@ -21,7 +21,9 @@ data class AppReleaseInfo(
     val releaseNotesSummary: String,
     val htmlUrl: String,
     val apkDownloadUrl: String?,
-    val apkAssetName: String?
+    val apkAssetName: String?,
+    val apkSha256: String? = null,
+    val checksumAssetUrl: String? = null
 ) {
     /** R1：若版本說明包含套件名稱異動／移轉提醒，優先導向 Release 頁面閱讀完整步驟，避免直接下載 APK 漏看警告 */
     val requiresManualMigration: Boolean
@@ -63,7 +65,13 @@ object AppUpdateChecker {
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 10_000
     private const val MAX_RESPONSE_BYTES = 512 * 1024 // 512 KB 安全上限
+    private const val MAX_CHECKSUM_BYTES = 16 * 1024 // 16 KB SHA256SUMS 安全上限
+    private const val MAX_TRUSTED_REDIRECTS = 3
     private const val STARTUP_CHECK_COOLDOWN_MS = 6L * 60L * 60L * 1000L // 6 小時
+
+    private val SHA256_DIGEST_REGEX = Regex("^(?:sha256:)?([0-9a-fA-F]{64})$", RegexOption.IGNORE_CASE)
+    private val SHA256_LINE_REGEX = Regex("^([0-9a-fA-F]{64})\\s+\\*?(.+)$")
+    private val SHA256_HEX_REGEX = Regex("^[0-9a-fA-F]{64}$")
 
     private val ALLOWED_API_HOSTS = setOf("api.github.com")
     private val ALLOWED_DOWNLOAD_HOSTS = setOf(
@@ -179,18 +187,26 @@ object AppUpdateChecker {
         val htmlUrl = if (isTrustedDownloadUrl(rawHtmlUrl)) rawHtmlUrl else DEFAULT_RELEASES_PAGE_URL
 
         val releaseName = (root["name"] as? String).orEmpty().trim().ifBlank { "v$versionName" }
-        val notesSummary = summarizeReleaseBody(root["body"] as? String)
+        val rawBody = root["body"] as? String
+        val notesSummary = summarizeReleaseBody(rawBody)
 
         var bestApkUrl: String? = null
         var bestApkName: String? = null
+        var bestApkSha256: String? = null
         var bestScore = -1
+        val checksumAssets = mutableListOf<Pair<String, String>>()
         val assets = root["assets"] as? List<*>
         assets?.forEach { entry ->
             val asset = entry as? Map<*, *> ?: return@forEach
             val assetName = (asset["name"] as? String).orEmpty().trim()
             val downloadUrl = (asset["browser_download_url"] as? String).orEmpty().trim()
-            if (!assetName.endsWith(".apk", ignoreCase = true)) return@forEach
             if (!isTrustedDownloadUrl(downloadUrl)) return@forEach
+
+            if (isChecksumAssetName(assetName)) {
+                checksumAssets += assetName to downloadUrl
+                return@forEach
+            }
+            if (!assetName.endsWith(".apk", ignoreCase = true)) return@forEach
             val isAccountingApk = assetName.startsWith("Accounting-", ignoreCase = true)
             val isFossAsset = assetName.contains("-foss", ignoreCase = true)
             val flavorMatches = (isFossAsset == preferFossFlavor)
@@ -204,8 +220,12 @@ object AppUpdateChecker {
                 bestScore = score
                 bestApkUrl = downloadUrl
                 bestApkName = assetName
+                bestApkSha256 = parseSha256Digest(asset["digest"] as? String)
             }
         }
+
+        val resolvedChecksumUrl = selectPreferredChecksumAssetUrl(checksumAssets, bestApkName)
+        val resolvedSha256 = bestApkSha256 ?: extractApkSha256FromText(rawBody, bestApkName)
 
         AppReleaseInfo(
             tagName = tagName,
@@ -214,8 +234,93 @@ object AppUpdateChecker {
             releaseNotesSummary = notesSummary,
             htmlUrl = htmlUrl,
             apkDownloadUrl = bestApkUrl,
-            apkAssetName = bestApkName
+            apkAssetName = bestApkName,
+            apkSha256 = resolvedSha256,
+            checksumAssetUrl = resolvedChecksumUrl
         )
+    }
+
+    internal fun parseSha256Digest(rawDigest: String?): String? {
+        val trimmed = rawDigest?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        return SHA256_DIGEST_REGEX.matchEntire(trimmed)?.groupValues?.get(1)?.lowercase()
+    }
+
+    internal fun parseSha256FromChecksums(checksumText: String, targetAssetName: String?): String? {
+        if (checksumText.isBlank()) return null
+        val targetLower = targetAssetName?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        val lines = checksumText.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .toList()
+        if (lines.isEmpty()) return null
+
+        if (targetLower != null) {
+            lines.forEach { line ->
+                val match = SHA256_LINE_REGEX.matchEntire(line) ?: return@forEach
+                val hash = match.groupValues[1].lowercase()
+                val fileName = match.groupValues[2].trim().substringAfterLast('/').lowercase()
+                if (fileName == targetLower) {
+                    return hash
+                }
+            }
+        }
+
+        // 針對單一 APK 的獨立 .sha256 檔（僅包含一行純 64 碼十六進位雜湊）
+        if (lines.size == 1) {
+            val single = lines.first()
+            if (SHA256_HEX_REGEX.matches(single)) return single.lowercase()
+            SHA256_LINE_REGEX.matchEntire(single)?.let { match ->
+                val fileName = match.groupValues[2].trim().substringAfterLast('/').lowercase()
+                if (targetLower == null || fileName == targetLower) {
+                    return match.groupValues[1].lowercase()
+                }
+            }
+        }
+        return null
+    }
+
+    private fun extractApkSha256FromText(rawBody: String?, targetAssetName: String?): String? {
+        if (rawBody.isNullOrBlank() || targetAssetName.isNullOrBlank()) return null
+        val directMatch = parseSha256FromChecksums(rawBody, targetAssetName)
+        if (directMatch != null) return directMatch
+
+        val targetLower = targetAssetName.trim().lowercase()
+        val hexInLineRegex = Regex("\\b([0-9a-fA-F]{64})\\b")
+        rawBody.lineSequence().forEach { line ->
+            if (line.lowercase().contains(targetLower)) {
+                val hex = hexInLineRegex.find(line)?.groupValues?.get(1)?.lowercase()
+                if (hex != null) return hex
+            }
+        }
+        return null
+    }
+
+    private fun isChecksumAssetName(assetName: String): Boolean {
+        val lower = assetName.lowercase()
+        return lower == "sha256sums" ||
+            lower == "sha256sums.txt" ||
+            lower.endsWith(".sha256") ||
+            lower.endsWith(".sha256.txt")
+    }
+
+    private fun selectPreferredChecksumAssetUrl(
+        checksumAssets: List<Pair<String, String>>,
+        targetApkName: String?
+    ): String? {
+        if (checksumAssets.isEmpty()) return null
+        val targetLower = targetApkName?.trim()?.lowercase()
+        if (!targetLower.isNullOrEmpty()) {
+            checksumAssets.firstOrNull { entry ->
+                val lower = entry.first.lowercase()
+                lower == "$targetLower.sha256" || lower == "$targetLower.sha256.txt"
+            }?.let { return it.second }
+        }
+        checksumAssets.firstOrNull { entry ->
+            entry.first.equals("SHA256SUMS.txt", ignoreCase = true) ||
+                entry.first.equals("SHA256SUMS", ignoreCase = true)
+        }?.let { return it.second }
+        return checksumAssets.first().second
     }
 
     internal fun summarizeReleaseBody(rawBody: String?): String {
@@ -254,7 +359,20 @@ object AppUpdateChecker {
         runCatchingCancellable {
             val currentVersion = getInstalledVersionName(context)
             val rawJson = fetchHttpsReleaseJson(apiUrl)
-            val release = parseLatestReleaseJson(rawJson).getOrThrow()
+            var release = parseLatestReleaseJson(rawJson).getOrThrow()
+            // 若 Release API 資產未附帶 digest，安全嘗試從同版本受信任的 SHA256SUMS.txt 補齊官方雜湊值
+            if (release.apkSha256.isNullOrBlank() &&
+                !release.checksumAssetUrl.isNullOrBlank() &&
+                !release.apkAssetName.isNullOrBlank()
+            ) {
+                val fetchedSha256 = runCatchingCancellable {
+                    val checksumBody = fetchTrustedChecksumText(release.checksumAssetUrl)
+                    parseSha256FromChecksums(checksumBody, release.apkAssetName)
+                }.getOrNull()
+                if (!fetchedSha256.isNullOrBlank()) {
+                    release = release.copy(apkSha256 = fetchedSha256)
+                }
+            }
             val now = System.currentTimeMillis()
             AppUpdatePreferences.recordCheckTimestamp(context, now)
 
@@ -340,5 +458,58 @@ object AppUpdateChecker {
         } finally {
             conn.disconnect()
         }
+    }
+
+    /**
+     * 安全讀取 GitHub Release 附帶的 `SHA256SUMS.txt` / `.sha256` 資產檔：
+     * 關閉自動重導向並逐跳驗證 HTTPS 與白名單下載主機（最多 3 跳），且限制大小為 16 KB。
+     */
+    private fun fetchTrustedChecksumText(initialUrl: String): String {
+        var currentUrl = initialUrl
+        for (hop in 0..MAX_TRUSTED_REDIRECTS) {
+            require(isTrustedDownloadUrl(currentUrl)) {
+                "僅允許從受信任的 GitHub HTTPS 來源讀取 SHA-256 校驗檔"
+            }
+            val conn = (URL(currentUrl).openConnection() as HttpsURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "text/plain, */*;q=0.5")
+                setRequestProperty("User-Agent", "MorandiAccounting-Android")
+            }
+            try {
+                val code = conn.responseCode
+                if (code in setOf(301, 302, 303, 307, 308)) {
+                    val location = conn.getHeaderField("Location")?.trim().orEmpty()
+                    require(location.isNotEmpty() && hop < MAX_TRUSTED_REDIRECTS) {
+                        "SHA-256 校驗檔重導向異常"
+                    }
+                    val resolved = URI(currentUrl).resolve(location).toString()
+                    require(isTrustedDownloadUrl(resolved)) {
+                        "SHA-256 校驗檔重導向至非受信任主機，已中止讀取"
+                    }
+                    currentUrl = resolved
+                    continue
+                }
+                require(code in 200..299) { "無法讀取 SHA-256 校驗檔（HTTP $code）" }
+                val out = ByteArrayOutputStream()
+                val buffer = ByteArray(4 * 1024)
+                var total = 0
+                conn.inputStream.use { input ->
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        total += read
+                        require(total <= MAX_CHECKSUM_BYTES) { "SHA-256 校驗檔超過安全大小限制" }
+                        out.write(buffer, 0, read)
+                    }
+                }
+                return out.toString(Charsets.UTF_8.name())
+            } finally {
+                conn.disconnect()
+            }
+        }
+        throw IllegalStateException("SHA-256 校驗檔重導向次數過多")
     }
 }

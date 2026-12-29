@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.accounting.AppContainer
 import com.example.accounting.data.local.TransactionType
+import com.example.accounting.data.local.entity.CategoryEntity
+import com.example.accounting.data.local.entity.SubcategoryEntity
 import com.example.accounting.data.local.model.CategoryExpenseSummary
 import com.example.accounting.data.local.model.SubcategoryExpenseSummary
 import com.example.accounting.data.local.model.TransactionWithDetails
@@ -49,7 +51,8 @@ data class SubcategoryTransactionDayGroup(
     val date: LocalDate,
     val dateLabel: String,
     val totalAmount: Long,
-    val transactions: List<TransactionWithDetails>
+    val transactions: List<TransactionWithDetails>,
+    val amountByTransactionId: Map<Long, Long> = emptyMap()
 )
 
 data class ChartUiState(
@@ -88,37 +91,42 @@ class ChartViewModel(
         }
     }
 
-    private val expenseCategoriesFlow = monthFlow.flatMapLatest { ym ->
-        repository.observeMonthlyExpenseByCategory(ym.toYearMonthInt())
+    private val monthlyTransactionsFlow = monthFlow.flatMapLatest { ym ->
+        repository.observeMonthlyTransactions(ym.toYearMonthInt())
+    }
+
+    private val splitReferenceFlow = combine(
+        monthlyTransactionsFlow,
+        repository.observeAllCategories(),
+        repository.observeAllSubcategories()
+    ) { transactions, categories, subcategories ->
+        SplitReferenceBundle(
+            monthlyTransactions = transactions,
+            categoriesById = categories.associateBy { it.id },
+            subcategoriesById = subcategories.associateBy { it.id }
+        )
     }
 
     private val incomeCategoriesFlow = monthFlow.flatMapLatest { ym ->
         repository.observeMonthlyIncomeByCategory(ym.toYearMonthInt())
     }
 
-    private val drillDownSubcategoriesFlow = combine(
+    private val incomeDrillDownSubcategoriesFlow = combine(
         monthFlow,
         modeFlow,
         drillDownCategoryFlow
     ) { ym, mode, drill -> Triple(ym, mode, drill) }.flatMapLatest { (ym, mode, drill) ->
-        if (drill == null) {
+        if (drill == null || mode != ChartMode.INCOME) {
             flowOf(emptyList())
         } else {
-            when (mode) {
-                ChartMode.EXPENSE -> repository.observeMonthlyExpenseBySubcategory(
-                    ym.toYearMonthInt(),
-                    drill.categoryId
-                )
-                ChartMode.INCOME -> repository.observeMonthlyIncomeBySubcategory(
-                    ym.toYearMonthInt(),
-                    drill.categoryId
-                )
-                ChartMode.BALANCE -> flowOf(emptyList())
-            }
+            repository.observeMonthlyIncomeBySubcategory(
+                ym.toYearMonthInt(),
+                drill.categoryId
+            )
         }
     }
 
-    private val drillDownSubcategoryTransactionsFlow = combine(
+    private val incomeSubcategoryTransactionsFlow = combine(
         monthFlow,
         modeFlow,
         drillDownCategoryFlow,
@@ -133,17 +141,12 @@ class ChartViewModel(
     }.flatMapLatest { query ->
         val cat = query.category
         val sub = query.subcategory
-        val txType = when (query.mode) {
-            ChartMode.EXPENSE -> TransactionType.EXPENSE
-            ChartMode.INCOME -> TransactionType.INCOME
-            ChartMode.BALANCE -> null
-        }
-        if (cat == null || sub == null || txType == null || sub.categoryId != cat.categoryId) {
+        if (query.mode != ChartMode.INCOME || cat == null || sub == null || sub.categoryId != cat.categoryId) {
             flowOf(emptyList())
         } else {
             repository.observeMonthlyTransactionsBySubcategory(
                 yearMonth = query.yearMonth.toYearMonthInt(),
-                type = txType,
+                type = TransactionType.INCOME,
                 categoryId = cat.categoryId,
                 subcategoryId = sub.subcategoryId
             )
@@ -152,30 +155,30 @@ class ChartViewModel(
 
     private val drillDownDetailFlow = combine(
         drillDownCategoryFlow,
-        drillDownSubcategoriesFlow,
+        incomeDrillDownSubcategoriesFlow,
         drillDownSubcategoryFlow,
-        drillDownSubcategoryTransactionsFlow
-    ) { drillDown, drillSubs, drillSub, subTransactions ->
+        incomeSubcategoryTransactionsFlow
+    ) { drillDown, incomeDrillSubs, drillSub, incomeSubTransactions ->
         ChartDrillDownBundle(
             drillDown = drillDown,
-            drillSubcategories = drillSubs,
+            incomeDrillSubcategories = incomeDrillSubs,
             drillDownSubcategory = drillSub,
-            subcategoryTransactions = subTransactions
+            incomeSubcategoryTransactions = incomeSubTransactions
         )
     }
 
     private val chartDataFlow = combine(
-        expenseCategoriesFlow,
+        splitReferenceFlow,
         incomeCategoriesFlow,
         drillDownDetailFlow
-    ) { expenseCats, incomeCats, drillDetail ->
+    ) { splitRef, incomeCats, drillDetail ->
         ChartCategoryBundle(
-            expenseCategories = expenseCats,
+            splitRef = splitRef,
             incomeCategories = incomeCats,
             drillDown = drillDetail.drillDown,
-            drillSubcategories = drillDetail.drillSubcategories,
+            incomeDrillSubcategories = drillDetail.incomeDrillSubcategories,
             drillDownSubcategory = drillDetail.drillDownSubcategory,
-            subcategoryTransactions = drillDetail.subcategoryTransactions
+            incomeSubcategoryTransactions = drillDetail.incomeSubcategoryTransactions
         )
     }
 
@@ -196,20 +199,25 @@ class ChartViewModel(
         val pieChart = when (mode) {
             ChartMode.EXPENSE -> {
                 if (activeDrillDown != null) {
-                    PieChartCalculator.buildSubcategoryDrillDownChart(
+                    PieChartCalculator.buildSubcategoryDrillDownChartFromTransactions(
+                        categoryId = activeDrillDown.categoryId,
                         categoryName = activeDrillDown.categoryName,
-                        subcategories = bundle.drillSubcategories,
-                        emptyLabel = "尚無支出"
+                        transactions = bundle.splitRef.monthlyTransactions,
+                        categoriesById = bundle.splitRef.categoriesById,
+                        subcategoriesById = bundle.splitRef.subcategoriesById
                     )
                 } else {
-                    PieChartCalculator.buildExpenseCategoryChart(bundle.expenseCategories)
+                    PieChartCalculator.buildExpenseCategoryChartFromTransactions(
+                        transactions = bundle.splitRef.monthlyTransactions,
+                        categoriesById = bundle.splitRef.categoriesById
+                    )
                 }
             }
             ChartMode.INCOME -> {
                 if (activeDrillDown != null) {
                     PieChartCalculator.buildSubcategoryDrillDownChart(
                         categoryName = activeDrillDown.categoryName,
-                        subcategories = bundle.drillSubcategories,
+                        subcategories = bundle.incomeDrillSubcategories,
                         emptyLabel = "尚無收入"
                     )
                 } else {
@@ -219,17 +227,26 @@ class ChartViewModel(
             ChartMode.BALANCE -> PieChartCalculator.buildBalanceRatioChart(summary)
         }
         val validSelection = selectedSliceId?.takeIf { id -> pieChart.slices.any { it.id == id } }
-        val activeSubTransactions = if (activeSubcategory != null) {
-            bundle.subcategoryTransactions
-        } else {
-            emptyList()
+        val (activeSubTransactions, subAmountByTxId) = when {
+            activeSubcategory == null || activeDrillDown == null -> emptyList<TransactionWithDetails>() to emptyMap()
+            mode == ChartMode.EXPENSE -> PieChartCalculator.filterExpenseTransactionsForSubcategory(
+                transactions = bundle.splitRef.monthlyTransactions,
+                categoryId = activeDrillDown.categoryId,
+                subcategoryId = activeSubcategory.subcategoryId
+            )
+            else -> bundle.incomeSubcategoryTransactions to emptyMap()
         }
         val subcategoryGroups = if (activeSubTransactions.isEmpty()) {
             emptyList()
         } else {
-            groupTransactionsByDate(activeSubTransactions)
+            groupTransactionsByDate(
+                transactions = activeSubTransactions,
+                amountByTransactionId = subAmountByTxId
+            )
         }
-        val subcategoryTotalAmount = activeSubTransactions.sumOf { it.transaction.amount }
+        val subcategoryTotalAmount = activeSubTransactions.sumOf {
+            subAmountByTxId[it.transaction.id] ?: it.transaction.amount
+        }
         val expenseForDailyAverage = when {
             mode == ChartMode.EXPENSE && activeSubcategory != null -> subcategoryTotalAmount
             mode == ChartMode.EXPENSE && activeDrillDown != null -> pieChart.centerAmount
@@ -324,6 +341,12 @@ class ChartViewModel(
         }
     }
 
+    private data class SplitReferenceBundle(
+        val monthlyTransactions: List<TransactionWithDetails>,
+        val categoriesById: Map<Long, CategoryEntity>,
+        val subcategoriesById: Map<Long, SubcategoryEntity>
+    )
+
     private data class SubcategoryTransactionQuery(
         val yearMonth: YearMonth,
         val mode: ChartMode,
@@ -333,24 +356,25 @@ class ChartViewModel(
 
     private data class ChartDrillDownBundle(
         val drillDown: DrillDownCategory?,
-        val drillSubcategories: List<SubcategoryExpenseSummary>,
+        val incomeDrillSubcategories: List<SubcategoryExpenseSummary>,
         val drillDownSubcategory: DrillDownSubcategory?,
-        val subcategoryTransactions: List<TransactionWithDetails>
+        val incomeSubcategoryTransactions: List<TransactionWithDetails>
     )
 
     private data class ChartCategoryBundle(
-        val expenseCategories: List<CategoryExpenseSummary>,
+        val splitRef: SplitReferenceBundle,
         val incomeCategories: List<CategoryExpenseSummary>,
         val drillDown: DrillDownCategory?,
-        val drillSubcategories: List<SubcategoryExpenseSummary>,
+        val incomeDrillSubcategories: List<SubcategoryExpenseSummary>,
         val drillDownSubcategory: DrillDownSubcategory?,
-        val subcategoryTransactions: List<TransactionWithDetails>
+        val incomeSubcategoryTransactions: List<TransactionWithDetails>
     )
 
     companion object {
         internal fun groupTransactionsByDate(
             transactions: List<TransactionWithDetails>,
-            today: LocalDate = DateAndCurrencyUtils.currentDate()
+            today: LocalDate = DateAndCurrencyUtils.currentDate(),
+            amountByTransactionId: Map<Long, Long> = emptyMap()
         ): List<SubcategoryTransactionDayGroup> {
             return transactions
                 .groupBy { DateAndCurrencyUtils.timestampToLocalDate(it.transaction.timestamp) }
@@ -360,8 +384,9 @@ class ChartViewModel(
                     SubcategoryTransactionDayGroup(
                         date = date,
                         dateLabel = DateAndCurrencyUtils.formatDateGroupHeader(date, today),
-                        totalAmount = dayTxs.sumOf { it.transaction.amount },
-                        transactions = dayTxs
+                        totalAmount = dayTxs.sumOf { amountByTransactionId[it.transaction.id] ?: it.transaction.amount },
+                        transactions = dayTxs,
+                        amountByTransactionId = amountByTransactionId
                     )
                 }
         }

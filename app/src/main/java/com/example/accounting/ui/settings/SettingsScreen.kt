@@ -502,7 +502,23 @@ fun SettingsScreen(
                             }
                         }
                     },
-                    onDownloadKnownUpdate = openTrustedUpdateUrl
+                    onDownloadKnownUpdate = { targetUrl ->
+                        val releaseUrl = appUpdateConfig.latestKnownReleaseUrl
+                            .takeIf { it.isNotBlank() } ?: AppUpdateChecker.DEFAULT_RELEASES_PAGE_URL
+                        availableReleaseDialog = AppReleaseInfo(
+                            tagName = "v${appUpdateConfig.latestKnownVersion}",
+                            versionName = appUpdateConfig.latestKnownVersion,
+                            releaseName = "v${appUpdateConfig.latestKnownVersion}",
+                            releaseNotesSummary = appUpdateConfig.latestKnownNotes.ifBlank {
+                                "點此下載最新正式版安裝檔（APK）。"
+                            },
+                            htmlUrl = releaseUrl,
+                            apkDownloadUrl = targetUrl.takeIf { it != releaseUrl },
+                            apkAssetName = appUpdateConfig.latestKnownAssetName.ifBlank { null },
+                            apkSha256 = appUpdateConfig.latestKnownApkSha256.ifBlank { null },
+                            checksumAssetUrl = appUpdateConfig.latestKnownChecksumUrl.ifBlank { null }
+                        )
+                    }
                 )
             }
 
@@ -997,6 +1013,9 @@ fun SettingsScreen(
             onOpenReleaseNotes = { notesUrl ->
                 availableReleaseDialog = null
                 openTrustedUpdateUrl(notesUrl)
+            },
+            onOpenChecksumFile = { checksumUrl ->
+                openTrustedUpdateUrl(checksumUrl)
             },
             onDismiss = { availableReleaseDialog = null }
         )

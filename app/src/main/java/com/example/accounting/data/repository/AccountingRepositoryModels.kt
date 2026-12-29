@@ -44,6 +44,24 @@ data class AccountSyncReport(
     val syncedAt: Long = System.currentTimeMillis()
 )
 
+/** 新增／編輯交易表單傳入 Repository 的拆分明細草稿。 */
+data class TransactionSplitDraft(
+    val id: Long = 0L,
+    val categoryId: Long?,
+    val subcategoryId: Long? = null,
+    val amount: Long,
+    val note: String = "",
+    val isReimbursable: Boolean = false,
+    val counterpartyName: String? = null
+)
+
+/** 代墊結清操作回傳結果。 */
+data class ReimbursableSettlementResult(
+    val splitId: Long,
+    val amount: Long,
+    val settlementTransactionId: Long?
+)
+
 internal fun normalizeLegacyTransaction(
     tx: TransactionEntity,
     validAccountIds: Set<Long>,

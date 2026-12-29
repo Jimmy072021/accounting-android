@@ -755,4 +755,217 @@ class AccountingRepositoryIntegrationTest {
         assertEquals("原帳戶資料必須完整回滾不遺失", accountsBefore, database.accountDao().getAllOnce())
         assertEquals("原交易資料必須完整回滾不遺失", txsBefore, database.transactionDao().getAllOnce())
     }
+
+    @Test
+    fun splitTransaction_saveSettleUnsettleRewardsAndSettledGuards_workEndToEnd() = runTest {
+        repository.ensureSeeded()
+        val accounts = database.accountDao().getAllOnce()
+        val bank = accounts.first { it.type == AccountType.BANK }
+        database.accountDao().update(bank.copy(initialBalance = 10_000L))
+        val expenseCategories = database.categoryDao().getAllOnce().filter { it.type == CategoryType.EXPENSE }
+        val catDining = expenseCategories[0]
+        val catDaily = expenseCategories.getOrElse(1) { catDining }
+
+        // 建立 2% 現金回饋信用卡，驗證刷卡回饋仍以母筆總金額 2,000 計算
+        val cardId = repository.addPaymentCard(
+            name = "回饋測試卡",
+            cardType = CardType.CREDIT,
+            bankCode = "808",
+            lastFourDigits = "4321",
+            linkedAccountId = null,
+            creditLimit = 50_000L,
+            colorHex = 0xFF7B92A4,
+            rewardType = CardRewardType.CASHBACK,
+            rewardRatePercent = 2.0
+        ).getOrThrow()
+        val creditCard = database.paymentCardDao().getById(cardId)!!
+
+        val ts = DateAndCurrencyUtils.localDateToTimestamp(LocalDate.of(2026, 12, 10))
+        val yearMonth = 202612
+
+        // 1. 拆分總額不等於母筆總額 -> 必須被拒絕
+        val invalidSplitSave = repository.saveTransaction(
+            type = TransactionType.EXPENSE,
+            amount = 2_000L,
+            accountId = creditCard.linkedAccountId,
+            toAccountId = null,
+            categoryId = catDining.id,
+            cardId = creditCard.id,
+            timestamp = ts,
+            note = "聚餐代墊",
+            splits = listOf(
+                TransactionSplitDraft(categoryId = catDining.id, amount = 800L),
+                TransactionSplitDraft(categoryId = catDaily.id, amount = 700L, isReimbursable = true, counterpartyName = "室友")
+            )
+        )
+        assertTrue("拆分總額不符應拒絕儲存", invalidSplitSave.isFailure)
+
+        // 2. 合法拆分：2,000 = 800（個人餐飲）+ 1,200（代墊給室友）
+        val parentTxId = repository.saveTransaction(
+            type = TransactionType.EXPENSE,
+            amount = 2_000L,
+            accountId = creditCard.linkedAccountId,
+            toAccountId = null,
+            categoryId = catDining.id,
+            cardId = creditCard.id,
+            timestamp = ts,
+            note = "聚餐代墊",
+            splits = listOf(
+                TransactionSplitDraft(categoryId = catDining.id, amount = 800L, note = "自己吃"),
+                TransactionSplitDraft(
+                    categoryId = catDaily.id,
+                    amount = 1_200L,
+                    note = "幫室友墊",
+                    isReimbursable = true,
+                    counterpartyName = "室友"
+                )
+            )
+        ).getOrThrow()
+
+        // 驗證月度統計：個人支出僅 800（排除 1,200 代墊），收入 0
+        val aggBeforeSettle = repository.observeMonthlyAggregate(yearMonth).first()
+        assertEquals(800L, aggBeforeSettle.totalExpense)
+        assertEquals(0L, aggBeforeSettle.totalIncome)
+
+        // 驗證信用卡統計與回饋：依母筆總刷卡額 2,000 計算（2% = 40）
+        val cardStats = repository.observeCardsWithStats(yearMonth).first().single { it.card.id == creditCard.id }
+        assertEquals(2_000L, cardStats.monthlySpent)
+        assertEquals(40L, cardStats.monthlyRewardAmount)
+
+        val splits = database.transactionDao().getSplitsByParentIdOnce(parentTxId)
+        assertEquals(2, splits.size)
+        val personalSplit = splits.first { !it.isReimbursable }
+        val reimbursableSplit = splits.first { it.isReimbursable }
+
+        // 3. 結清代墊款並產生回補入帳到 bank
+        val settlement = repository.settleReimbursableSplit(
+            splitId = reimbursableSplit.id,
+            createRecoveryTransaction = true,
+            depositAccountId = bank.id,
+            timestamp = ts + 3_600_000L
+        ).getOrThrow()
+        assertEquals(1_200L, settlement.amount)
+        assertTrue(settlement.settlementTransactionId != null)
+
+        // 銀行餘額應回補 +1,200 -> 11,200，且月度收入仍維持 0（沖銷交易不灌水收入）
+        val bankBalanceAfterSettle = repository.observeAccountsWithBalance().first()
+            .first { it.account.id == bank.id }.currentBalance
+        assertEquals(11_200L, bankBalanceAfterSettle)
+        val aggAfterSettle = repository.observeMonthlyAggregate(yearMonth).first()
+        assertEquals(0L, aggAfterSettle.totalIncome)
+        assertEquals(800L, aggAfterSettle.totalExpense)
+
+        // 4. 已結清拆分項編輯保護：不可刪除、不可改金額、不可取消代墊、不可關閉拆分、不可刪除母筆交易
+        val tryDeleteSettledSplit = repository.saveTransaction(
+            id = parentTxId,
+            type = TransactionType.EXPENSE,
+            amount = 800L,
+            accountId = creditCard.linkedAccountId,
+            toAccountId = null,
+            categoryId = catDining.id,
+            cardId = creditCard.id,
+            timestamp = ts,
+            note = "試圖刪除已結清子項",
+            splits = listOf(TransactionSplitDraft(id = personalSplit.id, categoryId = catDining.id, amount = 800L))
+        )
+        assertTrue("不得直接刪除已結清的拆分項", tryDeleteSettledSplit.isFailure)
+
+        val tryModifySettledAmount = repository.saveTransaction(
+            id = parentTxId,
+            type = TransactionType.EXPENSE,
+            amount = 2_000L,
+            accountId = creditCard.linkedAccountId,
+            toAccountId = null,
+            categoryId = catDining.id,
+            cardId = creditCard.id,
+            timestamp = ts,
+            note = "試圖改金額",
+            splits = listOf(
+                TransactionSplitDraft(id = personalSplit.id, categoryId = catDining.id, amount = 1_000L),
+                TransactionSplitDraft(
+                    id = reimbursableSplit.id,
+                    categoryId = catDaily.id,
+                    amount = 1_000L,
+                    isReimbursable = true,
+                    counterpartyName = "室友"
+                )
+            )
+        )
+        assertTrue("不得修改已結清拆分項的金額", tryModifySettledAmount.isFailure)
+
+        val tryDisableSplit = repository.saveTransaction(
+            id = parentTxId,
+            type = TransactionType.EXPENSE,
+            amount = 2_000L,
+            accountId = creditCard.linkedAccountId,
+            toAccountId = null,
+            categoryId = catDining.id,
+            cardId = creditCard.id,
+            timestamp = ts,
+            note = "試圖關閉拆分",
+            splits = emptyList()
+        )
+        assertTrue("含已結清項目時不得關閉拆分模式", tryDisableSplit.isFailure)
+
+        val parentEntity = database.transactionDao().getById(parentTxId)!!
+        assertTrue("含已結清項目時不得刪除母筆交易", repository.deleteTransaction(parentEntity).isFailure)
+
+        // 僅修改已結清拆分項的備註／對象應允許，且保留 isSettled 與 settlementTransactionId
+        repository.saveTransaction(
+            id = parentTxId,
+            type = TransactionType.EXPENSE,
+            amount = 2_000L,
+            accountId = creditCard.linkedAccountId,
+            toAccountId = null,
+            categoryId = catDining.id,
+            cardId = creditCard.id,
+            timestamp = ts,
+            note = "聚餐代墊（更新備註）",
+            splits = listOf(
+                TransactionSplitDraft(id = personalSplit.id, categoryId = catDining.id, amount = 800L, note = "自己吃"),
+                TransactionSplitDraft(
+                    id = reimbursableSplit.id,
+                    categoryId = catDaily.id,
+                    amount = 1_200L,
+                    note = "已轉帳收回",
+                    isReimbursable = true,
+                    counterpartyName = "魏于翔"
+                )
+            )
+        ).getOrThrow()
+        val updatedSettledSplit = database.transactionDao().getSplitsByParentIdOnce(parentTxId)
+            .first { it.isReimbursable }
+        assertTrue(updatedSettledSplit.isSettled)
+        assertEquals(settlement.settlementTransactionId, updatedSettledSplit.settlementTransactionId)
+        assertEquals("魏于翔", updatedSettledSplit.counterpartyName)
+
+        // 5. 完整備份還原應保留拆分明細與已結清關聯
+        val backupJson = repository.buildFullBackupJson()
+        val parsed = repository.parseFullBackupJson(backupJson).getOrThrow()
+        repository.resetAllData()
+        val report = repository.restoreFromFullBackup(parsed).getOrThrow()
+        assertEquals(0, report.droppedTransactionSplits)
+        val restoredReimbursable = database.transactionDao().getSplitsByParentIdOnce(parentTxId)
+            .first { it.isReimbursable }
+        assertTrue(restoredReimbursable.isSettled)
+        assertEquals(settlement.settlementTransactionId, restoredReimbursable.settlementTransactionId)
+
+        // 6. 取消結清並刪除對應的沖銷入帳紀錄 -> 銀行餘額回到 10,000，母筆交易可順利刪除並連帶刪除拆分明細
+        repository.unsettleReimbursableSplit(
+            splitId = restoredReimbursable.id,
+            deleteRecoveryTransaction = true
+        ).getOrThrow()
+
+        val unsettledSplit = database.transactionDao().getSplitByIdOnce(restoredReimbursable.id)!!
+        assertFalse(unsettledSplit.isSettled)
+        assertEquals(null, unsettledSplit.settlementTransactionId)
+        assertEquals(null, database.transactionDao().getById(settlement.settlementTransactionId!!))
+        val bankBalanceAfterUnsettle = repository.observeAccountsWithBalance().first()
+            .first { it.account.id == bank.id }.currentBalance
+        assertEquals(10_000L, bankBalanceAfterUnsettle)
+
+        val refreshedParent = database.transactionDao().getById(parentTxId)!!
+        repository.deleteTransaction(refreshedParent).getOrThrow()
+        assertTrue(database.transactionDao().getSplitsByParentIdOnce(parentTxId).isEmpty())
+    }
 }

@@ -35,6 +35,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +54,7 @@ import com.example.accounting.data.local.CardType
 import com.example.accounting.data.local.TransactionType
 import com.example.accounting.data.local.model.AccountWithBalance
 import com.example.accounting.data.local.model.TransactionWithDetails
+import com.example.accounting.data.repository.TransactionSplitDraft
 import com.example.accounting.domain.calculator.CardRewardExclusionRules
 import com.example.accounting.domain.calculator.SubcategoryAutoClassifier
 import com.example.accounting.domain.util.DateAndCurrencyUtils
@@ -139,6 +141,47 @@ fun AddEditTransactionSheet(
     var showAddSubcategoryDialog by rememberSaveable { mutableStateOf(false) }
     var newSubcategoryName by rememberSaveable { mutableStateOf("") }
     var isSaving by remember { mutableStateOf(false) }
+
+    val initialSplitRows = remember(saveKey) {
+        editingTransaction?.orderedSplits.orEmpty().mapIndexed { index, split ->
+            SplitRowUiState(
+                localKey = index + 1,
+                existingId = split.id,
+                amountText = split.amount.toString(),
+                categoryId = split.categoryId,
+                subcategoryId = split.subcategoryId,
+                note = split.note,
+                isReimbursable = split.isReimbursable,
+                counterpartyName = split.counterpartyName.orEmpty(),
+                isSettled = split.isSettled,
+                hasSettlementTransaction = split.settlementTransactionId != null
+            )
+        }
+    }
+    var isSplitMode by rememberSaveable(saveKey) {
+        mutableStateOf(editingTransaction?.isSplit == true)
+    }
+    var splitRows by remember(saveKey) {
+        mutableStateOf(initialSplitRows)
+    }
+    var nextSplitLocalKey by remember(saveKey) {
+        mutableIntStateOf(initialSplitRows.size + 1)
+    }
+    var unsettlingSplitRow by remember { mutableStateOf<SplitRowUiState?>(null) }
+    var isUnsettlingSplit by remember { mutableStateOf(false) }
+
+    val hasSettledSplits = remember(splitRows) { splitRows.any { it.isSettled } }
+    val splitTargetPaidAmount = remember(amountText, useDiscount, discountAmountText, selectedType) {
+        val gross = amountText.toLongOrNull() ?: 0L
+        val disc = if (selectedType == TransactionType.EXPENSE && useDiscount) {
+            discountAmountText.toLongOrNull() ?: 0L
+        } else {
+            0L
+        }
+        (gross - disc).coerceAtLeast(0L)
+    }
+    val splitAllocatedSum = remember(splitRows) { splitRows.sumOf { it.parsedAmount } }
+    val splitRemainingAmount = splitTargetPaidAmount - splitAllocatedSum
 
     val effectiveType = when {
         selectedType != TransactionType.TRANSFER -> selectedType
@@ -364,12 +407,18 @@ fun AddEditTransactionSheet(
                 if (existing != null) {
                     IconButton(
                         enabled = !isSaving,
-                        onClick = { showDeleteConfirm = true }
+                        onClick = {
+                            if (hasSettledSplits) {
+                                errorMessage = "此交易包含已結清的代墊項目，請先取消結清後再刪除交易"
+                            } else {
+                                showDeleteConfirm = true
+                            }
+                        }
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
                             contentDescription = "刪除交易",
-                            tint = ext.expense
+                            tint = if (hasSettledSplits) MaterialTheme.colorScheme.onSurfaceVariant else ext.expense
                         )
                     }
                 }
@@ -399,7 +448,14 @@ fun AddEditTransactionSheet(
                             .clip(RoundedCornerShape(12.dp))
                             .background(if (isSelected) activeColor else Color.Transparent)
                             .clickable {
+                                if (hasSettledSplits && type != TransactionType.EXPENSE) {
+                                    errorMessage = "此交易包含已結清的代墊項目，請先取消結清後再變更類型"
+                                    return@clickable
+                                }
                                 selectedType = type
+                                if (type != TransactionType.EXPENSE) {
+                                    isSplitMode = false
+                                }
                                 if (type == TransactionType.TRANSFER && options.accounts.size < 2) {
                                     transferMode = TransferMode.TO_OTHER
                                 }
@@ -682,40 +738,115 @@ fun AddEditTransactionSheet(
                 }
             }
 
-            // 分類選擇區（支出 / 收入 / 轉給他人 / 他人轉入 均顯示）
+            // 分類選擇區（支出模式下支援切換「拆分此筆交易」）
             if (effectiveType != TransactionType.TRANSFER) {
-                Spacer(modifier = Modifier.height(16.dp))
-                TransactionCategoryAndSubcategorySection(
-                    selectedType = selectedType,
-                    effectiveType = effectiveType,
-                    transferMode = transferMode,
-                    activeCategories = activeCategories,
-                    selectedCategoryId = selectedCategoryId,
-                    selectedCategoryEntity = selectedCategoryEntity,
-                    activeSubcategories = activeSubcategories,
-                    selectedSubcategoryId = selectedSubcategoryId,
-                    autoMatchedKeyword = autoMatchedKeyword,
-                    onSelectCategory = { category ->
-                        if (selectedCategoryId != category.id) {
-                            selectedCategoryId = category.id
-                            selectedSubcategoryId = null
-                            hasUserManuallyPickedSubcategory = false
-                            autoMatchedKeyword = null
+                if (selectedType == TransactionType.EXPENSE) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    SplitTransactionToggleBar(
+                        enabled = isSplitMode,
+                        hasSettledSplits = hasSettledSplits,
+                        onToggle = { nextEnabled ->
+                            if (!nextEnabled && hasSettledSplits) {
+                                errorMessage = "此交易包含已結清的代墊項目，請先取消結清後再關閉拆分"
+                                return@SplitTransactionToggleBar
+                            }
+                            isSplitMode = nextEnabled
+                            if (nextEnabled && splitRows.isEmpty()) {
+                                val defaultCatId = selectedCategoryId ?: options.expenseCategories.firstOrNull()?.id
+                                val row1Key = nextSplitLocalKey
+                                val row2Key = nextSplitLocalKey + 1
+                                nextSplitLocalKey += 2
+                                splitRows = listOf(
+                                    SplitRowUiState(
+                                        localKey = row1Key,
+                                        amountText = splitTargetPaidAmount.takeIf { it > 0L }?.toString().orEmpty(),
+                                        categoryId = defaultCatId,
+                                        subcategoryId = selectedSubcategoryId
+                                    ),
+                                    SplitRowUiState(
+                                        localKey = row2Key,
+                                        amountText = "",
+                                        categoryId = defaultCatId,
+                                        isReimbursable = true
+                                    )
+                                )
+                            }
+                            errorMessage = null
                         }
-                        hasUserPickedCategory = true
-                        errorMessage = null
-                    },
-                    onSelectSubcategory = { subId ->
-                        selectedSubcategoryId = subId
-                        hasUserManuallyPickedSubcategory = true
-                        autoMatchedKeyword = null
-                        errorMessage = null
-                    },
-                    onRequestAddSubcategory = {
-                        newSubcategoryName = ""
-                        showAddSubcategoryDialog = true
-                    }
-                )
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                if (selectedType == TransactionType.EXPENSE && isSplitMode) {
+                    TransactionSplitEditorSection(
+                        totalTargetAmount = splitTargetPaidAmount,
+                        rows = splitRows,
+                        expenseCategories = options.expenseCategories,
+                        allSubcategories = options.subcategories,
+                        onUpdateRow = { key, transform ->
+                            splitRows = splitRows.map { row ->
+                                if (row.localKey == key) transform(row) else row
+                            }
+                            errorMessage = null
+                        },
+                        onDeleteRow = { key ->
+                            val target = splitRows.firstOrNull { it.localKey == key }
+                            if (target?.isSettled == true) {
+                                errorMessage = "此代墊項目已結清，請先取消結清後再刪除"
+                            } else if (splitRows.size > 1) {
+                                splitRows = splitRows.filterNot { it.localKey == key }
+                                errorMessage = null
+                            }
+                        },
+                        onAddRow = {
+                            val newKey = nextSplitLocalKey
+                            nextSplitLocalKey += 1
+                            val defaultCatId = selectedCategoryId ?: options.expenseCategories.firstOrNull()?.id
+                            splitRows = splitRows + SplitRowUiState(
+                                localKey = newKey,
+                                categoryId = defaultCatId
+                            )
+                            errorMessage = null
+                        },
+                        onRequestUnsettle = { row ->
+                            if (row.existingId > 0L && row.isSettled) {
+                                unsettlingSplitRow = row
+                            }
+                        }
+                    )
+                } else {
+                    TransactionCategoryAndSubcategorySection(
+                        selectedType = selectedType,
+                        effectiveType = effectiveType,
+                        transferMode = transferMode,
+                        activeCategories = activeCategories,
+                        selectedCategoryId = selectedCategoryId,
+                        selectedCategoryEntity = selectedCategoryEntity,
+                        activeSubcategories = activeSubcategories,
+                        selectedSubcategoryId = selectedSubcategoryId,
+                        autoMatchedKeyword = autoMatchedKeyword,
+                        onSelectCategory = { category ->
+                            if (selectedCategoryId != category.id) {
+                                selectedCategoryId = category.id
+                                selectedSubcategoryId = null
+                                hasUserManuallyPickedSubcategory = false
+                                autoMatchedKeyword = null
+                            }
+                            hasUserPickedCategory = true
+                            errorMessage = null
+                        },
+                        onSelectSubcategory = { subId ->
+                            selectedSubcategoryId = subId
+                            hasUserManuallyPickedSubcategory = true
+                            autoMatchedKeyword = null
+                            errorMessage = null
+                        },
+                        onRequestAddSubcategory = {
+                            newSubcategoryName = ""
+                            showAddSubcategoryDialog = true
+                        }
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -731,6 +862,8 @@ fun AddEditTransactionSheet(
                                 "補充備註（選填，如：晚餐分攤、孝親費）"
                             selectedType == TransactionType.TRANSFER && transferMode == TransferMode.FROM_OTHER ->
                                 "補充備註（選填，如：12月生活費、代墊歸還）"
+                            selectedType == TransactionType.EXPENSE && isSplitMode ->
+                                "整筆交易總備註（選填，如：週五聚餐、大賣場採買）"
                             else ->
                                 "備註（選填，如：午餐便當、12月生活費）"
                         }
@@ -745,10 +878,25 @@ fun AddEditTransactionSheet(
                 )
             )
 
-            if (errorMessage != null) {
+            val splitMismatchHint = if (selectedType == TransactionType.EXPENSE && isSplitMode) {
+                when {
+                    splitTargetPaidAmount <= 0L -> "請先輸入大於 0 的實付總金額"
+                    splitRows.isEmpty() -> "請至少新增一筆拆分明細"
+                    splitRows.any { it.parsedAmount <= 0L } -> "每筆拆分明細金額皆須大於 0"
+                    splitRows.any { it.categoryId == null } -> "請為每筆拆分明細選擇分類"
+                    splitRemainingAmount > 0L -> "尚有未分配金額 ${DateAndCurrencyUtils.formatAmount(splitRemainingAmount)}，請分配完畢後再儲存"
+                    splitRemainingAmount < 0L -> "拆分金額超過實付總額 ${DateAndCurrencyUtils.formatAmount(-splitRemainingAmount)}，請調整後再儲存"
+                    else -> null
+                }
+            } else {
+                null
+            }
+
+            val displayedError = errorMessage ?: splitMismatchHint
+            if (displayedError != null) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = errorMessage.orEmpty(),
+                    text = displayedError,
                     style = MaterialTheme.typography.bodyMedium,
                     color = ext.expense
                 )
@@ -757,8 +905,9 @@ fun AddEditTransactionSheet(
             Spacer(modifier = Modifier.height(20.dp))
 
             val canSubmitTransfer = effectiveType != TransactionType.TRANSFER || options.accounts.size >= 2
+            val canSubmitSplits = !(selectedType == TransactionType.EXPENSE && isSplitMode) || splitMismatchHint == null
             Button(
-                enabled = !isSaving && canSubmitTransfer,
+                enabled = !isSaving && canSubmitTransfer && canSubmitSplits,
                 onClick = {
                     if (isSaving) return@Button
                     val enteredAmount = amountText.toLongOrNull() ?: 0L
@@ -790,7 +939,8 @@ fun AddEditTransactionSheet(
                         errorMessage = "請選擇不同的轉入帳戶"
                         return@Button
                     }
-                    if (effectiveType != TransactionType.TRANSFER && selectedCategoryId == null) {
+                    val activeSplitMode = selectedType == TransactionType.EXPENSE && isSplitMode
+                    if (effectiveType != TransactionType.TRANSFER && !activeSplitMode && selectedCategoryId == null) {
                         errorMessage = "請選擇分類"
                         return@Button
                     }
@@ -800,6 +950,27 @@ fun AddEditTransactionSheet(
                         discountLabel.trim().ifBlank { "折扣折抵" }
                     } else {
                         ""
+                    }
+
+                    val splitsToSave = if (activeSplitMode) {
+                        if (splitMismatchHint != null) {
+                            errorMessage = splitMismatchHint
+                            return@Button
+                        }
+                        splitRows.map { row ->
+                            TransactionSplitDraft(
+                                id = row.existingId,
+                                categoryId = row.categoryId,
+                                subcategoryId = row.subcategoryId,
+                                amount = row.parsedAmount,
+                                note = row.note.trim(),
+                                isReimbursable = row.isReimbursable,
+                                counterpartyName = row.counterpartyName.trim()
+                                    .takeIf { row.isReimbursable && it.isNotEmpty() }
+                            )
+                        }
+                    } else {
+                        emptyList()
                     }
 
                     val finalNote = when {
@@ -820,6 +991,7 @@ fun AddEditTransactionSheet(
 
                     val successMsg = when {
                         existing != null -> "已更新交易"
+                        activeSplitMode -> "已新增拆分交易（共 ${splitsToSave.size} 筆明細）"
                         selectedType == TransactionType.TRANSFER && transferMode == TransferMode.TO_OTHER ->
                             "已記錄轉給${transferCounterparty.trim().ifBlank { "他人" }}"
                         selectedType == TransactionType.TRANSFER && transferMode == TransferMode.FROM_OTHER ->
@@ -828,7 +1000,14 @@ fun AddEditTransactionSheet(
                         else -> "已新增交易"
                     }
 
-                    val finalSubcategoryId = if (effectiveType == TransactionType.TRANSFER) {
+                    val finalCategoryId = when {
+                        effectiveType == TransactionType.TRANSFER -> null
+                        activeSplitMode -> splitsToSave.firstOrNull { !it.isReimbursable }?.categoryId
+                            ?: splitsToSave.first().categoryId
+                        else -> selectedCategoryId
+                    }
+
+                    val finalSubcategoryId = if (effectiveType == TransactionType.TRANSFER || activeSplitMode) {
                         null
                     } else {
                         selectedSubcategoryId ?: if (!hasUserManuallyPickedSubcategory) {
@@ -847,7 +1026,7 @@ fun AddEditTransactionSheet(
                         discountLabel = finalDiscountLabel,
                         accountId = accountId,
                         toAccountId = if (effectiveType == TransactionType.TRANSFER) selectedToAccountId else null,
-                        categoryId = if (effectiveType == TransactionType.TRANSFER) null else selectedCategoryId,
+                        categoryId = finalCategoryId,
                         subcategoryId = finalSubcategoryId,
                         cardId = if (selectedType == TransactionType.EXPENSE) selectedCardId else null,
                         isRewardEligible = if (selectedType == TransactionType.EXPENSE && selectedCardId != null) {
@@ -856,7 +1035,8 @@ fun AddEditTransactionSheet(
                             true
                         },
                         timestamp = selectedTimestamp,
-                        note = finalNote
+                        note = finalNote,
+                        splits = splitsToSave
                     ) { result ->
                         isSaving = false
                         result.onSuccess {
@@ -937,4 +1117,38 @@ fun AddEditTransactionSheet(
         selectedCardBankCode = selectedCard?.card?.bankCode,
         onDismissExclusionGuide = { showExclusionGuideDialog = false }
     )
+
+    unsettlingSplitRow?.let { targetRow ->
+        UnsettleReimbursableDialog(
+            amount = targetRow.parsedAmount,
+            counterpartyName = targetRow.counterpartyName,
+            hasRecoveryTransaction = targetRow.hasSettlementTransaction,
+            isProcessing = isUnsettlingSplit,
+            onDismiss = { unsettlingSplitRow = null },
+            onConfirm = { deleteRecoveryTx ->
+                if (isUnsettlingSplit) return@UnsettleReimbursableDialog
+                isUnsettlingSplit = true
+                viewModel.unsettleReimbursableSplit(
+                    splitId = targetRow.existingId,
+                    deleteRecoveryTransaction = deleteRecoveryTx
+                ) { result ->
+                    isUnsettlingSplit = false
+                    result.onSuccess {
+                        splitRows = splitRows.map { row ->
+                            if (row.localKey == targetRow.localKey) {
+                                row.copy(isSettled = false, hasSettlementTransaction = false)
+                            } else {
+                                row
+                            }
+                        }
+                        unsettlingSplitRow = null
+                        errorMessage = null
+                    }.onFailure { err ->
+                        unsettlingSplitRow = null
+                        errorMessage = err.message ?: "取消結清失敗"
+                    }
+                }
+            }
+        )
+    }
 }

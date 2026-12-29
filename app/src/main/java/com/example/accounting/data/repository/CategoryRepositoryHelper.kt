@@ -68,6 +68,7 @@ internal class CategoryRepositoryHelper(
             val fallback = categoryDao.getFallbackOtherCategory(category.type)
             if (fallback != null) {
                 transactionDao.reassignCategory(category.id, fallback.id)
+                transactionDao.reassignSplitCategory(category.id, fallback.id)
             }
             categoryDao.delete(category)
         }

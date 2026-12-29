@@ -18,6 +18,7 @@ import com.example.accounting.data.local.model.AccountWithBalance
 import com.example.accounting.data.local.model.CardPortfolioSummary
 import com.example.accounting.data.local.model.DiscountSavingsSummary
 import com.example.accounting.data.local.model.PaymentCardWithStats
+import com.example.accounting.data.local.model.ReimbursableSplitWithParent
 import com.example.accounting.data.local.model.RewardHubSummary
 import com.example.accounting.data.local.model.TransactionWithDetails
 import com.example.accounting.data.remote.StockQuote
@@ -70,6 +71,9 @@ data class AccountUiState(
     val selectedCardId: Long? = null,
     val selectedCard: PaymentCardWithStats? = null,
     val selectedCardTransactions: List<TransactionWithDetails> = emptyList(),
+    val pendingReimbursableSplits: List<ReimbursableSplitWithParent> = emptyList(),
+    val settledReimbursableSplits: List<ReimbursableSplitWithParent> = emptyList(),
+    val pendingReimbursableTotal: Long = 0L,
     val feedbackMessage: String? = null
 )
 
@@ -170,13 +174,24 @@ class AccountViewModel(
         SelectionBundle(accountId, accountTx, card?.id, cardTx, message)
     }
 
+    private val rewardsAndReimbursableBundleFlow = combine(
+        discountSavingsFlow,
+        repository.observeManualRewards(),
+        repository.observeAllReimbursableSplits()
+    ) { discountSavings, manualRewards, allReimbursableSplits ->
+        RewardsAndReimbursableBundle(
+            discountSavings = discountSavings,
+            manualRewards = manualRewards,
+            allReimbursableSplits = allReimbursableSplits
+        )
+    }
+
     val uiState: StateFlow<AccountUiState> = combine(
         baseAssetsFlow,
         selectionBundleFlow,
-        discountSavingsFlow,
-        repository.observeManualRewards(),
+        rewardsAndReimbursableBundleFlow,
         currentYearMonthFlow
-    ) { assets, sel, discountSavings, manualRewards, currentYm ->
+    ) { assets, sel, rewardsAndSplits, currentYm ->
         val selectedAccount = assets.regularAccounts.firstOrNull { it.account.id == sel.selectedAccountId }
         val selectedCard = assets.cardSummary.cards.firstOrNull { it.card.id == sel.selectedCardId }
         val accountTotal = assets.regularAccounts.sumOf { it.currentBalance }
@@ -184,17 +199,19 @@ class AccountViewModel(
         val creditDebt = assets.cardSummary.totalCreditUsed
         val rewardHub = RewardHubSummary(
             cardPortfolio = assets.cardSummary,
-            manualRewards = manualRewards,
-            discountSavings = discountSavings,
+            manualRewards = rewardsAndSplits.manualRewards,
+            discountSavings = rewardsAndSplits.discountSavings,
             currentYearMonth = currentYm.toYearMonthInt()
         )
+        val pendingSplits = rewardsAndSplits.allReimbursableSplits.filter { !it.split.isSettled }
+        val settledSplits = rewardsAndSplits.allReimbursableSplits.filter { it.split.isSettled }
         AccountUiState(
             activeTab = assets.tab,
             currentMonthNumber = currentYm.monthValue,
             accounts = assets.regularAccounts,
             accountTotalBalance = accountTotal,
             cardPortfolio = assets.cardSummary,
-            discountSavings = discountSavings,
+            discountSavings = rewardsAndSplits.discountSavings,
             rewardHub = rewardHub,
             creditCardDebt = creditDebt,
             stockPortfolio = assets.stockPortfolio,
@@ -209,12 +226,21 @@ class AccountViewModel(
             selectedCardId = selectedCard?.card?.id,
             selectedCard = selectedCard,
             selectedCardTransactions = if (selectedCard != null) sel.selectedCardTx else emptyList(),
+            pendingReimbursableSplits = pendingSplits,
+            settledReimbursableSplits = settledSplits,
+            pendingReimbursableTotal = pendingSplits.sumOf { it.split.amount },
             feedbackMessage = sel.feedbackMessage
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = AccountUiState()
+    )
+
+    private data class RewardsAndReimbursableBundle(
+        val discountSavings: DiscountSavingsSummary,
+        val manualRewards: List<ManualRewardEntity>,
+        val allReimbursableSplits: List<ReimbursableSplitWithParent>
     )
 
     private data class AccountSyncState(
@@ -410,6 +436,51 @@ class AccountViewModel(
                 }
             }.onFailure {
                 feedbackMessageFlow.value = it.message ?: "餘額打平失敗"
+            }
+        }
+    }
+
+    // ===== Reimbursable Split Actions =====
+
+    fun settleReimbursableSplit(
+        splitId: Long,
+        createRecoveryTransaction: Boolean,
+        depositAccountId: Long?
+    ) {
+        viewModelScope.launch {
+            repository.settleReimbursableSplit(
+                splitId = splitId,
+                createRecoveryTransaction = createRecoveryTransaction,
+                depositAccountId = depositAccountId
+            ).onSuccess { result ->
+                val amountText = DateAndCurrencyUtils.formatAmount(result.amount)
+                feedbackMessageFlow.value = if (result.settlementTransactionId != null) {
+                    "已結清代墊款 $amountText，並自動回補帳戶餘額"
+                } else {
+                    "已標記代墊款 $amountText 為結清"
+                }
+            }.onFailure { err ->
+                feedbackMessageFlow.value = err.message ?: "結清代墊款失敗"
+            }
+        }
+    }
+
+    fun unsettleReimbursableSplit(
+        splitId: Long,
+        deleteRecoveryTransaction: Boolean
+    ) {
+        viewModelScope.launch {
+            repository.unsettleReimbursableSplit(
+                splitId = splitId,
+                deleteRecoveryTransaction = deleteRecoveryTransaction
+            ).onSuccess {
+                feedbackMessageFlow.value = if (deleteRecoveryTransaction) {
+                    "已取消代墊結清，並刪除對應的沖銷入帳紀錄"
+                } else {
+                    "已取消代墊結清，該筆恢復為待收回"
+                }
+            }.onFailure { err ->
+                feedbackMessageFlow.value = err.message ?: "取消結清失敗"
             }
         }
     }

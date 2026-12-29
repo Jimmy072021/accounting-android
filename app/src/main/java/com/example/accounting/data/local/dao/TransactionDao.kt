@@ -9,9 +9,11 @@ import androidx.room.Transaction
 import androidx.room.Update
 import com.example.accounting.data.local.TransactionType
 import com.example.accounting.data.local.entity.TransactionEntity
+import com.example.accounting.data.local.entity.TransactionSplitEntity
 import com.example.accounting.data.local.model.CategoryExpenseSummary
 import com.example.accounting.data.local.model.DiscountSavingsSummary
 import com.example.accounting.data.local.model.MonthlyAggregate
+import com.example.accounting.data.local.model.ReimbursableSplitWithParent
 import com.example.accounting.data.local.model.SubcategoryExpenseSummary
 import com.example.accounting.data.local.model.TransactionWithDetails
 import kotlinx.coroutines.flow.Flow
@@ -51,6 +53,18 @@ interface TransactionDao {
               OR COALESCE(a.name, '') LIKE '%' || :query || '%' ESCAPE '\'
               OR COALESCE(ta.name, '') LIKE '%' || :query || '%' ESCAPE '\'
               OR COALESCE(pc.name, '') LIKE '%' || :query || '%' ESCAPE '\'
+              OR EXISTS (
+                  SELECT 1 FROM transaction_splits ts
+                  LEFT JOIN categories sc ON ts.categoryId = sc.id
+                  LEFT JOIN subcategories ss ON ts.subcategoryId = ss.id
+                  WHERE ts.parentTransactionId = t.id
+                    AND (
+                        ts.note LIKE '%' || :query || '%' ESCAPE '\'
+                        OR COALESCE(ts.counterpartyName, '') LIKE '%' || :query || '%' ESCAPE '\'
+                        OR COALESCE(sc.name, '') LIKE '%' || :query || '%' ESCAPE '\'
+                        OR COALESCE(ss.name, '') LIKE '%' || :query || '%' ESCAPE '\'
+                    )
+              )
           )
         ORDER BY t.timestamp DESC, t.id DESC
         """
@@ -93,10 +107,17 @@ interface TransactionDao {
     @Query(
         """
         SELECT
-            COALESCE(SUM(CASE WHEN t.type = 'INCOME' THEN t.amount ELSE 0 END), 0) AS totalIncome,
-            COALESCE(SUM(CASE WHEN t.type = 'INCOME' AND COALESCE(c.isLivingAllowance, 0) = 1 THEN t.amount ELSE 0 END), 0) AS livingAllowanceIncome,
-            COALESCE(SUM(CASE WHEN t.type = 'INCOME' AND COALESCE(c.isLivingAllowance, 0) = 0 THEN t.amount ELSE 0 END), 0) AS otherIncome,
-            COALESCE(SUM(CASE WHEN t.type = 'EXPENSE' THEN t.amount ELSE 0 END), 0) AS totalExpense
+            COALESCE(SUM(CASE WHEN t.type = 'INCOME' AND t.isReimbursementSettlement = 0 THEN t.amount ELSE 0 END), 0) AS totalIncome,
+            COALESCE(SUM(CASE WHEN t.type = 'INCOME' AND t.isReimbursementSettlement = 0 AND COALESCE(c.isLivingAllowance, 0) = 1 THEN t.amount ELSE 0 END), 0) AS livingAllowanceIncome,
+            COALESCE(SUM(CASE WHEN t.type = 'INCOME' AND t.isReimbursementSettlement = 0 AND COALESCE(c.isLivingAllowance, 0) = 0 THEN t.amount ELSE 0 END), 0) AS otherIncome,
+            COALESCE(SUM(
+                CASE WHEN t.type = 'EXPENSE' THEN
+                    MAX(0, t.amount - COALESCE((
+                        SELECT SUM(ts.amount) FROM transaction_splits ts
+                        WHERE ts.parentTransactionId = t.id AND ts.isReimbursable = 1
+                    ), 0))
+                ELSE 0 END
+            ), 0) AS totalExpense
         FROM transactions t
         LEFT JOIN categories c ON t.categoryId = c.id
         WHERE t.yearMonth = :yearMonth
@@ -107,10 +128,17 @@ interface TransactionDao {
     @Query(
         """
         SELECT
-            COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amount ELSE 0 END), 0)
-            - COALESCE(SUM(CASE WHEN type = 'EXPENSE' THEN amount ELSE 0 END), 0)
-        FROM transactions
-        WHERE yearMonth < :targetYearMonth
+            COALESCE(SUM(CASE WHEN t.type = 'INCOME' AND t.isReimbursementSettlement = 0 THEN t.amount ELSE 0 END), 0)
+            - COALESCE(SUM(
+                CASE WHEN t.type = 'EXPENSE' THEN
+                    MAX(0, t.amount - COALESCE((
+                        SELECT SUM(ts.amount) FROM transaction_splits ts
+                        WHERE ts.parentTransactionId = t.id AND ts.isReimbursable = 1
+                    ), 0))
+                ELSE 0 END
+            ), 0)
+        FROM transactions t
+        WHERE t.yearMonth < :targetYearMonth
         """
     )
     fun observeCarryOverBalanceBefore(targetYearMonth: Int): Flow<Long>
@@ -142,7 +170,7 @@ interface TransactionDao {
             SUM(t.amount) AS totalAmount
         FROM transactions t
         LEFT JOIN categories c ON t.categoryId = c.id
-        WHERE t.yearMonth = :yearMonth AND t.type = 'INCOME'
+        WHERE t.yearMonth = :yearMonth AND t.type = 'INCOME' AND t.isReimbursementSettlement = 0
         GROUP BY c.id
         ORDER BY totalAmount DESC
         """
@@ -189,6 +217,7 @@ interface TransactionDao {
         LEFT JOIN subcategories s ON t.subcategoryId = s.id
         WHERE t.yearMonth = :yearMonth
           AND t.type = 'INCOME'
+          AND t.isReimbursementSettlement = 0
           AND COALESCE(t.categoryId, -1) = :categoryId
         GROUP BY COALESCE(s.id, -1)
         ORDER BY totalAmount DESC
@@ -206,6 +235,7 @@ interface TransactionDao {
         LEFT JOIN subcategories s ON t.subcategoryId = s.id
         WHERE t.yearMonth = :yearMonth
           AND t.type = :type
+          AND (t.type != 'INCOME' OR t.isReimbursementSettlement = 0)
           AND COALESCE(t.categoryId, -1) = :categoryId
           AND COALESCE(s.id, -1) = :subcategoryId
         ORDER BY t.timestamp DESC, t.id DESC
@@ -274,16 +304,34 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE id = :id")
     suspend fun getWithDetailsByIdOnce(id: Long): TransactionWithDetails?
 
-    @Query("SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE yearMonth = :yearMonth AND type = 'EXPENSE'")
+    @Query(
+        """
+        SELECT COALESCE(SUM(
+            MAX(0, t.amount - COALESCE((
+                SELECT SUM(ts.amount) FROM transaction_splits ts
+                WHERE ts.parentTransactionId = t.id AND ts.isReimbursable = 1
+            ), 0))
+        ), 0)
+        FROM transactions t
+        WHERE t.yearMonth = :yearMonth AND t.type = 'EXPENSE'
+        """
+    )
     suspend fun getMonthlyExpenseOnce(yearMonth: Int): Long
 
     @Query(
         """
         SELECT
-            COALESCE(SUM(CASE WHEN t.type = 'INCOME' THEN t.amount ELSE 0 END), 0) AS totalIncome,
-            COALESCE(SUM(CASE WHEN t.type = 'INCOME' AND COALESCE(c.isLivingAllowance, 0) = 1 THEN t.amount ELSE 0 END), 0) AS livingAllowanceIncome,
-            COALESCE(SUM(CASE WHEN t.type = 'INCOME' AND COALESCE(c.isLivingAllowance, 0) = 0 THEN t.amount ELSE 0 END), 0) AS otherIncome,
-            COALESCE(SUM(CASE WHEN t.type = 'EXPENSE' THEN t.amount ELSE 0 END), 0) AS totalExpense
+            COALESCE(SUM(CASE WHEN t.type = 'INCOME' AND t.isReimbursementSettlement = 0 THEN t.amount ELSE 0 END), 0) AS totalIncome,
+            COALESCE(SUM(CASE WHEN t.type = 'INCOME' AND t.isReimbursementSettlement = 0 AND COALESCE(c.isLivingAllowance, 0) = 1 THEN t.amount ELSE 0 END), 0) AS livingAllowanceIncome,
+            COALESCE(SUM(CASE WHEN t.type = 'INCOME' AND t.isReimbursementSettlement = 0 AND COALESCE(c.isLivingAllowance, 0) = 0 THEN t.amount ELSE 0 END), 0) AS otherIncome,
+            COALESCE(SUM(
+                CASE WHEN t.type = 'EXPENSE' THEN
+                    MAX(0, t.amount - COALESCE((
+                        SELECT SUM(ts.amount) FROM transaction_splits ts
+                        WHERE ts.parentTransactionId = t.id AND ts.isReimbursable = 1
+                    ), 0))
+                ELSE 0 END
+            ), 0) AS totalExpense
         FROM transactions t
         LEFT JOIN categories c ON t.categoryId = c.id
         WHERE t.yearMonth = :yearMonth
@@ -294,18 +342,31 @@ interface TransactionDao {
     @Query(
         """
         SELECT
-            COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amount ELSE 0 END), 0)
-            - COALESCE(SUM(CASE WHEN type = 'EXPENSE' THEN amount ELSE 0 END), 0)
-        FROM transactions
-        WHERE yearMonth < :targetYearMonth
+            COALESCE(SUM(CASE WHEN t.type = 'INCOME' AND t.isReimbursementSettlement = 0 THEN t.amount ELSE 0 END), 0)
+            - COALESCE(SUM(
+                CASE WHEN t.type = 'EXPENSE' THEN
+                    MAX(0, t.amount - COALESCE((
+                        SELECT SUM(ts.amount) FROM transaction_splits ts
+                        WHERE ts.parentTransactionId = t.id AND ts.isReimbursable = 1
+                    ), 0))
+                ELSE 0 END
+            ), 0)
+        FROM transactions t
+        WHERE t.yearMonth < :targetYearMonth
         """
     )
     suspend fun getCarryOverBalanceBeforeOnce(targetYearMonth: Int): Long
 
     @Query(
         """
-        SELECT COALESCE(SUM(amount), 0) FROM transactions
-        WHERE type = 'EXPENSE' AND timestamp >= :startMillis AND timestamp < :endMillis
+        SELECT COALESCE(SUM(
+            MAX(0, t.amount - COALESCE((
+                SELECT SUM(ts.amount) FROM transaction_splits ts
+                WHERE ts.parentTransactionId = t.id AND ts.isReimbursable = 1
+            ), 0))
+        ), 0)
+        FROM transactions t
+        WHERE t.type = 'EXPENSE' AND t.timestamp >= :startMillis AND t.timestamp < :endMillis
         """
     )
     suspend fun getExpenseInRangeOnce(startMillis: Long, endMillis: Long): Long
@@ -353,4 +414,102 @@ interface TransactionDao {
 
     @Query("DELETE FROM transactions")
     suspend fun deleteAll()
+
+    // ===== Transaction Splits（拆分與代墊明細） =====
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSplits(splits: List<TransactionSplitEntity>)
+
+    @Query("SELECT * FROM transaction_splits WHERE parentTransactionId = :parentTransactionId ORDER BY sortOrder ASC, id ASC")
+    suspend fun getSplitsByParentIdOnce(parentTransactionId: Long): List<TransactionSplitEntity>
+
+    @Query("SELECT * FROM transaction_splits WHERE id = :splitId")
+    suspend fun getSplitByIdOnce(splitId: Long): TransactionSplitEntity?
+
+    @Query("SELECT * FROM transaction_splits WHERE settlementTransactionId = :settlementTransactionId")
+    suspend fun getSplitsBySettlementTransactionIdOnce(settlementTransactionId: Long): List<TransactionSplitEntity>
+
+    @Query("SELECT * FROM transaction_splits ORDER BY id ASC")
+    suspend fun getAllSplitsOnce(): List<TransactionSplitEntity>
+
+    @Transaction
+    @Query(
+        """
+        SELECT ts.* FROM transaction_splits ts
+        INNER JOIN transactions t ON ts.parentTransactionId = t.id
+        WHERE ts.isReimbursable = 1 AND ts.isSettled = 0
+        ORDER BY t.timestamp DESC, ts.sortOrder ASC, ts.id ASC
+        """
+    )
+    fun observePendingReimbursableSplits(): Flow<List<ReimbursableSplitWithParent>>
+
+    @Transaction
+    @Query(
+        """
+        SELECT ts.* FROM transaction_splits ts
+        INNER JOIN transactions t ON ts.parentTransactionId = t.id
+        WHERE ts.isReimbursable = 1
+        ORDER BY ts.isSettled ASC, t.timestamp DESC, ts.sortOrder ASC, ts.id ASC
+        """
+    )
+    fun observeAllReimbursableSplits(): Flow<List<ReimbursableSplitWithParent>>
+
+    @Query(
+        """
+        UPDATE transaction_splits
+        SET isSettled = 1, settledAt = :settledAt, settlementTransactionId = :settlementTransactionId
+        WHERE id = :splitId AND isReimbursable = 1
+        """
+    )
+    suspend fun markSplitSettled(
+        splitId: Long,
+        settledAt: Long,
+        settlementTransactionId: Long?
+    ): Int
+
+    @Query(
+        """
+        UPDATE transaction_splits
+        SET isSettled = 0, settledAt = NULL, settlementTransactionId = NULL
+        WHERE id = :splitId
+        """
+    )
+    suspend fun markSplitUnsettled(splitId: Long): Int
+
+    @Query("UPDATE transaction_splits SET categoryId = :fallbackCategoryId, subcategoryId = NULL WHERE categoryId = :oldCategoryId")
+    suspend fun reassignSplitCategory(oldCategoryId: Long, fallbackCategoryId: Long)
+
+    @Query("DELETE FROM transaction_splits WHERE parentTransactionId = :parentTransactionId")
+    suspend fun deleteSplitsByParentId(parentTransactionId: Long)
+
+    @Query("DELETE FROM transaction_splits")
+    suspend fun deleteAllSplits()
+
+    /**
+     * 在單一資料庫交易內原子新增／更新母筆交易與其所有拆分明細。
+     */
+    @Transaction
+    suspend fun upsertTransactionWithSplits(
+        transaction: TransactionEntity,
+        splits: List<TransactionSplitEntity>
+    ): Long {
+        val parentId = if (transaction.id == 0L) {
+            insert(transaction)
+        } else {
+            update(transaction)
+            transaction.id
+        }
+        deleteSplitsByParentId(parentId)
+        if (splits.isNotEmpty()) {
+            insertSplits(
+                splits.mapIndexed { index, split ->
+                    split.copy(
+                        parentTransactionId = parentId,
+                        sortOrder = index
+                    )
+                }
+            )
+        }
+        return parentId
+    }
 }

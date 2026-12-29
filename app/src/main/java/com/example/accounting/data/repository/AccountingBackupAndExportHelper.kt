@@ -22,11 +22,13 @@ data class RestoreBackupReport(
     val droppedCards: Int = 0,
     val droppedRecurringExpenses: Int = 0,
     val droppedTransactions: Int = 0,
+    val droppedTransactionSplits: Int = 0,
     val duplicateIdsCollapsed: Int = 0,
     val preRestoreSnapshotPath: String? = null
 ) {
     val totalDroppedCount: Int
-        get() = droppedSubcategories + droppedCards + droppedRecurringExpenses + droppedTransactions
+        get() = droppedSubcategories + droppedCards + droppedRecurringExpenses +
+            droppedTransactions + droppedTransactionSplits
 
     val regularAccountCount: Int
         get() = restoredSnapshot.regularAccountCount
@@ -73,6 +75,7 @@ internal class AccountingBackupAndExportHelper(
                 stockHoldings = stockHoldingDao.getAllOnce(),
                 recurringExpenses = recurringExpenseDao.getAllOnce(),
                 transactions = transactionDao.getAllOnce(),
+                transactionSplits = transactionDao.getAllSplitsOnce(),
                 manualRewards = manualRewardDao.getAllOnce()
             )
         }
@@ -112,11 +115,13 @@ internal class AccountingBackupAndExportHelper(
             var droppedCards = 0
             var droppedRecurring = 0
             var droppedTransactions = 0
+            var droppedTransactionSplits = 0
             var duplicateIdsCollapsed = 0
             lateinit var actualRestored: FullBackupSnapshot
 
             database.withTransaction {
                 // 先依外鍵相依順序（子表 -> 父表）清空既有資料
+                transactionDao.deleteAllSplits()
                 transactionDao.deleteAll()
                 recurringExpenseDao.deleteAll()
                 manualRewardDao.deleteAll()
@@ -205,6 +210,30 @@ internal class AccountingBackupAndExportHelper(
                     transactionDao.insertAll(validTransactions)
                 }
                 val insertedTransactions = transactionDao.getAllOnce()
+                val validTransactionIds = insertedTransactions.map { it.id }.toSet()
+
+                val (dedupSplits, dupSplits) = deduplicateByPositiveId(snapshot.transactionSplits) { it.id }
+                duplicateIdsCollapsed += dupSplits
+                val validSplits = dedupSplits
+                    .filter { split ->
+                        split.parentTransactionId in validTransactionIds && split.amount > 0L
+                    }
+                    .map { split ->
+                        val resolvedCategoryId = split.categoryId?.takeIf { it in validCategoryIds }
+                        val resolvedSubcategoryId = split.subcategoryId?.takeIf { it in validSubcategoryIds }
+                        val resolvedSettlementTxId = split.settlementTransactionId
+                            ?.takeIf { split.isSettled && it in validTransactionIds }
+                        split.copy(
+                            categoryId = resolvedCategoryId,
+                            subcategoryId = resolvedSubcategoryId,
+                            settlementTransactionId = resolvedSettlementTxId
+                        )
+                    }
+                droppedTransactionSplits = dedupSplits.size - validSplits.size
+                if (validSplits.isNotEmpty()) {
+                    transactionDao.insertSplits(validSplits)
+                }
+                val insertedSplits = transactionDao.getAllSplitsOnce()
 
                 val (dedupRewards, dupRew) = deduplicateByPositiveId(snapshot.manualRewards) { it.id }
                 duplicateIdsCollapsed += dupRew
@@ -223,6 +252,7 @@ internal class AccountingBackupAndExportHelper(
                     stockHoldings = insertedStocks,
                     recurringExpenses = insertedRecurring,
                     transactions = insertedTransactions,
+                    transactionSplits = insertedSplits,
                     manualRewards = insertedRewards
                 )
             }
@@ -233,6 +263,7 @@ internal class AccountingBackupAndExportHelper(
                 droppedCards = droppedCards,
                 droppedRecurringExpenses = droppedRecurring,
                 droppedTransactions = droppedTransactions,
+                droppedTransactionSplits = droppedTransactionSplits,
                 duplicateIdsCollapsed = duplicateIdsCollapsed,
                 preRestoreSnapshotPath = preRestorePath
             )
@@ -388,6 +419,7 @@ internal class AccountingBackupAndExportHelper(
 
     suspend fun resetAllData() {
         database.withTransaction {
+            transactionDao.deleteAllSplits()
             transactionDao.deleteAll()
             recurringExpenseDao.deleteAll()
             manualRewardDao.deleteAll()

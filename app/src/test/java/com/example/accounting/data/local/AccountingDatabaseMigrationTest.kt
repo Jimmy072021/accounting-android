@@ -11,6 +11,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.accounting.data.local.entity.ManualRewardEntity
 import com.example.accounting.data.local.entity.StockHoldingEntity
+import com.example.accounting.data.local.entity.TransactionSplitEntity
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.After
@@ -48,9 +49,9 @@ class AccountingDatabaseMigrationTest {
     }
 
     @Test
-    fun migrate1To16_preservesLegacyDataAndPassesRoomSchemaValidation() = runTest {
+    fun migrate1To17_preservesLegacyDataAndPassesRoomSchemaValidation() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val dbName = "migration_v1_to_v16_test.db"
+        val dbName = "migration_v1_to_v17_test.db"
         createdDbNames.add(dbName)
         context.deleteDatabase(dbName)
 
@@ -158,6 +159,31 @@ class AccountingDatabaseMigrationTest {
             assertEquals("", tx.discountLabel)
             assertNull(tx.cardId)
             assertNull(tx.subcategoryId)
+            assertFalse(tx.isReimbursementSettlement)
+
+            // 確認 v17 新增的 transaction_splits 資料表可正常讀寫
+            migratedDb.transactionDao().insertSplits(
+                listOf(
+                    TransactionSplitEntity(
+                        parentTransactionId = tx.id,
+                        categoryId = 1L,
+                        amount = 150L,
+                        note = "自己吃",
+                        isReimbursable = false,
+                        sortOrder = 0
+                    ),
+                    TransactionSplitEntity(
+                        parentTransactionId = tx.id,
+                        categoryId = 1L,
+                        amount = 100L,
+                        note = "幫朋友代墊",
+                        isReimbursable = true,
+                        counterpartyName = "室友",
+                        sortOrder = 1
+                    )
+                )
+            )
+            assertEquals(2, migratedDb.transactionDao().getSplitsByParentIdOnce(tx.id).size)
 
             // 確認後續版本新增的資料表皆可正常讀寫
             val stockId = migratedDb.stockHoldingDao().insert(
@@ -290,6 +316,80 @@ class AccountingDatabaseMigrationTest {
             assertEquals("", cursor.getString(3))
         }
         db16.close()
+    }
+
+    @Test
+    fun migrate16To17_preservesTransactionsAndEnforcesSplitCascade() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_helper_16_to_17.db"
+        createdDbNames.add(dbName)
+        val dbPath = context.getDatabasePath(dbName).apply { parentFile?.mkdirs() }.absolutePath
+
+        migrationTestHelper.createDatabase(dbPath, 16).apply {
+            execSQL(
+                """
+                INSERT INTO `accounts` (`id`, `name`, `type`, `bankCode`, `initialBalance`, `iconKey`, `colorHex`, `sortOrder`, `isLocked`, `createdAt`)
+                VALUES (1, '現金錢包', 'CASH', NULL, 5000, 'cash', 4287273606, 0, 0, 1700000000000)
+                """.trimIndent()
+            )
+            execSQL(
+                """
+                INSERT INTO `categories` (`id`, `name`, `type`, `iconKey`, `colorHex`, `isDefault`, `isLivingAllowance`, `sortOrder`)
+                VALUES (1, '餐飲', 'EXPENSE', 'restaurant', 4287273606, 1, 0, 0)
+                """.trimIndent()
+            )
+            execSQL(
+                """
+                INSERT INTO `transactions` (
+                    `id`, `type`, `amount`, `accountId`, `toAccountId`, `cardId`, `categoryId`, `subcategoryId`,
+                    `timestamp`, `yearMonth`, `note`, `isRewardEligible`, `discountAmount`, `discountLabel`,
+                    `createdAt`, `updatedAt`
+                ) VALUES (
+                    42, 'EXPENSE', 600, 1, NULL, NULL, 1, NULL,
+                    1700000100000, 202311, 'v16 舊消費', 1, 0, '',
+                    1700000100000, 1700000100000
+                )
+                """.trimIndent()
+            )
+            close()
+        }
+
+        val db17 = migrationTestHelper.runMigrationsAndValidate(
+            dbPath,
+            17,
+            true,
+            *AccountingDatabase.ALL_MIGRATIONS
+        )
+        db17.execSQL("PRAGMA foreign_keys=ON")
+
+        // 既有的 v16 交易應完整保留且 isReimbursementSettlement 預設為 0
+        db17.query("SELECT amount, note, isReimbursementSettlement FROM transactions WHERE id = 42").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(600L, cursor.getLong(0))
+            assertEquals("v16 舊消費", cursor.getString(1))
+            assertEquals(0, cursor.getInt(2))
+        }
+
+        // 新增拆分明細並驗證 ON DELETE CASCADE
+        db17.execSQL(
+            """
+            INSERT INTO `transaction_splits` (
+                `parentTransactionId`, `categoryId`, `subcategoryId`, `amount`, `note`,
+                `isReimbursable`, `counterpartyName`, `isSettled`, `settledAt`, `settlementTransactionId`, `sortOrder`
+            ) VALUES (42, 1, NULL, 400, '自己吃', 0, NULL, 0, NULL, NULL, 0)
+            """.trimIndent()
+        )
+        db17.query("SELECT COUNT(*) FROM transaction_splits WHERE parentTransactionId = 42").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(1, c.getInt(0))
+        }
+
+        db17.execSQL("DELETE FROM transactions WHERE id = 42")
+        db17.query("SELECT COUNT(*) FROM transaction_splits WHERE parentTransactionId = 42").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(0, c.getInt(0))
+        }
+        db17.close()
     }
 
     private fun createSqliteDbAtVersion(

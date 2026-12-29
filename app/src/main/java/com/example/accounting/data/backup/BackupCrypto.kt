@@ -75,31 +75,33 @@ object BackupCrypto {
             "加密密碼至少需輸入 $MIN_PASSWORD_LENGTH 個字元"
         }
         val plainBytes = plainJson.toByteArray(Charsets.UTF_8)
-        require(plainBytes.size <= FullBackupSerializer.MAX_BACKUP_BYTES) {
-            "備份內容超過 50 MB 上限，無法進行加密備份"
-        }
-        val payloadToEncrypt = compressGzip(plainBytes)
-
-        val random = SecureRandom()
-        val salt = ByteArray(SALT_BYTES).also { random.nextBytes(it) }
-        val iv = ByteArray(IV_BYTES).also { random.nextBytes(it) }
-        val encoder = Base64.getEncoder()
-        val saltB64 = encoder.encodeToString(salt)
-        val ivB64 = encoder.encodeToString(iv)
-
-        val header = Envelope(
-            format = ENCRYPTED_FORMAT_V2,
-            cipherName = CIPHER_NAME,
-            kdf = KDF_ALGORITHM,
-            iterations = DEFAULT_ITERATIONS,
-            saltB64 = saltB64,
-            ivB64 = ivB64,
-            ciphertextB64 = "",
-            compression = COMPRESSION_GZIP
-        )
-
-        val keyBytes = deriveKey(password, salt, DEFAULT_ITERATIONS)
+        var payloadToEncrypt: ByteArray? = null
+        var keyBytes: ByteArray? = null
         try {
+            require(plainBytes.size <= FullBackupSerializer.MAX_BACKUP_BYTES) {
+                "備份內容超過 50 MB 上限，無法進行加密備份"
+            }
+            payloadToEncrypt = compressGzip(plainBytes)
+
+            val random = SecureRandom()
+            val salt = ByteArray(SALT_BYTES).also { random.nextBytes(it) }
+            val iv = ByteArray(IV_BYTES).also { random.nextBytes(it) }
+            val encoder = Base64.getEncoder()
+            val saltB64 = encoder.encodeToString(salt)
+            val ivB64 = encoder.encodeToString(iv)
+
+            val header = Envelope(
+                format = ENCRYPTED_FORMAT_V2,
+                cipherName = CIPHER_NAME,
+                kdf = KDF_ALGORITHM,
+                iterations = DEFAULT_ITERATIONS,
+                saltB64 = saltB64,
+                ivB64 = ivB64,
+                ciphertextB64 = "",
+                compression = COMPRESSION_GZIP
+            )
+
+            keyBytes = deriveKey(password, salt, DEFAULT_ITERATIONS)
             val cipher = Cipher.getInstance(CIPHER_ALGORITHM)
             cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(GCM_TAG_BITS, iv))
             cipher.updateAAD(buildAad(header))
@@ -120,7 +122,9 @@ object BackupCrypto {
                 append("}")
             }
         } finally {
-            keyBytes.fill(0)
+            keyBytes?.fill(0)
+            payloadToEncrypt?.fill(0)
+            plainBytes.fill(0)
         }
     }
 
@@ -152,14 +156,16 @@ object BackupCrypto {
         }
 
         val keyBytes = deriveKey(password, salt, envelope.iterations)
+        var decryptedBytes: ByteArray? = null
+        var plainBytes: ByteArray? = null
         try {
             val cipher = Cipher.getInstance(CIPHER_ALGORITHM)
             cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(GCM_TAG_BITS, iv))
             if (envelope.format == ENCRYPTED_FORMAT_V2) {
                 cipher.updateAAD(buildAad(envelope))
             }
-            val decryptedBytes = cipher.doFinal(ciphertext)
-            val plainBytes = when (envelope.compression) {
+            decryptedBytes = cipher.doFinal(ciphertext)
+            plainBytes = when (envelope.compression) {
                 COMPRESSION_GZIP -> decompressGzipBounded(decryptedBytes, FullBackupSerializer.MAX_BACKUP_BYTES)
                 null -> {
                     require(decryptedBytes.size <= FullBackupSerializer.MAX_BACKUP_BYTES) {
@@ -174,6 +180,10 @@ object BackupCrypto {
             throw IllegalArgumentException("密碼錯誤或備份檔已被竄改／損毀，請重新確認密碼")
         } finally {
             keyBytes.fill(0)
+            decryptedBytes?.fill(0)
+            if (plainBytes !== decryptedBytes) {
+                plainBytes?.fill(0)
+            }
         }
     }
 

@@ -30,7 +30,9 @@ data class AppUpdateReminderConfig(
     val latestKnownDownloadUrl: String = "",
     val latestKnownReleaseUrl: String = "",
     val latestKnownAssetName: String = "",
-    val latestKnownNotes: String = ""
+    val latestKnownNotes: String = "",
+    val latestKnownApkSha256: String = "",
+    val latestKnownChecksumUrl: String = ""
 )
 
 object AppUpdatePreferences {
@@ -43,6 +45,8 @@ object AppUpdatePreferences {
     private const val KEY_LATEST_KNOWN_RELEASE_URL = "app_update_latest_known_release_url"
     private const val KEY_LATEST_KNOWN_ASSET_NAME = "app_update_latest_known_asset_name"
     private const val KEY_LATEST_KNOWN_NOTES = "app_update_latest_known_notes"
+    private const val KEY_LATEST_KNOWN_APK_SHA256 = "app_update_latest_known_apk_sha256"
+    private const val KEY_LATEST_KNOWN_CHECKSUM_URL = "app_update_latest_known_checksum_url"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -59,7 +63,9 @@ object AppUpdatePreferences {
             latestKnownDownloadUrl = p.getString(KEY_LATEST_KNOWN_DOWNLOAD_URL, "").orEmpty(),
             latestKnownReleaseUrl = p.getString(KEY_LATEST_KNOWN_RELEASE_URL, "").orEmpty(),
             latestKnownAssetName = p.getString(KEY_LATEST_KNOWN_ASSET_NAME, "").orEmpty(),
-            latestKnownNotes = p.getString(KEY_LATEST_KNOWN_NOTES, "").orEmpty()
+            latestKnownNotes = p.getString(KEY_LATEST_KNOWN_NOTES, "").orEmpty(),
+            latestKnownApkSha256 = p.getString(KEY_LATEST_KNOWN_APK_SHA256, "").orEmpty(),
+            latestKnownChecksumUrl = p.getString(KEY_LATEST_KNOWN_CHECKSUM_URL, "").orEmpty()
         )
     }
 
@@ -100,6 +106,8 @@ object AppUpdatePreferences {
             putString(KEY_LATEST_KNOWN_RELEASE_URL, release.htmlUrl)
             putString(KEY_LATEST_KNOWN_ASSET_NAME, release.apkAssetName.orEmpty())
             putString(KEY_LATEST_KNOWN_NOTES, release.releaseNotesSummary)
+            putString(KEY_LATEST_KNOWN_APK_SHA256, release.apkSha256.orEmpty())
+            putString(KEY_LATEST_KNOWN_CHECKSUM_URL, release.checksumAssetUrl.orEmpty())
         }
     }
 
@@ -110,6 +118,8 @@ object AppUpdatePreferences {
             remove(KEY_LATEST_KNOWN_RELEASE_URL)
             remove(KEY_LATEST_KNOWN_ASSET_NAME)
             remove(KEY_LATEST_KNOWN_NOTES)
+            remove(KEY_LATEST_KNOWN_APK_SHA256)
+            remove(KEY_LATEST_KNOWN_CHECKSUM_URL)
         }
     }
 }
@@ -201,8 +211,13 @@ object AppUpdateNotifier {
                 append("\n")
                 append(release.releaseNotesSummary)
             }
-            // N6：提醒使用者安裝前以 Release 附件 SHA256SUMS 核對安裝檔完整性
-            append("\n安裝前建議以 Release 頁面的 SHA256SUMS 核對 APK 指紋，確認未遭篡改。")
+            val sha = release.apkSha256?.trim().orEmpty()
+            if (sha.length == 64) {
+                append("\n官方 SHA-256：${sha.take(16)}…${sha.takeLast(8)}（可於設定頁複製完整雜湊核對）")
+            } else {
+                // N6：提醒使用者安裝前以 Release 附件 SHA256SUMS 核對安裝檔完整性
+                append("\n安裝前建議以 Release 頁面的 SHA256SUMS 核對 APK 指紋，確認未遭篡改。")
+            }
         }
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)

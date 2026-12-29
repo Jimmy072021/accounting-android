@@ -51,9 +51,13 @@
   - 資料庫層採用 `BigDecimal` 儲存持股股數與均價（DB v16），消除二進位浮點誤差；支援逐批定期定額零股試算與具生效日期之台股證交稅規則引擎（區分一般股、被動式／主動式／槓反型債券 ETF 與法定停徵期限）。
   - 整合臺灣證券交易所（TWSE／OTC）與 Yahoo Finance 公開報價與即時匯率，支援未實現損益圖表與每日損益通知（若僅持有台股，週六、週日休市期間自動免打擾）。
   - 設定頁另提供選配的 **實驗性截圖辨識持股（Beta，預設關閉）**，以本機離線 ML Kit 中文 OCR 解析券商截圖（註：因各家券商排版差異，不一定會成功，建議辨識後手動覆核）。
+- **拆分記帳與應收代墊追蹤（Split Transaction & Reimbursement）**
+  - 單筆支出（如聚餐代墊、大賣場混買）可拆分為多個大分類／小分類與個別備註，即時檢核已分配與剩餘未分配金額並提供「填入剩餘」快捷鍵。
+  - 支援將拆分項目獨立標記為「應收代墊款」並記錄對象名稱：自動排除於個人實際消費圓餅圖與月度個人支出統計，同時維持帳戶扣款與信用卡回饋依母筆總刷卡額計算。
+  - 帳戶頁內建「待收回代墊追蹤」摘要卡片，支援一鍵結清並可選同步產生「代墊沖銷」入帳紀錄回補帳戶餘額（標記為不計入個人月度收入）；另提供「取消結清」回滾與已結清子項防呆編輯鎖定，避免產生孤兒沖銷帳。
 - **柔和莫蘭迪深淺主題、無障礙體驗與桌面小工具**
   - 支援多款莫蘭迪主題與深色／淺色／跟隨系統模式，文字對比度符合 WCAG AA ≥ 4.5:1，互動元件符合 48dp 最小觸控目標與 TalkBack 語意標籤。
-  - 自訂莫蘭迪圓餅圖（`drawWithCache` 最佳化，支援收支「大分類 → 小分類 → 依日期分組之全部消費／收入明細」三層下鑽與點選直接編輯）、大分類與子分類自動歸類、固定開支自動入帳排程、每日記帳提醒與午夜自動換日桌面小工具。
+  - 自訂莫蘭迪圓餅圖（`drawWithCache` 最佳化，支援拆分感知與收支「大分類 → 小分類 → 依日期分組之全部消費／收入明細」三層下鑽與點選直接編輯）、大分類與子分類自動歸類、固定開支自動入帳排程、每日記帳提醒與午夜自動換日桌面小工具。
 
 ---
 
@@ -89,14 +93,14 @@
 
 - **語言與 UI**：Kotlin、Jetpack Compose、Material 3、Navigation Compose
 - **架構模式**：單向資料流（UDF）+ MVVM（`ViewModel` + `StateFlow`）+ Repository Pattern
-- **本機儲存**：Room Database（v1 → v16 完整 Migration 鏈 + Schema JSON 匯出）+ SQLCipher 全庫加密
+- **本機儲存**：Room Database（v1 → v17 完整 Migration 鏈 + Schema JSON 匯出）+ SQLCipher 全庫加密
 - **核心領域層**：純 Kotlin 計算引擎與解耦領域列舉（`domain/model/DomainEnums.kt`）
 
 ```text
 app/src/main/java/com/example/accounting/
 ├── data/
-│   ├── backup/          # 完整 JSON 備份序列化、防溢位驗證、AES-256-GCM (v2+AAD) 加解密與 SAF 本機自動加密備份
-│   ├── local/           # Room Database (v16)、SQLCipher 加密遷移、DAO、Entity、台灣銀行目錄
+│   ├── backup/          # 完整 JSON 備份序列化（v2，含拆分明細與 v1 向下相容）、防溢位驗證、AES-256-GCM 加解密與 SAF 自動加密備份
+│   ├── local/           # Room Database (v17)、SQLCipher 加密遷移、DAO、Entity（含 transaction_splits）、台灣銀行目錄
 │   ├── ocr/             # 純本機離線 ML Kit 持股截圖 OCR 引擎（Beta，預設關閉）
 │   ├── remote/          # 證交所/Yahoo 股價服務、GitHub 規則 JSON（含 SHA-256 驗證）與版本檢查
 │   └── repository/      # 模組化資料存取與輔助類別（交易、卡片、持股、固定開支、分類、備份匯出）
@@ -144,7 +148,7 @@ cd accounting-android
 ```
 
 > **測試覆蓋範圍與專案成熟度透明說明**：
-> - **JVM 單元測試與 Robolectric 本機整合測試**（`./gradlew testGmsDebugUnitTest testFossDebugUnitTest`）於每次 CI 自動執行，涵蓋核心計算引擎（卡片回饋、帶生效日之台股證交稅規則、股票估值、圓餅圖、定期開支）、`BackupCrypto` 加解密、`FullBackupSerializer`、Room `MigrationTestHelper`（v1 → v16 與 schema 升級）、DAO 餘額 SQL、ViewModel 狀態流與安全規則驗證。
+> - **JVM 單元測試與 Robolectric 本機整合測試**（`./gradlew testGmsDebugUnitTest testFossDebugUnitTest`）於每次 CI 自動執行，涵蓋核心計算引擎（卡片回饋、帶生效日之台股證交稅規則、股票估值、拆分感知圓餅圖、定期開支）、`BackupCrypto` 加解密、`FullBackupSerializer`、Room `MigrationTestHelper`（v1 → v17 與 schema 升級）、DAO 餘額與代墊沖銷 SQL、ViewModel 狀態流與安全規則驗證。
 > - **真機／模擬器 Instrumentation 與 Compose UI 測試**（`app/src/androidTest/`）涵蓋正式 `applicationId`、真實 SQLCipher WAL 遷移／中斷恢復／Fail-Closed、加密備份還原往返及核心 Compose UI 互動測試，於非 Dependabot PR、每週排程與手動 CI 自動於 Android 模擬器執行；完整跨廠牌真機回歸與公開測試版穩定化流程請見 [`RELEASING.md`](RELEASING.md)。
 > - **成熟度與備份建議**：本專案目前為單人維護之積極演進階段，雖已建立自動化測試與還原前加密快照保護，仍強烈建議日常使用時定期透過「設定 → 匯出完整備份檔 (JSON)」留存外部備份。
 
@@ -198,6 +202,17 @@ cd accounting-android
 ## 版本更新紀錄（Release History）
 
 完整變更紀錄維護於 [`CHANGELOG.md`](CHANGELOG.md)。
+
+### `v1.1.7`（2026-12-30，穩定版）
+- **新增「拆分記帳與代墊追蹤（Split Transaction & Reimbursement）」完整功能**：
+  - **多分類拆分與即時差額檢核**：於支出記帳彈窗（[`AddEditTransactionSheet.kt`](app/src/main/java/com/example/accounting/ui/components/AddEditTransactionSheet.kt)、[`TransactionSplitEditorSection.kt`](app/src/main/java/com/example/accounting/ui/components/TransactionSplitEditorSection.kt)）開啟「拆分此筆交易」後，可自由新增多筆子項目（金額、大分類／小分類、個別備註）並提供「填入剩餘」快捷鍵；即時顯示已分配與剩餘未分配金額，差額不為 0 時防止儲存。
+  - **應收代墊款標記與不扭曲圓餅圖／回饋統計**：任一拆分項目可標記為「應收代墊款」並填入對象名稱；[`PieChartCalculator.kt`](app/src/main/java/com/example/accounting/domain/calculator/PieChartCalculator.kt) 與月度個人支出統計自動改以拆分明細入帳並預設排除應收代墊款，同時維持帳戶真實扣款與信用卡額度／回饋以母筆總刷卡金額計算。
+  - **一鍵結清回補帳戶、取消結清回滾與已結清防呆保護**：帳戶頁新增 [`ReimbursableSplitsCard.kt`](app/src/main/java/com/example/accounting/ui/account/ReimbursableSplitsCard.kt) 集中管理待收回與已結清代墊款，結清時可一鍵建立 `isReimbursementSettlement` 沖銷入帳紀錄回補所選帳戶餘額（不計入個人月度收入）；提供 [`unsettleReimbursableSplit`](app/src/main/java/com/example/accounting/data/repository/AccountingRepository.kt) 隨時取消結清並選擇是否連帶刪除沖銷紀錄，且編輯器與資料層均鎖定已結清子項防誤刪、防改金額與防刪母筆，避免產生孤兒沖銷帳。
+  - **Room Schema 升級（v16 → v17）與備份 v2 向下相容**：新增 [`TransactionSplitEntity.kt`](app/src/main/java/com/example/accounting/data/local/entity/TransactionSplitEntity.kt)（`transaction_splits` 外鍵 `ON DELETE CASCADE`）與 `MIGRATION_16_17`（匯出 `17.json`），完整納入 [`FullBackupSerializer.kt`](app/src/main/java/com/example/accounting/data/backup/FullBackupSerializer.kt)（`backupVersion = 2`）並 100% 向下相容無拆分欄位的舊版 v1 備份檔。
+- **安全性審查防禦再加固**：
+  - **App 更新檢查補上官方 APK SHA-256 雜湊核對**：[`AppUpdateChecker.kt`](app/src/main/java/com/example/accounting/data/remote/AppUpdateChecker.kt) 自動解析 GitHub Release `digest`／`SHA256SUMS.txt` 對應變體之雜湊值，並於更新對話框與通知呈現供使用者下載前核對。
+  - **敏感記憶體清零與免鎖寬限期收斂**：[`BackupCrypto.kt`](app/src/main/java/com/example/accounting/data/backup/BackupCrypto.kt) 於解密完成後在 `finally` 區塊同步清零 `decryptedBytes` 與解壓後 `plainBytes`；[`AccountingApplication.kt`](app/src/main/java/com/example/accounting/AccountingApplication.kt) 將外部檔案選擇器免重鎖寬限期由 3 分鐘縮短為 60 秒單次消費；補齊自訂遠端規則網址完整性驗證提示與 R8 規則維護說明。
+- **自動化測試擴充至 183 項**：補齊 Room `v1 → v17` 與 `v16 → v17` 遷移、`ON DELETE CASCADE`、拆分圓餅圖與下鑽覆寫、備份 v2／v1 相容性、結清／取消結清與已結清防呆鎖定、更新雜湊解析等完整單元與整合測試（GMS 與 FOSS 雙變體與 Lint 全數通過）。
 
 ### `v1.1.6`（2026-12-28，穩定版）
 - **圖表統計頁新增「大分類 → 小分類 → 全部消費／收入紀錄」三層下鑽**：於「支出總表」與「收入總表」點進大分類後，可直接點選任一小分類（含未指定小分類項目），展開該月份所有對應紀錄並**依日期由新到舊分組**顯示（清楚標示 `M月d日 週X`、當日筆數與小計、帳戶／卡片／備註與折抵資訊，支出模式亦同步更新該小分類每日平均）；點選單筆紀錄即可直接編輯或刪除，系統返回鍵依序退回小分類圖表與大分類總表。

@@ -11,6 +11,7 @@ import com.example.accounting.data.local.entity.TransactionEntity
 import com.example.accounting.data.local.model.AccountWithBalance
 import com.example.accounting.data.local.model.PaymentCardWithStats
 import com.example.accounting.data.local.model.TransactionWithDetails
+import com.example.accounting.data.repository.TransactionSplitDraft
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.domain.util.DateAndCurrencyUtils.toYearMonthInt
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -98,6 +99,7 @@ class TransactionEditorViewModel(
         discountLabel: String = "",
         timestamp: Long,
         note: String,
+        splits: List<TransactionSplitDraft> = emptyList(),
         onResult: (Result<Long>) -> Unit
     ) {
         viewModelScope.launch {
@@ -114,7 +116,22 @@ class TransactionEditorViewModel(
                 discountAmount = discountAmount,
                 discountLabel = discountLabel,
                 timestamp = timestamp,
-                note = note
+                note = note,
+                splits = splits
+            )
+            onResult(result)
+        }
+    }
+
+    fun unsettleReimbursableSplit(
+        splitId: Long,
+        deleteRecoveryTransaction: Boolean,
+        onResult: (Result<Unit>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = repository.unsettleReimbursableSplit(
+                splitId = splitId,
+                deleteRecoveryTransaction = deleteRecoveryTransaction
             )
             onResult(result)
         }

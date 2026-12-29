@@ -35,26 +35,30 @@ fun TransactionListItem(
     item: TransactionWithDetails,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    perspectiveAccountId: Long? = null
+    perspectiveAccountId: Long? = null,
+    displayAmountOverride: Long? = null
 ) {
     val ext = AccountingTheme.extendedColors
     val tx = item.transaction
 
-    val iconKey = when (tx.type) {
-        TransactionType.TRANSFER -> "transfer"
+    val iconKey = when {
+        tx.type == TransactionType.TRANSFER -> "transfer"
+        tx.isReimbursementSettlement -> "savings"
         else -> item.category?.iconKey ?: "more_horiz"
     }
-    val badgeColor = when (tx.type) {
-        TransactionType.TRANSFER -> ext.transfer
+    val badgeColor = when {
+        tx.type == TransactionType.TRANSFER -> ext.transfer
+        tx.isReimbursementSettlement -> ext.sageDark
         else -> item.category?.colorHex?.let { Color(it) } ?: ext.headerBackground
     }
 
-    val title = when (tx.type) {
-        TransactionType.TRANSFER -> {
+    val title = when {
+        tx.type == TransactionType.TRANSFER -> {
             val fromName = item.account.name
             val toName = item.toAccount?.name ?: "未知帳戶"
             "轉帳：$fromName → $toName"
         }
+        tx.isReimbursementSettlement -> "代墊收回"
         else -> {
             val categoryName = item.category?.name ?: "未分類"
             val subcategoryName = item.subcategory?.name
@@ -79,12 +83,14 @@ fun TransactionListItem(
     }
     val subtitle = subtitleParts.joinToString(" · ")
 
+    val effectiveAmount = displayAmountOverride ?: tx.amount
     val (amountText, amountColor) = when (tx.type) {
         TransactionType.INCOME ->
-            "+${DateAndCurrencyUtils.formatAmount(tx.amount, showCurrency = false)}" to ext.income
+            "+${DateAndCurrencyUtils.formatAmount(effectiveAmount, showCurrency = false)}" to
+                if (tx.isReimbursementSettlement) ext.sageDark else ext.income
         TransactionType.EXPENSE -> {
-            val formatted = DateAndCurrencyUtils.formatAmount(tx.amount, showCurrency = false)
-            if (tx.amount == 0L && tx.discountAmount > 0L) {
+            val formatted = DateAndCurrencyUtils.formatAmount(effectiveAmount, showCurrency = false)
+            if (effectiveAmount == 0L && tx.discountAmount > 0L) {
                 "0" to ext.sageDark
             } else {
                 "-$formatted" to ext.expense
@@ -92,11 +98,11 @@ fun TransactionListItem(
         }
         TransactionType.TRANSFER -> when {
             perspectiveAccountId != null && tx.toAccountId == perspectiveAccountId ->
-                "+${DateAndCurrencyUtils.formatAmount(tx.amount, showCurrency = false)}" to ext.transfer
+                "+${DateAndCurrencyUtils.formatAmount(effectiveAmount, showCurrency = false)}" to ext.transfer
             perspectiveAccountId != null && tx.accountId == perspectiveAccountId ->
-                "-${DateAndCurrencyUtils.formatAmount(tx.amount, showCurrency = false)}" to ext.transfer
+                "-${DateAndCurrencyUtils.formatAmount(effectiveAmount, showCurrency = false)}" to ext.transfer
             else ->
-                DateAndCurrencyUtils.formatAmount(tx.amount, showCurrency = false) to ext.transfer
+                DateAndCurrencyUtils.formatAmount(effectiveAmount, showCurrency = false) to ext.transfer
         }
     }
 
@@ -127,7 +133,7 @@ fun TransactionListItem(
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Text(
                 text = title,
@@ -145,6 +151,40 @@ fun TransactionListItem(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            if (item.isSplit || tx.isReimbursementSettlement) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (item.isSplit) {
+                        TransactionMetaBadge(
+                            text = "已拆 ${item.splitCount} 筆",
+                            background = ext.headerBackground.copy(alpha = 0.12f),
+                            contentColor = ext.headerBackground
+                        )
+                    }
+                    if (item.pendingReimbursableAmount > 0L) {
+                        TransactionMetaBadge(
+                            text = "待收回 ${DateAndCurrencyUtils.formatAmount(item.pendingReimbursableAmount, false)}",
+                            background = ext.expense.copy(alpha = 0.13f),
+                            contentColor = ext.expense
+                        )
+                    } else if (item.settledReimbursableAmount > 0L) {
+                        TransactionMetaBadge(
+                            text = "代墊已結清",
+                            background = ext.income.copy(alpha = 0.14f),
+                            contentColor = ext.income
+                        )
+                    }
+                    if (tx.isReimbursementSettlement) {
+                        TransactionMetaBadge(
+                            text = "代墊沖銷",
+                            background = ext.sageLight,
+                            contentColor = ext.sageDark
+                        )
+                    }
+                }
+            }
         }
 
         Spacer(modifier = Modifier.width(10.dp))
@@ -155,6 +195,13 @@ fun TransactionListItem(
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = amountColor
             )
+            if (displayAmountOverride != null && displayAmountOverride != tx.amount) {
+                Text(
+                    text = "原筆 ${DateAndCurrencyUtils.formatAmount(tx.amount, showCurrency = false)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             if (tx.type == TransactionType.EXPENSE && tx.discountAmount > 0L) {
                 val label = tx.discountLabel.ifBlank { "折抵" }
                 Text(
@@ -169,6 +216,12 @@ fun TransactionListItem(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            } else if (tx.isReimbursementSettlement) {
+                Text(
+                    text = "不計入收入",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ext.sageDark
+                )
             } else if (tx.type == TransactionType.EXPENSE && tx.cardId != null && !tx.isRewardEligible) {
                 Text(
                     text = "不計回饋",
@@ -178,4 +231,23 @@ fun TransactionListItem(
             }
         }
     }
+}
+
+@Composable
+private fun TransactionMetaBadge(
+    text: String,
+    background: Color,
+    contentColor: Color
+) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+        color = contentColor,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(background)
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+    )
 }

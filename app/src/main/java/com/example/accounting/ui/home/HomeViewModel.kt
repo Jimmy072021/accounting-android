@@ -121,11 +121,14 @@ class HomeViewModel(
             .sortedByDescending { it.key }
             .map { (date, items) ->
                 val dayIncome = items
-                    .filter { it.transaction.type == TransactionType.INCOME }
+                    .filter {
+                        it.transaction.type == TransactionType.INCOME &&
+                            !it.transaction.isReimbursementSettlement
+                    }
                     .sumOf { it.transaction.amount }
                 val dayExpense = items
                     .filter { it.transaction.type == TransactionType.EXPENSE }
-                    .sumOf { it.transaction.amount }
+                    .sumOf { it.personalExpenseAmount }
                 DailyTransactionGroup(
                     date = date,
                     dateLabel = DateAndCurrencyUtils.formatDateGroupHeader(date),

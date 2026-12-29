@@ -158,6 +158,10 @@ internal object DatabaseEncryptionHelper {
             }
             val originalVersion = plainDb.version
             val safePath = tempEncrypted.absolutePath.replace("'", "''")
+            // 安全性權衡註記（一次性舊版明文升級路徑）：
+            // SQLCipher 的 `ATTACH DATABASE ... KEY '...'` 語法無法直接透過 ByteArray 綁定傳入 passphrase，
+            // 因此僅在舊版未加密 SQLite 首次升級時短暫將 ASCII 十六進位金鑰轉為 String；
+            // 全新安裝與完成升級後的每次正常開庫皆直接透過 SupportOpenHelperFactory(ByteArray) 傳遞可清零位元組陣列。
             val keyLiteral = String(passphraseBytes, Charsets.US_ASCII)
             // 使用 execSQL（而非會靜默吞掉 SQLite 錯誤且跳過 STATEMENT_ATTACH 處理的 rawExecSQL）
             plainDb.execSQL("ATTACH DATABASE '$safePath' AS encrypted KEY '$keyLiteral';")

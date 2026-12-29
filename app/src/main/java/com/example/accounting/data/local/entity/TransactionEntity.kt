@@ -67,6 +67,7 @@ data class TransactionEntity(
     val isRewardEligible: Boolean = true,
     val discountAmount: Long = 0L,
     val discountLabel: String = "",
+    val isReimbursementSettlement: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 ) {

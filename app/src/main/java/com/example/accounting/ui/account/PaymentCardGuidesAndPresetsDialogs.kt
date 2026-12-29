@@ -20,6 +20,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -45,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.accounting.data.local.CardType
 import com.example.accounting.data.local.TaiwanBankCatalog
+import com.example.accounting.data.remote.RewardExclusionRuleManager
 import com.example.accounting.domain.calculator.CardRewardExclusionRules
 import com.example.accounting.domain.calculator.CardRewardPreset
 import com.example.accounting.domain.calculator.CardRewardPresetsCatalog
@@ -244,10 +247,11 @@ fun RewardExclusionReferenceDialog(
                                 )
                             )
                             Text(
-                                text = "支援 schemaVersion 1 與 2；貼入 GitHub 檔案連結會自動轉為 main 分支 Raw 網址。",
+                                text = "支援 schemaVersion 1 與 2；貼入 GitHub 檔案連結會原樣保留 Commit SHA 或分支並轉為 Raw 網址。",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            RuleUrlHashPinningNotice(urlInput = urlInput)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.End
@@ -761,6 +765,7 @@ fun CardPresetPickerDialog(
                                 shape = RoundedCornerShape(12.dp),
                                 colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = ext.headerBackground)
                             )
+                            RuleUrlHashPinningNotice(urlInput = urlInput)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.End
@@ -943,4 +948,41 @@ fun CardPresetPickerDialog(
             }
         }
     )
+}
+
+@Composable
+private fun RuleUrlHashPinningNotice(urlInput: String) {
+    val trimmed = urlInput.trim()
+    if (trimmed.isEmpty()) return
+    val ext = AccountingTheme.extendedColors
+    val hasSha256Pin = remember(trimmed) {
+        RewardExclusionRuleManager.extractSha256PinFromUrl(trimmed) != null
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (hasSha256Pin) ext.sageLight else ext.expense.copy(alpha = 0.10f))
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(
+            imageVector = if (hasSha256Pin) Icons.Rounded.VerifiedUser else Icons.Rounded.WarningAmber,
+            contentDescription = null,
+            tint = if (hasSha256Pin) ext.sageDark else ext.expense,
+            modifier = Modifier
+                .padding(top = 1.dp)
+                .size(15.dp)
+        )
+        Text(
+            text = if (hasSha256Pin) {
+                "已指定 #sha256= 雜湊釘選，同步時將驗證檔案內容完整性。"
+            } else {
+                "未指定 #sha256= 雜湊釘選，建議使用包含 40 碼 Commit SHA 與 #sha256= 雜湊值的連結。"
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = if (hasSha256Pin) ext.sageDark else ext.expense
+        )
+    }
 }

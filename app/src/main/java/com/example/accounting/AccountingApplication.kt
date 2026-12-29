@@ -214,7 +214,8 @@ class AppContainer(
     }
 
     /**
-     * 開啟系統檔案／相簿選擇器前呼叫，避免停留超過 5 秒返回時立即觸發 App 鎖中斷體驗（最長寬限 3 分鐘）。
+     * 開啟系統檔案／相簿選擇器前呼叫，避免操作系統檔案選擇器超過 5 秒返回時立即觸發 App 鎖中斷體驗
+     * （單次消費，最長寬限 60 秒；逾時或重啟後一律重新上鎖）。
      */
     fun markExternalPickerLaunched() {
         externalPickerLaunchedAtMs = android.os.SystemClock.elapsedRealtime()
@@ -368,7 +369,7 @@ class AppContainer(
         }
 
     companion object {
-        private const val EXTERNAL_PICKER_GRACE_MS = 3 * 60 * 1000L
+        internal const val EXTERNAL_PICKER_GRACE_MS = 60_000L
     }
 }
 

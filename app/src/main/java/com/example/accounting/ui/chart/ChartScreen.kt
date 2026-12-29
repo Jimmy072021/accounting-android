@@ -866,7 +866,8 @@ private fun SubcategoryDailyTransactionGroupCard(
                 group.transactions.forEachIndexed { index, tx ->
                     TransactionListItem(
                         item = tx,
-                        onClick = { onTransactionClick(tx) }
+                        onClick = { onTransactionClick(tx) },
+                        displayAmountOverride = group.amountByTransactionId[tx.transaction.id]
                     )
                     if (index < group.transactions.lastIndex) {
                         HorizontalDivider(

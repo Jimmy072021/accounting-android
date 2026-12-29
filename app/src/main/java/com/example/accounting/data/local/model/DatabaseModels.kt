@@ -14,6 +14,7 @@ import com.example.accounting.data.local.entity.ManualRewardEntity
 import com.example.accounting.data.local.entity.PaymentCardEntity
 import com.example.accounting.data.local.entity.SubcategoryEntity
 import com.example.accounting.data.local.entity.TransactionEntity
+import com.example.accounting.data.local.entity.TransactionSplitEntity
 import com.example.accounting.domain.calculator.CardRewardBreakdown
 import com.example.accounting.domain.calculator.CardRewardCalculator
 import java.text.NumberFormat
@@ -408,7 +409,45 @@ data class TransactionWithDetails(
     @Relation(parentColumn = "subcategoryId", entityColumn = "id")
     val subcategory: SubcategoryEntity? = null,
     @Relation(parentColumn = "cardId", entityColumn = "id")
-    val card: PaymentCardEntity? = null
+    val card: PaymentCardEntity? = null,
+    @Relation(parentColumn = "id", entityColumn = "parentTransactionId")
+    val splits: List<TransactionSplitEntity> = emptyList()
+) {
+    val orderedSplits: List<TransactionSplitEntity>
+        get() = splits.sortedWith(compareBy<TransactionSplitEntity> { it.sortOrder }.thenBy { it.id })
+
+    val isSplit: Boolean
+        get() = splits.isNotEmpty()
+
+    val splitCount: Int
+        get() = splits.size
+
+    val reimbursableAmount: Long
+        get() = splits.filter { it.isReimbursable }.sumOf { it.amount }
+
+    val pendingReimbursableAmount: Long
+        get() = splits.filter { it.isReimbursable && !it.isSettled }.sumOf { it.amount }
+
+    val settledReimbursableAmount: Long
+        get() = splits.filter { it.isReimbursable && it.isSettled }.sumOf { it.amount }
+
+    val hasSettledSplits: Boolean
+        get() = splits.any { it.isSettled }
+
+    /** 個人實際消費額（扣除應收代墊金額；非拆分交易維持原實付金額）。 */
+    val personalExpenseAmount: Long
+        get() = (transaction.amount - reimbursableAmount).coerceAtLeast(0L)
+}
+
+/** 代墊追蹤清單項目：整合拆分明細與母筆交易、分類資訊。 */
+data class ReimbursableSplitWithParent(
+    @Embedded val split: TransactionSplitEntity,
+    @Relation(parentColumn = "parentTransactionId", entityColumn = "id")
+    val parentTransaction: TransactionEntity,
+    @Relation(parentColumn = "categoryId", entityColumn = "id")
+    val category: CategoryEntity? = null,
+    @Relation(parentColumn = "subcategoryId", entityColumn = "id")
+    val subcategory: SubcategoryEntity? = null
 )
 
 data class MonthlyAggregate(

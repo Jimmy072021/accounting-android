@@ -1,7 +1,11 @@
 package com.example.accounting.domain.calculator
 
+import com.example.accounting.data.local.TransactionType
+import com.example.accounting.data.local.entity.CategoryEntity
+import com.example.accounting.data.local.entity.SubcategoryEntity
 import com.example.accounting.data.local.model.CategoryExpenseSummary
 import com.example.accounting.data.local.model.SubcategoryExpenseSummary
+import com.example.accounting.data.local.model.TransactionWithDetails
 import java.util.Locale
 import kotlin.math.floor
 
@@ -308,6 +312,176 @@ object PieChartCalculator {
             centerAmount = totalExpense
         )
     }
+
+    /**
+     * 拆分感知聚合：依大分類統計個人實際支出。
+     * - 未拆分的 `EXPENSE`：以母筆 `amount` 計入母筆大分類。
+     * - 已拆分的 `EXPENSE`：改依各筆 `split.amount` 計入其對應大分類；
+     *   若 `excludeReimbursable == true`（預設），則排除 `split.isReimbursable == true` 之代墊項目。
+     */
+    fun aggregateExpenseByCategory(
+        transactions: List<TransactionWithDetails>,
+        categoriesById: Map<Long, CategoryEntity>,
+        excludeReimbursable: Boolean = true
+    ): List<CategoryExpenseSummary> {
+        val totals = LinkedHashMap<Long, Long>()
+        transactions.forEach { item ->
+            val tx = item.transaction
+            if (tx.type != TransactionType.EXPENSE) return@forEach
+            if (item.splits.isNotEmpty()) {
+                item.splits.forEach { split ->
+                    if (split.amount <= 0L) return@forEach
+                    if (excludeReimbursable && split.isReimbursable) return@forEach
+                    val catId = split.categoryId ?: -1L
+                    totals[catId] = (totals[catId] ?: 0L) + split.amount
+                }
+            } else if (tx.amount > 0L) {
+                val catId = tx.categoryId ?: -1L
+                totals[catId] = (totals[catId] ?: 0L) + tx.amount
+            }
+        }
+        return totals.entries
+            .filter { it.value > 0L }
+            .map { (catId, sum) ->
+                val cat = categoriesById[catId]
+                CategoryExpenseSummary(
+                    categoryId = cat?.id ?: -1L,
+                    categoryName = cat?.name ?: "未分類",
+                    iconKey = cat?.iconKey ?: "more_horiz",
+                    colorHex = cat?.colorHex ?: 0xFFA6A9A4L,
+                    totalAmount = sum
+                )
+            }
+            .sortedByDescending { it.totalAmount }
+    }
+
+    /**
+     * 拆分感知聚合：針對指定大分類，依小分類統計個人實際支出。
+     */
+    fun aggregateExpenseBySubcategory(
+        transactions: List<TransactionWithDetails>,
+        categoryId: Long,
+        categoriesById: Map<Long, CategoryEntity>,
+        subcategoriesById: Map<Long, SubcategoryEntity>,
+        excludeReimbursable: Boolean = true
+    ): List<SubcategoryExpenseSummary> {
+        val totals = LinkedHashMap<Long, Long>()
+        transactions.forEach { item ->
+            val tx = item.transaction
+            if (tx.type != TransactionType.EXPENSE) return@forEach
+            if (item.splits.isNotEmpty()) {
+                item.splits.forEach { split ->
+                    if (split.amount <= 0L) return@forEach
+                    if (excludeReimbursable && split.isReimbursable) return@forEach
+                    val splitCatId = split.categoryId ?: -1L
+                    if (splitCatId != categoryId) return@forEach
+                    val subId = split.subcategoryId ?: -1L
+                    totals[subId] = (totals[subId] ?: 0L) + split.amount
+                }
+            } else if (tx.amount > 0L) {
+                val txCatId = tx.categoryId ?: -1L
+                if (txCatId != categoryId) return@forEach
+                val subId = tx.subcategoryId ?: -1L
+                totals[subId] = (totals[subId] ?: 0L) + tx.amount
+            }
+        }
+        val cat = categoriesById[categoryId]
+        val catName = cat?.name ?: "未分類"
+        val iconKey = cat?.iconKey ?: "more_horiz"
+        val colorHex = cat?.colorHex ?: 0xFFA6A9A4L
+        return totals.entries
+            .filter { it.value > 0L }
+            .map { (subId, sum) ->
+                val sub = subcategoriesById[subId]
+                SubcategoryExpenseSummary(
+                    categoryId = cat?.id ?: -1L,
+                    categoryName = catName,
+                    subcategoryId = sub?.id ?: -1L,
+                    subcategoryName = sub?.name ?: "一般${catName}",
+                    iconKey = iconKey,
+                    colorHex = colorHex,
+                    totalAmount = sum
+                )
+            }
+            .sortedByDescending { it.totalAmount }
+    }
+
+    /**
+     * 篩選出歸屬於指定 `(categoryId, subcategoryId)` 的支出交易（包含透過拆分歸屬該小分類的交易），
+     * 並回傳每筆交易在該小分類下計入的金額（拆分交易為相符子項加總，未拆分交易為母筆金額）。
+     */
+    fun filterExpenseTransactionsForSubcategory(
+        transactions: List<TransactionWithDetails>,
+        categoryId: Long,
+        subcategoryId: Long,
+        excludeReimbursable: Boolean = true
+    ): Pair<List<TransactionWithDetails>, Map<Long, Long>> {
+        val matched = mutableListOf<TransactionWithDetails>()
+        val amountsByTxId = LinkedHashMap<Long, Long>()
+        transactions.forEach { item ->
+            val tx = item.transaction
+            if (tx.type != TransactionType.EXPENSE) return@forEach
+            if (item.splits.isNotEmpty()) {
+                val matchingSum = item.splits
+                    .filter { split ->
+                        split.amount > 0L &&
+                            (!excludeReimbursable || !split.isReimbursable) &&
+                            (split.categoryId ?: -1L) == categoryId &&
+                            (split.subcategoryId ?: -1L) == subcategoryId
+                    }
+                    .sumOf { it.amount }
+                if (matchingSum > 0L) {
+                    matched.add(item)
+                    amountsByTxId[tx.id] = matchingSum
+                }
+            } else {
+                val txCatId = tx.categoryId ?: -1L
+                val txSubId = tx.subcategoryId ?: -1L
+                if (txCatId == categoryId && txSubId == subcategoryId) {
+                    matched.add(item)
+                    amountsByTxId[tx.id] = tx.amount
+                }
+            }
+        }
+        return matched to amountsByTxId
+    }
+
+    /**
+     * 依交易清單（含拆分明細）直接建置「各支出大分類佔比」圓餅圖。
+     */
+    fun buildExpenseCategoryChartFromTransactions(
+        transactions: List<TransactionWithDetails>,
+        categoriesById: Map<Long, CategoryEntity>,
+        excludeReimbursable: Boolean = true
+    ): PieChartUiModel = buildExpenseCategoryChart(
+        aggregateExpenseByCategory(
+            transactions = transactions,
+            categoriesById = categoriesById,
+            excludeReimbursable = excludeReimbursable
+        )
+    )
+
+    /**
+     * 依交易清單（含拆分明細）直接建置單一大分類的「小分類佔比」圓餅圖。
+     */
+    fun buildSubcategoryDrillDownChartFromTransactions(
+        categoryId: Long,
+        categoryName: String,
+        transactions: List<TransactionWithDetails>,
+        categoriesById: Map<Long, CategoryEntity>,
+        subcategoriesById: Map<Long, SubcategoryEntity>,
+        excludeReimbursable: Boolean = true
+    ): PieChartUiModel = buildSubcategoryDrillDownChart(
+        categoryName = categoryName,
+        subcategories = aggregateExpenseBySubcategory(
+            transactions = transactions,
+            categoryId = categoryId,
+            categoriesById = categoriesById,
+            subcategoriesById = subcategoriesById,
+            excludeReimbursable = excludeReimbursable
+        ),
+        emptyLabel = "尚無支出"
+    )
 
     private data class RawPieItem(
         val id: String,

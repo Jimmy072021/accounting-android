@@ -21,12 +21,14 @@ import com.example.accounting.data.local.entity.RecurringExpenseEntity
 import com.example.accounting.data.local.entity.StockHoldingEntity
 import com.example.accounting.data.local.entity.SubcategoryEntity
 import com.example.accounting.data.local.entity.TransactionEntity
+import com.example.accounting.data.local.entity.TransactionSplitEntity
 import com.example.accounting.data.local.model.AccountWithBalance
 import com.example.accounting.data.local.model.CategoryExpenseSummary
 import com.example.accounting.data.local.model.DiscountSavingsSummary
 import com.example.accounting.data.local.model.MonthlyAggregate
 import com.example.accounting.data.local.model.PaymentCardWithStats
 import com.example.accounting.data.local.model.RecurringExpenseWithDetails
+import com.example.accounting.data.local.model.ReimbursableSplitWithParent
 import com.example.accounting.data.local.model.SubcategoryExpenseSummary
 import com.example.accounting.data.local.model.TransactionWithDetails
 import com.example.accounting.data.remote.StockPriceService
@@ -741,6 +743,14 @@ class AccountingRepository(
         transactionDao.observeMonthlyAllSubcategoryExpenses(yearMonth)
             .catch { emit(emptyList()) }
 
+    fun observePendingReimbursableSplits(): Flow<List<ReimbursableSplitWithParent>> =
+        transactionDao.observePendingReimbursableSplits()
+            .catch { emit(emptyList()) }
+
+    fun observeAllReimbursableSplits(): Flow<List<ReimbursableSplitWithParent>> =
+        transactionDao.observeAllReimbursableSplits()
+            .catch { emit(emptyList()) }
+
     suspend fun saveTransaction(
         id: Long = 0L,
         type: TransactionType,
@@ -754,7 +764,8 @@ class AccountingRepository(
         note: String,
         isRewardEligible: Boolean = true,
         discountAmount: Long = 0L,
-        discountLabel: String = ""
+        discountLabel: String = "",
+        splits: List<TransactionSplitDraft> = emptyList()
     ): Result<Long> = runCatchingCancellable {
         val safeDiscount = if (type == TransactionType.EXPENSE) {
             discountAmount.coerceAtLeast(0L)
@@ -766,6 +777,19 @@ class AccountingRepository(
         } else {
             ""
         }
+        val hasSplits = splits.isNotEmpty()
+        if (hasSplits) {
+            require(type == TransactionType.EXPENSE) { "僅支出交易支援拆分記帳" }
+            require(amount > 0L) { "拆分交易實付金額必須大於 0" }
+            splits.forEach { split ->
+                require(split.amount > 0L) { "每筆拆分金額必須大於 0" }
+                require(split.categoryId != null) { "請為每筆拆分明細選擇分類" }
+            }
+            val splitSum = splits.sumOf { it.amount }
+            require(splitSum == amount) {
+                "拆分明細總和（${DateAndCurrencyUtils.formatAmount(splitSum, false)}）必須等於實付金額（${DateAndCurrencyUtils.formatAmount(amount, false)}）"
+            }
+        }
         if (type == TransactionType.EXPENSE && safeDiscount > 0L) {
             require(amount >= 0L) { "折抵金額不可大於消費金額" }
         } else {
@@ -774,14 +798,21 @@ class AccountingRepository(
         if (type == TransactionType.TRANSFER) {
             require(toAccountId != null) { "請選擇轉入帳戶" }
             require(toAccountId != accountId) { "轉出與轉入帳戶不可相同" }
-        } else {
+        } else if (!hasSplits) {
             require(categoryId != null) { "請選擇收支分類" }
         }
 
         val savedId = database.withTransaction {
-            val resolvedSubcategoryId = if (type != TransactionType.TRANSFER && subcategoryId != null) {
+            val effectiveCategoryId = when {
+                type == TransactionType.TRANSFER -> null
+                hasSplits -> categoryId
+                    ?: splits.firstOrNull { !it.isReimbursable }?.categoryId
+                    ?: splits.first().categoryId
+                else -> categoryId
+            }
+            val resolvedSubcategoryId = if (type != TransactionType.TRANSFER && !hasSplits && subcategoryId != null) {
                 subcategoryDao.getById(subcategoryId)
-                    ?.takeIf { it.categoryId == categoryId }
+                    ?.takeIf { it.categoryId == effectiveCategoryId }
                     ?.id
             } else {
                 null
@@ -795,6 +826,28 @@ class AccountingRepository(
             val resolvedAccountId = resolvedCard?.linkedAccountId ?: accountId
 
             val existing = if (id != 0L) transactionDao.getById(id) else null
+            val existingSplitsById = if (existing != null) {
+                transactionDao.getSplitsByParentIdOnce(existing.id).associateBy { it.id }
+            } else {
+                emptyMap()
+            }
+
+            // 已結清拆分項防呆保護：避免對應的沖銷紀錄變成孤兒帳
+            val existingSettledSplits = existingSplitsById.values.filter { it.isSettled }
+            if (existingSettledSplits.isNotEmpty()) {
+                require(type == TransactionType.EXPENSE && hasSplits) {
+                    "此交易包含已結清的代墊項目，請先取消結清後再關閉拆分或變更類型"
+                }
+                val incomingById = splits.filter { it.id > 0L }.associateBy { it.id }
+                existingSettledSplits.forEach { settled ->
+                    val updated = incomingById[settled.id]
+                        ?: throw IllegalStateException("此代墊項目已結清，請先取消結清後再刪除")
+                    require(updated.isReimbursable && updated.amount == settled.amount) {
+                        "已結清的代墊項目不可修改金額或取消代墊標記，請先取消結清後再調整"
+                    }
+                }
+            }
+
             if (existing != null) {
                 val origSource = accountDao.getById(existing.accountId)
                 if (origSource != null) {
@@ -821,13 +874,17 @@ class AccountingRepository(
 
             val now = System.currentTimeMillis()
             val yearMonth = DateAndCurrencyUtils.timestampToYearMonthInt(timestamp)
+            val preserveReimbursementSettlement = existing != null &&
+                existing.isReimbursementSettlement &&
+                type == TransactionType.INCOME
+
             val entity = TransactionEntity(
                 id = id,
                 type = type,
                 amount = amount,
                 accountId = resolvedAccountId,
                 toAccountId = if (type == TransactionType.TRANSFER) toAccountId else null,
-                categoryId = if (type == TransactionType.TRANSFER) null else categoryId,
+                categoryId = effectiveCategoryId,
                 subcategoryId = resolvedSubcategoryId,
                 cardId = resolvedCard?.id,
                 timestamp = timestamp,
@@ -836,18 +893,175 @@ class AccountingRepository(
                 isRewardEligible = if (resolvedCard != null) isRewardEligible else true,
                 discountAmount = safeDiscount,
                 discountLabel = safeDiscountLabel,
+                isReimbursementSettlement = preserveReimbursementSettlement,
                 createdAt = existing?.createdAt ?: now,
                 updatedAt = now
             )
-            if (id == 0L) {
-                transactionDao.insert(entity)
+
+            val resolvedSplits = if (hasSplits) {
+                splits.mapIndexed { index, draft ->
+                    val existingSplit = draft.id.takeIf { it > 0L }?.let { existingSplitsById[it] }
+                    val validSubId = draft.subcategoryId?.let { subId ->
+                        subcategoryDao.getById(subId)
+                            ?.takeIf { it.categoryId == draft.categoryId }
+                            ?.id
+                    }
+                    val keepSettled = existingSplit?.isSettled == true && draft.isReimbursable
+                    TransactionSplitEntity(
+                        id = existingSplit?.id ?: 0L,
+                        parentTransactionId = id,
+                        categoryId = draft.categoryId,
+                        subcategoryId = validSubId,
+                        amount = draft.amount,
+                        note = draft.note.trim().take(200),
+                        isReimbursable = draft.isReimbursable,
+                        counterpartyName = if (draft.isReimbursable) {
+                            draft.counterpartyName?.trim()?.take(40)?.ifEmpty { null }
+                        } else {
+                            null
+                        },
+                        isSettled = keepSettled,
+                        settledAt = if (keepSettled) existingSplit.settledAt else null,
+                        settlementTransactionId = if (keepSettled) existingSplit.settlementTransactionId else null,
+                        sortOrder = index
+                    )
+                }
             } else {
-                transactionDao.update(entity)
-                id
+                emptyList()
             }
+
+            transactionDao.upsertTransactionWithSplits(entity, resolvedSplits)
         }
         notifyLedgerDataChanged()
         savedId
+    }
+
+    /**
+     * 標記代墊項目為已結清；可選一鍵建立沖銷入帳交易（`isReimbursementSettlement = true`），
+     * 回補指定帳戶餘額且不扭曲月度個人收入統計。
+     */
+    suspend fun settleReimbursableSplit(
+        splitId: Long,
+        createRecoveryTransaction: Boolean = true,
+        depositAccountId: Long? = null,
+        note: String = "",
+        timestamp: Long = System.currentTimeMillis()
+    ): Result<ReimbursableSettlementResult> = runCatchingCancellable {
+        val result = database.withTransaction {
+            val split = transactionDao.getSplitByIdOnce(splitId)
+                ?: throw IllegalArgumentException("找不到指定的代墊項目")
+            require(split.isReimbursable) { "此拆分明細並非應收代墊款" }
+            require(!split.isSettled) { "此代墊項目已完成結清" }
+
+            val parentTx = transactionDao.getById(split.parentTransactionId)
+                ?: throw IllegalArgumentException("找不到對應的原支出紀錄")
+
+            val now = System.currentTimeMillis()
+            var settlementTxId: Long? = null
+
+            if (createRecoveryTransaction) {
+                val targetAccount = when {
+                    depositAccountId != null -> accountDao.getById(depositAccountId)
+                        ?: throw IllegalArgumentException("找不到指定的入帳帳戶")
+                    else -> {
+                        val parentAccount = accountDao.getById(parentTx.accountId)
+                        if (parentAccount != null &&
+                            parentAccount.type != AccountType.CREDIT_CARD &&
+                            !parentAccount.isLocked
+                        ) {
+                            parentAccount
+                        } else {
+                            accountDao.getAllOnce().firstOrNull {
+                                it.type != AccountType.CREDIT_CARD && !it.isLocked
+                            } ?: throw IllegalStateException("目前沒有可用的未鎖定帳戶可入帳，請先解鎖帳戶")
+                        }
+                    }
+                }
+                require(!targetAccount.isLocked) {
+                    "入帳帳戶「${targetAccount.name}」已鎖定不可動用，請先解鎖或改選其他帳戶"
+                }
+
+                val fallbackIncomeCategory = categoryDao.getFallbackOtherCategory(CategoryType.INCOME)
+                    ?: categoryDao.getAllOnce().firstOrNull { it.type == CategoryType.INCOME }
+
+                val counterpartyPrefix = split.counterpartyName?.trim()?.takeIf { it.isNotEmpty() }
+                    ?.let { "代墊收回（$it）" } ?: "代墊收回"
+                val detailNote = note.trim().ifBlank {
+                    split.note.trim().ifBlank { parentTx.note.trim() }
+                }
+                val finalNote = if (detailNote.isBlank()) {
+                    counterpartyPrefix
+                } else {
+                    "$counterpartyPrefix · $detailNote"
+                }.take(120)
+
+                settlementTxId = transactionDao.insert(
+                    TransactionEntity(
+                        type = TransactionType.INCOME,
+                        amount = split.amount,
+                        accountId = targetAccount.id,
+                        toAccountId = null,
+                        categoryId = fallbackIncomeCategory?.id,
+                        subcategoryId = null,
+                        cardId = null,
+                        timestamp = timestamp,
+                        yearMonth = DateAndCurrencyUtils.timestampToYearMonthInt(timestamp),
+                        note = finalNote,
+                        isRewardEligible = false,
+                        isReimbursementSettlement = true,
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                )
+            }
+
+            val updatedRows = transactionDao.markSplitSettled(
+                splitId = split.id,
+                settledAt = now,
+                settlementTransactionId = settlementTxId
+            )
+            require(updatedRows > 0) { "更新代墊結清狀態失敗" }
+
+            ReimbursableSettlementResult(
+                splitId = split.id,
+                amount = split.amount,
+                settlementTransactionId = settlementTxId
+            )
+        }
+        notifyLedgerDataChanged()
+        result
+    }
+
+    /**
+     * 取消代墊項目的結清狀態，方便誤按結清時回滾；
+     * 若 [deleteRecoveryTransaction] 為 true 且存在關聯的沖銷入帳紀錄，則於同一交易內一併刪除。
+     */
+    suspend fun unsettleReimbursableSplit(
+        splitId: Long,
+        deleteRecoveryTransaction: Boolean = true
+    ): Result<Unit> = runCatchingCancellable {
+        database.withTransaction {
+            val split = transactionDao.getSplitByIdOnce(splitId)
+                ?: throw IllegalArgumentException("找不到指定的代墊項目")
+            require(split.isSettled) { "此代墊項目尚未結清" }
+
+            val recoveryTxId = split.settlementTransactionId
+            transactionDao.markSplitUnsettled(split.id)
+
+            if (deleteRecoveryTransaction && recoveryTxId != null) {
+                val recoveryTx = transactionDao.getById(recoveryTxId)
+                if (recoveryTx != null) {
+                    val account = accountDao.getById(recoveryTx.accountId)
+                    if (account != null) {
+                        require(!account.isLocked) {
+                            "沖銷入帳帳戶「${account.name}」已鎖定不可動用，請先至帳戶頁解鎖後再取消結清"
+                        }
+                    }
+                    transactionDao.deleteById(recoveryTx.id)
+                }
+            }
+        }
+        notifyLedgerDataChanged()
     }
 
     /**
@@ -898,6 +1112,15 @@ class AccountingRepository(
                 if (targetAccount != null) {
                     require(!targetAccount.isLocked) { "轉入帳戶「${targetAccount.name}」已鎖定不可動用，請先至帳戶頁解鎖" }
                 }
+            }
+            val childSplits = transactionDao.getSplitsByParentIdOnce(existing.id)
+            if (childSplits.any { it.isSettled }) {
+                throw IllegalStateException("此交易包含已結清的代墊項目，請先取消結清後再刪除交易")
+            }
+            // 若使用者直接刪除代墊沖銷入帳交易，自動將原代墊項目恢復為未結清，避免狀態不一致
+            val linkedSettledSplits = transactionDao.getSplitsBySettlementTransactionIdOnce(existing.id)
+            linkedSettledSplits.forEach { split ->
+                transactionDao.markSplitUnsettled(split.id)
             }
             val deletedCount = transactionDao.deleteById(existing.id)
             require(deletedCount > 0) { "找不到該筆交易，可能已被刪除" }

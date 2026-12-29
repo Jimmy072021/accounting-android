@@ -23,6 +23,7 @@ import com.example.accounting.data.local.entity.RecurringExpenseEntity
 import com.example.accounting.data.local.entity.StockHoldingEntity
 import com.example.accounting.data.local.entity.SubcategoryEntity
 import com.example.accounting.data.local.entity.TransactionEntity
+import com.example.accounting.data.local.entity.TransactionSplitEntity
 
 @Database(
     entities = [
@@ -30,12 +31,13 @@ import com.example.accounting.data.local.entity.TransactionEntity
         CategoryEntity::class,
         SubcategoryEntity::class,
         TransactionEntity::class,
+        TransactionSplitEntity::class,
         StockHoldingEntity::class,
         PaymentCardEntity::class,
         RecurringExpenseEntity::class,
         ManualRewardEntity::class
     ],
-    version = 16,
+    version = 17,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -376,6 +378,46 @@ abstract class AccountingDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 拆分記帳與代墊追蹤（v17）：
+         * 1. 於 `transactions` 新增 `isReimbursementSettlement` 旗標（代墊收回沖銷交易，回補帳戶餘額但不計入個人收入）。
+         * 2. 新增 `transaction_splits` 子表，外鍵綁定 `transactions(id)`（`ON DELETE CASCADE`）與分類／小分類／沖銷交易。
+         */
+        private val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `transactions` ADD COLUMN `isReimbursementSettlement` INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `transaction_splits` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `parentTransactionId` INTEGER NOT NULL,
+                        `categoryId` INTEGER,
+                        `subcategoryId` INTEGER,
+                        `amount` INTEGER NOT NULL,
+                        `note` TEXT NOT NULL,
+                        `isReimbursable` INTEGER NOT NULL,
+                        `counterpartyName` TEXT,
+                        `isSettled` INTEGER NOT NULL,
+                        `settledAt` INTEGER,
+                        `settlementTransactionId` INTEGER,
+                        `sortOrder` INTEGER NOT NULL,
+                        FOREIGN KEY(`parentTransactionId`) REFERENCES `transactions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`categoryId`) REFERENCES `categories`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL,
+                        FOREIGN KEY(`subcategoryId`) REFERENCES `subcategories`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL,
+                        FOREIGN KEY(`settlementTransactionId`) REFERENCES `transactions`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transaction_splits_parentTransactionId` ON `transaction_splits` (`parentTransactionId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transaction_splits_categoryId` ON `transaction_splits` (`categoryId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transaction_splits_subcategoryId` ON `transaction_splits` (`subcategoryId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transaction_splits_settlementTransactionId` ON `transaction_splits` (`settlementTransactionId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transaction_splits_isReimbursable_isSettled` ON `transaction_splits` (`isReimbursable`, `isSettled`)")
+            }
+        }
+
         internal val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -391,7 +433,8 @@ abstract class AccountingDatabase : RoomDatabase() {
             MIGRATION_12_13,
             MIGRATION_13_14,
             MIGRATION_14_15,
-            MIGRATION_15_16
+            MIGRATION_15_16,
+            MIGRATION_16_17
         )
 
         internal const val DATABASE_NAME = "morandi_accounting.db"

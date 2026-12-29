@@ -112,5 +112,8 @@ class AppLockHelperTest {
         assertTrue(AppSecurityPreferences.isWidgetHideAmountsEnabled(context))
         AppSecurityPreferences.setWidgetHideAmountsEnabled(context, false)
         assertFalse(AppSecurityPreferences.isWidgetHideAmountsEnabled(context))
+
+        // 外部選擇器免重鎖寬限期上限不得超過 60 秒
+        assertEquals(60_000L, com.example.accounting.AppContainer.EXTERNAL_PICKER_GRACE_MS)
     }
 }

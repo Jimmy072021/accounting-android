@@ -621,11 +621,19 @@ internal fun AppUpdateNotificationCard(
                                 maxLines = 2
                             )
                         }
+                        if (config.latestKnownApkSha256.length == 64) {
+                            Text(
+                                text = "SHA-256：${config.latestKnownApkSha256.take(12)}…${config.latestKnownApkSha256.takeLast(8)}（點擊檢視完整雜湊並下載）",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ext.sageDark,
+                                maxLines = 1
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Icon(
                         imageVector = Icons.Rounded.Download,
-                        contentDescription = "下載新版 APK",
+                        contentDescription = "檢視新版資訊與下載 APK",
                         tint = ext.sageDark,
                         modifier = Modifier.size(20.dp)
                     )

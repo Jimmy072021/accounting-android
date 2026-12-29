@@ -60,11 +60,13 @@ import com.example.accounting.data.local.entity.AccountEntity
 import com.example.accounting.data.local.entity.ManualRewardEntity
 import com.example.accounting.data.local.entity.PaymentCardEntity
 import com.example.accounting.data.local.entity.StockHoldingEntity
+import com.example.accounting.data.local.model.ReimbursableSplitWithParent
 import com.example.accounting.data.local.model.TransactionWithDetails
 import com.example.accounting.data.ocr.StockScreenshotOcrEngine
 import com.example.accounting.domain.ocr.StockPortfolioOcrResult
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.ui.components.TransactionListItem
+import com.example.accounting.ui.components.UnsettleReimbursableDialog
 import com.example.accounting.ui.theme.AccountingTheme
 import kotlinx.coroutines.launch
 
@@ -91,6 +93,8 @@ fun AccountScreen(
     var editingAccount by remember { mutableStateOf<AccountEntity?>(null) }
     var deletingAccountId by remember { mutableStateOf<Long?>(null) }
     var reconcilingAccountId by remember { mutableStateOf<Long?>(null) }
+    var settlingSplit by remember { mutableStateOf<ReimbursableSplitWithParent?>(null) }
+    var unsettlingSplit by remember { mutableStateOf<ReimbursableSplitWithParent?>(null) }
 
     var showAddCardDialog by remember { mutableStateOf(false) }
     var editingCard by remember { mutableStateOf<PaymentCardEntity?>(null) }
@@ -359,6 +363,20 @@ fun AccountScreen(
                             repairedLegacyCount = uiState.lastAutoRepairedLegacyCount,
                             onSyncNow = viewModel::syncAccountsNow
                         )
+                    }
+                    if (
+                        uiState.pendingReimbursableSplits.isNotEmpty() ||
+                        uiState.settledReimbursableSplits.isNotEmpty()
+                    ) {
+                        item(key = "reimbursable_splits_summary") {
+                            ReimbursableSplitsSummaryCard(
+                                pendingSplits = uiState.pendingReimbursableSplits,
+                                settledSplits = uiState.settledReimbursableSplits,
+                                pendingTotal = uiState.pendingReimbursableTotal,
+                                onRequestSettle = { settlingSplit = it },
+                                onRequestUnsettle = { unsettlingSplit = it }
+                            )
+                        }
                     }
                     items(uiState.accounts, key = { it.account.id }) { accountItem ->
                         AccountCard(
@@ -786,4 +804,37 @@ fun AccountScreen(
         onDismissDeleteStock = { deletingStock = null },
         onTransactionClick = onTransactionClick
     )
+
+    settlingSplit?.let { splitItem ->
+        SettleReimbursableSplitDialog(
+            item = splitItem,
+            accounts = uiState.accounts,
+            onDismiss = { settlingSplit = null },
+            onConfirm = { createRecoveryTx, depositAccountId ->
+                settlingSplit = null
+                viewModel.settleReimbursableSplit(
+                    splitId = splitItem.split.id,
+                    createRecoveryTransaction = createRecoveryTx,
+                    depositAccountId = depositAccountId
+                )
+            }
+        )
+    }
+
+    unsettlingSplit?.let { splitItem ->
+        UnsettleReimbursableDialog(
+            amount = splitItem.split.amount,
+            counterpartyName = splitItem.split.counterpartyName,
+            hasRecoveryTransaction = splitItem.split.settlementTransactionId != null,
+            isProcessing = false,
+            onDismiss = { unsettlingSplit = null },
+            onConfirm = { deleteRecoveryTx ->
+                unsettlingSplit = null
+                viewModel.unsettleReimbursableSplit(
+                    splitId = splitItem.split.id,
+                    deleteRecoveryTransaction = deleteRecoveryTx
+                )
+            }
+        )
+    }
 }
