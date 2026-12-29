@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EventRepeat
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
@@ -49,12 +50,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.accounting.R
 import com.example.accounting.data.local.model.TransactionWithDetails
+import com.example.accounting.domain.calculator.AccountLockBalanceSummary
 import com.example.accounting.domain.calculator.MonthlyBalanceSummary
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.security.AppSecurityPreferences
@@ -121,6 +126,7 @@ fun HomeScreen(
             item(key = "rollover_progress_card") {
                 RolloverProgressCard(
                     summary = uiState.balanceSummary,
+                    accountLockSummary = uiState.accountLockSummary,
                     isLoading = uiState.isLoading
                 )
             }
@@ -359,6 +365,7 @@ private fun TranslucentSummaryCard(
 @Composable
 private fun RolloverProgressCard(
     summary: MonthlyBalanceSummary,
+    accountLockSummary: AccountLockBalanceSummary = AccountLockBalanceSummary(),
     isLoading: Boolean = false
 ) {
     val ext = AccountingTheme.extendedColors
@@ -477,6 +484,41 @@ private fun RolloverProgressCard(
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = if (!isLoading && summary.isOverdraft) ext.expense else ext.sageDark
                 )
+            }
+
+            if (!isLoading && accountLockSummary.hasLockedAccounts) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = buildAnnotatedString {
+                            withStyle(SpanStyle(color = ext.sageDark, fontWeight = FontWeight.Medium)) {
+                                append("總可動用 ")
+                                append(DateAndCurrencyUtils.formatAmount(accountLockSummary.unlockedBalance))
+                            }
+                            withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) {
+                                append(" · ")
+                            }
+                            withStyle(SpanStyle(color = ext.expense, fontWeight = FontWeight.Medium)) {
+                                append("已鎖定 ")
+                                append(DateAndCurrencyUtils.formatAmount(accountLockSummary.lockedBalance))
+                            }
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }

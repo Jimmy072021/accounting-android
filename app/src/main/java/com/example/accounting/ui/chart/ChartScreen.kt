@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,8 +47,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.accounting.R
@@ -541,6 +545,41 @@ fun ChartScreen(
                                         color = if (summary.isOverdraft) ext.expense else ext.income,
                                         modifier = Modifier.weight(1f)
                                     )
+                                }
+                                if (uiState.accountLockSummary.hasLockedAccounts) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Lock,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = buildAnnotatedString {
+                                                withStyle(SpanStyle(color = ext.sageDark, fontWeight = FontWeight.Medium)) {
+                                                    append("總可動用 ")
+                                                    append(DateAndCurrencyUtils.formatAmount(uiState.accountLockSummary.unlockedBalance))
+                                                }
+                                                withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) {
+                                                    append(" · ")
+                                                }
+                                                withStyle(SpanStyle(color = ext.expense, fontWeight = FontWeight.Medium)) {
+                                                    append("已鎖定 ")
+                                                    append(DateAndCurrencyUtils.formatAmount(uiState.accountLockSummary.lockedBalance))
+                                                }
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
                         }

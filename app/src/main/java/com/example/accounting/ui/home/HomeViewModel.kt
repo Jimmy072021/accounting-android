@@ -7,6 +7,7 @@ import com.example.accounting.data.local.AccountType
 import com.example.accounting.data.local.TransactionType
 import com.example.accounting.data.local.model.AccountWithBalance
 import com.example.accounting.data.local.model.TransactionWithDetails
+import com.example.accounting.domain.calculator.AccountLockBalanceSummary
 import com.example.accounting.domain.calculator.MonthlyBalanceSummary
 import com.example.accounting.domain.calculator.RolloverBalanceCalculator
 import com.example.accounting.domain.util.DateAndCurrencyUtils
@@ -60,6 +61,7 @@ data class HomeUiState(
     val isSearchActive: Boolean = false,
     val balanceSummary: MonthlyBalanceSummary = MonthlyBalanceSummary(),
     val cashSummary: CashBalanceSummary = CashBalanceSummary(),
+    val accountLockSummary: AccountLockBalanceSummary = AccountLockBalanceSummary(),
     val dailyGroups: List<DailyTransactionGroup> = emptyList()
 )
 
@@ -84,14 +86,17 @@ class HomeViewModel(
         }
     }
 
-    private val cashSummaryFlow = repository.observeAccountsWithBalance()
-        .map(::calculateAvailableCashSummary)
+    private val accountSummariesFlow = repository.observeAccountsWithBalance()
+        .map { accounts ->
+            calculateAvailableCashSummary(accounts) to
+                RolloverBalanceCalculator.calculateAccountLockSummary(accounts)
+        }
 
     private val headerSummaryFlow = combine(
         balanceSummaryFlow,
-        cashSummaryFlow
-    ) { balanceSummary, cashSummary ->
-        balanceSummary to cashSummary
+        accountSummariesFlow
+    ) { balanceSummary, (cashSummary, accountLockSummary) ->
+        Triple(balanceSummary, cashSummary, accountLockSummary)
     }
 
     /**
@@ -114,7 +119,7 @@ class HomeViewModel(
         isSearchActive,
         headerSummaryFlow,
         transactionsFlow
-    ) { ym, query, searchOpen, (summary, cashSummary), txList ->
+    ) { ym, query, searchOpen, (summary, cashSummary, accountLockSummary), txList ->
         val groups = txList
             .groupBy { DateAndCurrencyUtils.timestampToLocalDate(it.transaction.timestamp) }
             .entries
@@ -145,6 +150,7 @@ class HomeViewModel(
             isSearchActive = searchOpen,
             balanceSummary = summary,
             cashSummary = cashSummary,
+            accountLockSummary = accountLockSummary,
             dailyGroups = groups
         )
     }.stateIn(

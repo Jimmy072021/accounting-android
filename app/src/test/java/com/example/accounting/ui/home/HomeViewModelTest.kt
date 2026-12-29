@@ -123,4 +123,68 @@ class HomeViewModelTest {
         assertEquals("", resetState.searchQuery)
         assertTrue(resetState.dailyGroups.size == 2)
     }
+
+    @Test
+    fun accountLockSummary_reportsUnlockedAndLockedBalancesSeparately() = runBlocking {
+        appContainer.repository.ensureSeeded()
+        val accounts = database.accountDao().getAllOnce()
+        val cashAccount = accounts.first { it.type == AccountType.CASH }
+
+        // 新增一個鎖定中的儲蓄帳戶與一個未鎖定活存帳戶（外加信用卡帳戶不得計入）
+        appContainer.repository.addAccount(
+            name = "緊急預備金",
+            type = AccountType.BANK,
+            bankCode = "812",
+            initialBalance = 42_000L,
+            iconKey = "savings",
+            colorHex = 0xFF7B92A4,
+            isLocked = true
+        ).getOrThrow()
+        appContainer.repository.addAccount(
+            name = "薪轉活存",
+            type = AccountType.BANK,
+            bankCode = "013",
+            initialBalance = 18_500L,
+            iconKey = "bank",
+            colorHex = 0xFF8A9A86,
+            isLocked = false
+        ).getOrThrow()
+
+        // 為現金帳戶補上一筆 1,500 收入
+        val incomeCat = database.categoryDao().getAllOnce().first { it.type == CategoryType.INCOME }
+        appContainer.repository.saveTransaction(
+            type = TransactionType.INCOME,
+            amount = 1_500L,
+            accountId = cashAccount.id,
+            toAccountId = null,
+            categoryId = incomeCat.id,
+            timestamp = DateAndCurrencyUtils.localDateToTimestamp(LocalDate.of(2026, 12, 10)),
+            note = "零用金"
+        ).getOrThrow()
+
+        val lockedState = withTimeout(5.seconds) {
+            viewModel.uiState.first {
+                !it.isLoading &&
+                    it.accountLockSummary.hasLockedAccounts &&
+                    it.accountLockSummary.lockedBalance == 42_000L
+            }
+        }
+        assertEquals(1, lockedState.accountLockSummary.lockedAccountCount)
+        assertEquals(42_000L, lockedState.accountLockSummary.lockedBalance)
+        assertEquals(20_000L, lockedState.accountLockSummary.unlockedBalance)
+
+        // 解鎖後 hasLockedAccounts 應變回 false，全部歸入總可動用
+        val lockedEntity = database.accountDao().getAllOnce().first { it.isLocked }
+        appContainer.repository.toggleAccountLocked(lockedEntity).getOrThrow()
+
+        val unlockedState = withTimeout(5.seconds) {
+            viewModel.uiState.first {
+                !it.isLoading && !it.accountLockSummary.hasLockedAccounts &&
+                    it.accountLockSummary.unlockedBalance == 62_000L
+            }
+        }
+        assertEquals(0, unlockedState.accountLockSummary.lockedAccountCount)
+        assertEquals(0L, unlockedState.accountLockSummary.lockedBalance)
+        assertEquals(62_000L, unlockedState.accountLockSummary.unlockedBalance)
+    }
 }

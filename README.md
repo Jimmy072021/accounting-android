@@ -67,29 +67,33 @@
 
 ## 介面預覽（Screenshots）
 
-以下畫面皆於 `v1.1.1` 實機／模擬器以專案內建匿名示範帳務檔 [`samples/demo_backup.json`](samples/demo_backup.json) 重新擷取，完整展示最新莫蘭迪深淺主題、常駐底部導覽列、台股券商算法對齊、卡片回饋試算與本機安全隱私設定：
+以下畫面皆於 `v1.1.8` 實機模擬器以專案內建匿名示範帳務檔 [`samples/demo_backup.json`](samples/demo_backup.json) 全新擷取，完整展示最新莫蘭迪深淺主題、結餘可動用／鎖定資金摘要、拆分記帳與代墊追蹤、除權息日曆、資產配置再平衡、卡片回饋試算與主題設定：
 
-| 首頁與收支總覽 | 莫蘭迪圓餅圖表 | 資產與帳戶總覽 | 台美股損益追蹤 |
-| :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/home.png" width="210" alt="首頁與收支總覽" /> | <img src="docs/screenshots/chart.png" width="210" alt="莫蘭迪圓餅圖表" /> | <img src="docs/screenshots/account.png" width="210" alt="資產與帳戶總覽" /> | <img src="docs/screenshots/stock.png" width="210" alt="台美股損益追蹤" /> |
+| 首頁與結餘總覽 | 莫蘭迪圓餅圖表 | 資產配置與再平衡 |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/home.png" width="230" alt="首頁與結餘總覽" /> | <img src="docs/screenshots/chart.png" width="230" alt="莫蘭迪圓餅圖表" /> | <img src="docs/screenshots/allocation.png" width="230" alt="資產配置與再平衡" /> |
 
-| 台灣卡片與回饋試算 | 台股券商算法設定 | 莫蘭迪深色模式 | 隱私、安全與條款 |
-| :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/cards.png" width="210" alt="台灣卡片與回饋試算" /> | <img src="docs/screenshots/stock_config.png" width="210" alt="台股券商算法設定" /> | <img src="docs/screenshots/dark_mode.png" width="210" alt="莫蘭迪深色模式" /> | <img src="docs/screenshots/settings.png" width="210" alt="隱私、安全與條款" /> |
+| 帳戶與代墊追蹤 | 台灣卡片與回饋試算 | 台美股損益與配息日曆 |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/account.png" width="230" alt="帳戶與代墊追蹤" /> | <img src="docs/screenshots/cards.png" width="230" alt="台灣卡片與回饋試算" /> | <img src="docs/screenshots/stock.png" width="230" alt="台美股損益與配息日曆" /> |
+
+| 台股券商算法設定 | 莫蘭迪深色模式 | 主題配色與深淺外觀 |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/stock_config.png" width="230" alt="台股券商算法設定" /> | <img src="docs/screenshots/dark_mode.png" width="230" alt="莫蘭迪深色模式" /> | <img src="docs/screenshots/settings.png" width="230" alt="主題配色與深淺外觀" /> |
 
 ---
 
 ## 5 秒快速體驗示範資料（Demo Mode）
 
-專案內附一份**完全匿名的台灣情境示範帳務檔**：[`samples/demo_backup.json`](samples/demo_backup.json)，內含：
-- 現金、國泰世華、台新 Richart、中國信託與 3 張常見台灣卡片（國泰 CUBE、台新 @GoGo、中信 LINE Pay 簽帳金融卡）
-- 橫跨兩個月的日常收支、固定支出（房租／串流訂閱／電信費）、超商／全聯不回饋案例與點數折抵案例
-- 台美股範例持股（`0050`、`2330`、`AAPL`）
+專案內附一份**完全匿名的台灣情境示範帳務檔（v3）**：[`samples/demo_backup.json`](samples/demo_backup.json)，內含：
+- 現金、國泰世華、台新 Richart（預設示範為「已鎖定」緊急預備金帳戶）、中國信託與 3 張常見台灣卡片（國泰 CUBE、台新 @GoGo、中信 LINE Pay 簽帳金融卡）
+- 橫跨兩個月的日常收支、固定支出（房租／串流訂閱／電信費）、超商／全聯不回饋案例、點數折抵案例與「部門聚餐代墊」拆分記帳範例
+- 台美股範例持股（`0050`、`2330`、`AAPL`）、除權息／配息紀錄（含已入帳與預估配息）與資產配置目標權重
 
 **載入方式：**
 1. 將 [`samples/demo_backup.json`](samples/demo_backup.json) 存到手機或模擬器的下載資料夾。
 2. 開啟 App → 前往 **設定** → **從備份檔還原 (JSON)** → 選擇 `demo_backup.json`。
-3. 即可立即體驗圓餅圖、卡片回饋試算、股票損益與桌面小工具！
+3. 即可立即體驗結餘可動用／鎖定拆分、圓餅圖、資產配置再平衡、拆分代墊追蹤、卡片回饋試算、股票配息與桌面小工具！
 
 ---
 
@@ -206,6 +210,13 @@ cd accounting-android
 ## 版本更新紀錄（Release History）
 
 完整變更紀錄維護於 [`CHANGELOG.md`](CHANGELOG.md)。
+
+### `v1.1.8`（2026-12-30，穩定版）
+- **結餘卡片與資產總覽新增「總可動用／已鎖定」金額小字提示**：
+  - 於 [`RolloverBalanceCalculator.kt`](app/src/main/java/com/example/accounting/domain/calculator/RolloverBalanceCalculator.kt) 新增 `AccountLockBalanceSummary` 與 `calculateAccountLockSummary`，彙總一般帳戶（排除信用卡負債）中未鎖定與已鎖定資金餘額。
+  - 當使用者於帳戶頁鎖定任一儲蓄／預備金帳戶（`isLocked == true`）時，自動於首頁「本月累積可用結餘」下方（[`HomeScreen.kt`](app/src/main/java/com/example/accounting/ui/home/HomeScreen.kt)）、圖表頁「結餘佔比」摘要下方（[`ChartScreen.kt`](app/src/main/java/com/example/accounting/ui/chart/ChartScreen.kt)）以及帳戶頁「總資產淨值」卡片（[`AccountScreen.kt`](app/src/main/java/com/example/accounting/ui/account/AccountScreen.kt)）以一行小字即時呈現 `🔒 總可動用 NT$ ... · 已鎖定 NT$ ...`；若無任何已鎖定帳戶則保持簡潔不額外佔位。
+  - 於 [`HomeViewModelTest.kt`](app/src/test/java/com/example/accounting/ui/home/HomeViewModelTest.kt) 補齊鎖定／解鎖即時重算單元測試（單元測試達 **196 項**，GMS 與 FOSS 雙變體與 Lint 全數通過）。
+- **全面翻新 `README.md` 最新版介面預覽截圖與 v3 示範帳務檔**：升級 [`samples/demo_backup.json`](samples/demo_backup.json) 至備份格式 v3（新增鎖定預備金帳戶、拆分代墊聚餐交易、台股除權息紀錄與資產配置目標），並以實機模擬器重新擷取全部 9 張最新版介面預覽（新增資產配置與再平衡頁面）。
 
 ### `v1.1.7`（2026-12-30，穩定版）
 - **新增「拆分記帳與代墊追蹤（Split Transaction & Reimbursement）」完整功能**：

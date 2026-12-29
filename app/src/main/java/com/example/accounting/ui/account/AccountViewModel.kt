@@ -25,7 +25,9 @@ import com.example.accounting.data.local.model.TransactionWithDetails
 import com.example.accounting.data.remote.StockQuote
 import com.example.accounting.data.repository.AccountingRepository
 import com.example.accounting.data.repository.ReconcileMode
+import com.example.accounting.domain.calculator.AccountLockBalanceSummary
 import com.example.accounting.domain.calculator.AnnualDividendSummary
+import com.example.accounting.domain.calculator.RolloverBalanceCalculator
 import com.example.accounting.domain.calculator.StockDividendCalculator
 import com.example.accounting.domain.calculator.StockPortfolioSummary
 import com.example.accounting.domain.calculator.StockValuationCalculator
@@ -58,6 +60,7 @@ data class AccountUiState(
     val currentMonthNumber: Int = DateAndCurrencyUtils.currentYearMonth().monthValue,
     val accounts: List<AccountWithBalance> = emptyList(),
     val accountTotalBalance: Long = 0L,
+    val accountLockSummary: AccountLockBalanceSummary = AccountLockBalanceSummary(),
     val cardPortfolio: CardPortfolioSummary = CardPortfolioSummary(),
     val discountSavings: DiscountSavingsSummary = DiscountSavingsSummary(),
     val rewardHub: RewardHubSummary = RewardHubSummary(),
@@ -229,11 +232,13 @@ class AccountViewModel(
         )
         val pendingSplits = rewardsAndSplits.allReimbursableSplits.filter { !it.split.isSettled }
         val settledSplits = rewardsAndSplits.allReimbursableSplits.filter { it.split.isSettled }
+        val accountLockSummary = RolloverBalanceCalculator.calculateAccountLockSummary(assets.regularAccounts)
         AccountUiState(
             activeTab = assets.tab,
             currentMonthNumber = currentYm.monthValue,
             accounts = assets.regularAccounts,
             accountTotalBalance = accountTotal,
+            accountLockSummary = accountLockSummary,
             cardPortfolio = assets.cardSummary,
             discountSavings = rewardsAndSplits.discountSavings,
             rewardHub = rewardHub,

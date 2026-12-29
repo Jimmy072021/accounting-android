@@ -1,6 +1,6 @@
 {
   "app": "com.example.accounting.backup",
-  "backupVersion": 1,
+  "backupVersion": 3,
   "exportedAt": 1796616000000,
   "accounts": [
     {
@@ -29,13 +29,13 @@
     },
     {
       "id": 3,
-      "name": "台新 Richart",
+      "name": "台新 Richart（緊急預備金）",
       "type": "BANK",
       "bankCode": "812",
       "initialBalance": 42000,
       "iconKey": "savings",
       "colorHex": 4290284436,
-      "isLocked": false,
+      "isLocked": true,
       "sortOrder": 2,
       "createdAt": 1793505602000
     },
@@ -274,6 +274,9 @@
       "exchangeRateToTwd": 1.0,
       "marketValueAdjustmentTwd": 0.0,
       "pnlAdjustmentTwd": 0.0,
+      "custodianBank": "中國信託",
+      "dividendFrequency": "SEMIANNUAL",
+      "assetClassOverride": "ETF",
       "lastUpdatedAt": 1796616000000,
       "createdAt": 1793505609000
     },
@@ -290,6 +293,9 @@
       "exchangeRateToTwd": 1.0,
       "marketValueAdjustmentTwd": 0.0,
       "pnlAdjustmentTwd": 0.0,
+      "custodianBank": "中國信託",
+      "dividendFrequency": "QUARTERLY",
+      "assetClassOverride": "TW_STOCK",
       "lastUpdatedAt": 1796616000000,
       "createdAt": 1793505610000
     },
@@ -306,8 +312,51 @@
       "exchangeRateToTwd": 32.15,
       "marketValueAdjustmentTwd": 0.0,
       "pnlAdjustmentTwd": 0.0,
+      "custodianBank": null,
+      "dividendFrequency": "QUARTERLY",
+      "assetClassOverride": "TW_STOCK",
       "lastUpdatedAt": 1796616000000,
       "createdAt": 1793505611000
+    }
+  ],
+  "stockDividends": [
+    {
+      "id": 1,
+      "holdingId": 1,
+      "symbol": "0050",
+      "exDividendDate": 1784246400000,
+      "paymentDate": 1786492800000,
+      "sharesHeldAtExDate": 1000,
+      "dividendPerShare": 1.0,
+      "grossAmount": 1000,
+      "remittanceFee": 0,
+      "healthInsuranceFee": 0,
+      "netAmount": 1000,
+      "status": "RECEIVED",
+      "isReinvested": false,
+      "reinvestedShares": null,
+      "depositAccountId": 4,
+      "recoveryTransactionId": null,
+      "note": "下半年配息（同保管銀行免匯費）"
+    },
+    {
+      "id": 2,
+      "holdingId": 2,
+      "symbol": "2330",
+      "exDividendDate": 1797206400000,
+      "paymentDate": 1799625600000,
+      "sharesHeldAtExDate": 200,
+      "dividendPerShare": 4.5,
+      "grossAmount": 900,
+      "remittanceFee": 0,
+      "healthInsuranceFee": 0,
+      "netAmount": 900,
+      "status": "ESTIMATED",
+      "isReinvested": false,
+      "reinvestedShares": null,
+      "depositAccountId": 4,
+      "recoveryTransactionId": null,
+      "note": "Q4 預估季配息"
     }
   ],
   "recurringExpenses": [
@@ -628,20 +677,50 @@
     {
       "id": 16,
       "type": "EXPENSE",
-      "amount": 320,
+      "amount": 1200,
       "accountId": 5,
       "toAccountId": null,
       "categoryId": 1,
-      "subcategoryId": 3,
+      "subcategoryId": 5,
       "cardId": 1,
       "timestamp": 1796616000000,
       "yearMonth": 202612,
-      "note": "拉麵晚餐",
+      "note": "部門聚餐代墊（拆分記帳範例）",
       "isRewardEligible": true,
       "discountAmount": 0,
       "discountLabel": "",
       "createdAt": 1796616001000,
       "updatedAt": 1796616001000
+    }
+  ],
+  "transactionSplits": [
+    {
+      "id": 1,
+      "parentTransactionId": 16,
+      "categoryId": 1,
+      "subcategoryId": 5,
+      "amount": 450,
+      "note": "個人聚餐份額",
+      "isReimbursable": false,
+      "counterpartyName": null,
+      "isSettled": false,
+      "settledAt": null,
+      "settlementTransactionId": null,
+      "sortOrder": 0
+    },
+    {
+      "id": 2,
+      "parentTransactionId": 16,
+      "categoryId": 1,
+      "subcategoryId": 5,
+      "amount": 750,
+      "note": "同事代墊款",
+      "isReimbursable": true,
+      "counterpartyName": "同事小明",
+      "isSettled": false,
+      "settledAt": null,
+      "settlementTransactionId": null,
+      "sortOrder": 1
     }
   ],
   "manualRewards": [
@@ -665,5 +744,12 @@
       "note": "LINE Pay 合作店家滿額贈點",
       "createdAt": 1796616000000
     }
-  ]
+  ],
+  "assetAllocationTarget": {
+    "cashPercent": 30,
+    "stockPercent": 35,
+    "etfPercent": 35,
+    "debtPercent": 0,
+    "rebalanceThresholdPercent": 5
+  }
 }

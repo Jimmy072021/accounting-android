@@ -1,10 +1,22 @@
 package com.example.accounting.domain.calculator
 
+import com.example.accounting.data.local.AccountType
+import com.example.accounting.data.local.model.AccountWithBalance
 import com.example.accounting.data.local.model.MonthlyAggregate
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlin.math.abs
 import kotlin.math.roundToLong
+
+data class AccountLockBalanceSummary(
+    val unlockedBalance: Long = 0L,
+    val lockedBalance: Long = 0L,
+    val unlockedAccountCount: Int = 0,
+    val lockedAccountCount: Int = 0
+) {
+    val hasLockedAccounts: Boolean
+        get() = lockedAccountCount > 0
+}
 
 data class MonthlyBalanceSummary(
     val carryOverBalance: Long = 0L,        // 上月滾存結餘 C_{M-1}
@@ -30,6 +42,23 @@ data class DailyExpenseSummary(
 )
 
 object RolloverBalanceCalculator {
+
+    /**
+     * 統計非信用卡常規帳戶（現金／銀行／電子錢包）的「總可動用」與「已鎖定」餘額。
+     */
+    fun calculateAccountLockSummary(
+        accounts: List<AccountWithBalance>
+    ): AccountLockBalanceSummary {
+        val regularAccounts = accounts.filter { it.account.type != AccountType.CREDIT_CARD }
+        val locked = regularAccounts.filter { it.account.isLocked }
+        val unlocked = regularAccounts.filterNot { it.account.isLocked }
+        return AccountLockBalanceSummary(
+            unlockedBalance = unlocked.sumOf { it.currentBalance },
+            lockedBalance = locked.sumOf { it.currentBalance },
+            unlockedAccountCount = unlocked.size,
+            lockedAccountCount = locked.size
+        )
+    }
 
     fun calculate(
         carryOverBalance: Long,

@@ -2,6 +2,17 @@
 
 本專案依循 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/) 格式與 [語意化版本（SemVer）](https://semver.org/lang/zh-TW/) 紀錄變更。
 
+## [1.1.8] - 2026-12-30
+
+### Added
+- **結餘與資產摘要新增「總可動用／已鎖定」金額小字提示**：
+  - [`RolloverBalanceCalculator.kt`](app/src/main/java/com/example/accounting/domain/calculator/RolloverBalanceCalculator.kt) 新增 `AccountLockBalanceSummary` 與 `calculateAccountLockSummary`，計算所有一般帳戶（排除信用卡）之未鎖定可動用總額與已鎖定總額。
+  - [`HomeViewModel.kt`](app/src/main/java/com/example/accounting/ui/home/HomeViewModel.kt)、[`HomeScreen.kt`](app/src/main/java/com/example/accounting/ui/home/HomeScreen.kt)、[`ChartViewModel.kt`](app/src/main/java/com/example/accounting/ui/chart/ChartViewModel.kt)、[`ChartScreen.kt`](app/src/main/java/com/example/accounting/ui/chart/ChartScreen.kt)、[`AccountViewModel.kt`](app/src/main/java/com/example/accounting/ui/account/AccountViewModel.kt) 與 [`AccountScreen.kt`](app/src/main/java/com/example/accounting/ui/account/AccountScreen.kt) 於存在已鎖定帳戶時，在「本月累積可用結餘」、「結餘佔比」與「總資產淨值」下方以單行小字即時顯示 `🔒 總可動用 NT$ ... · 已鎖定 NT$ ...`。
+  - [`HomeViewModelTest.kt`](app/src/test/java/com/example/accounting/ui/home/HomeViewModelTest.kt) 補齊鎖定與解鎖切換時即時同步更新摘要之單元測試（單元測試達 **196 項**）。
+
+### Changed
+- **翻新示範資料與 `README.md` 介面預覽截圖**：[`samples/demo_backup.json`](samples/demo_backup.json) 升級至備份格式 `v3`（涵蓋鎖定預備金帳戶、拆分記帳代墊交易、台股配息紀錄與資產配置目標），並以 `v1.1.8` 實機模擬器重新擷取 `docs/screenshots/` 全部 9 張最新版截圖（含新增之 `allocation.png`）。
+
 ## [1.1.7] - 2026-12-30
 
 ### Added
