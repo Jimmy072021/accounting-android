@@ -551,7 +551,7 @@ private fun SplitRowCard(
             OutlinedTextField(
                 value = row.counterpartyName,
                 onValueChange = { input -> onUpdate { it.copy(counterpartyName = input.take(40)) } },
-                label = { Text("代墊對象（選填，如：室友、魏于翔）") },
+                label = { Text("代墊對象（選填，如：室友）") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),

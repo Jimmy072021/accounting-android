@@ -932,7 +932,7 @@ class AccountingRepositoryIntegrationTest {
                     amount = 1_200L,
                     note = "已轉帳收回",
                     isReimbursable = true,
-                    counterpartyName = "魏于翔"
+                    counterpartyName = "朋友"
                 )
             )
         ).getOrThrow()
@@ -940,7 +940,7 @@ class AccountingRepositoryIntegrationTest {
             .first { it.isReimbursable }
         assertTrue(updatedSettledSplit.isSettled)
         assertEquals(settlement.settlementTransactionId, updatedSettledSplit.settlementTransactionId)
-        assertEquals("魏于翔", updatedSettledSplit.counterpartyName)
+        assertEquals("朋友", updatedSettledSplit.counterpartyName)
 
         // 5. 完整備份還原應保留拆分明細與已結清關聯
         val backupJson = repository.buildFullBackupJson()
