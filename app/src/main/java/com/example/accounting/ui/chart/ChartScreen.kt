@@ -546,7 +546,7 @@ fun ChartScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
-                                if (uiState.accountLockSummary.hasLockedAccounts) {
+                                if (summary.hasLockedBalance) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -564,15 +564,15 @@ fun ChartScreen(
                                         Text(
                                             text = buildAnnotatedString {
                                                 withStyle(SpanStyle(color = ext.sageDark, fontWeight = FontWeight.Medium)) {
-                                                    append("總可動用 ")
-                                                    append(DateAndCurrencyUtils.formatAmount(uiState.accountLockSummary.unlockedBalance))
+                                                    append("可動用 ")
+                                                    append(DateAndCurrencyUtils.formatAmount(summary.spendableBalance))
                                                 }
                                                 withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) {
                                                     append(" · ")
                                                 }
                                                 withStyle(SpanStyle(color = ext.expense, fontWeight = FontWeight.Medium)) {
                                                     append("已鎖定 ")
-                                                    append(DateAndCurrencyUtils.formatAmount(uiState.accountLockSummary.lockedBalance))
+                                                    append(DateAndCurrencyUtils.formatAmount(summary.lockedBalance))
                                                 }
                                             },
                                             style = MaterialTheme.typography.labelSmall,

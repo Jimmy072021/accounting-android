@@ -11,7 +11,6 @@ import com.example.accounting.data.local.entity.SubcategoryEntity
 import com.example.accounting.data.local.model.CategoryExpenseSummary
 import com.example.accounting.data.local.model.SubcategoryExpenseSummary
 import com.example.accounting.data.local.model.TransactionWithDetails
-import com.example.accounting.domain.calculator.AccountLockBalanceSummary
 import com.example.accounting.domain.calculator.AssetAllocationCalculator
 import com.example.accounting.domain.calculator.AssetAllocationSummary
 import com.example.accounting.domain.calculator.AssetAllocationTarget
@@ -76,8 +75,7 @@ data class ChartUiState(
     val subcategoryTransactions: List<TransactionWithDetails> = emptyList(),
     val subcategoryTransactionGroups: List<SubcategoryTransactionDayGroup> = emptyList(),
     val subcategoryTotalAmount: Long = 0L,
-    val assetAllocation: AssetAllocationSummary = AssetAllocationSummary(),
-    val accountLockSummary: AccountLockBalanceSummary = AccountLockBalanceSummary()
+    val assetAllocation: AssetAllocationSummary = AssetAllocationSummary()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -97,9 +95,10 @@ class ChartViewModel(
         val ymInt = ym.toYearMonthInt()
         combine(
             repository.observeCarryOverBalanceBefore(ymInt),
-            repository.observeMonthlyAggregate(ymInt)
-        ) { carryOver, aggregate ->
-            RolloverBalanceCalculator.calculate(carryOver, aggregate)
+            repository.observeMonthlyAggregate(ymInt),
+            repository.observeLockedNetFlowUpTo(ymInt)
+        ) { carryOver, aggregate, lockedNetFlow ->
+            RolloverBalanceCalculator.calculate(carryOver, aggregate, lockedNetFlow)
         }
     }
 
@@ -211,7 +210,7 @@ class ChartViewModel(
         repository.observeCardsWithStats(ym.toYearMonthInt())
     }
 
-    private val assetAllocationAndLockFlow = combine(
+    private val assetAllocationFlow = combine(
         repository.observeAccountsWithBalance(),
         currentCardsForAllocationFlow,
         stockPortfolioForAllocationFlow,
@@ -225,15 +224,13 @@ class ChartViewModel(
             .filter { it.card.cardType == CardType.CREDIT }
             .sumOf { it.usedCreditLimit }
             .coerceAtLeast(0L)
-        val allocation = AssetAllocationCalculator.calculateFromPortfolio(
+        AssetAllocationCalculator.calculateFromPortfolio(
             regularAccountBalances = regularAccountBalances,
             creditCardDebtTwd = creditCardDebtTwd,
             stockValuations = stockPortfolio.items,
             target = target,
             newCapitalTwd = newCapitalTwd
         )
-        val lockSummary = RolloverBalanceCalculator.calculateAccountLockSummary(accounts)
-        allocation to lockSummary
     }
 
     private val chartCoreUiFlow = combine(
@@ -330,8 +327,8 @@ class ChartViewModel(
 
     val uiState: StateFlow<ChartUiState> = combine(
         chartCoreUiFlow,
-        assetAllocationAndLockFlow
-    ) { core, (allocation, lockSummary) ->
+        assetAllocationFlow
+    ) { core, allocation ->
         val effectiveSelection = if (core.mode == ChartMode.ALLOCATION) {
             core.selectedSliceId?.takeIf { id -> allocation.pieChart.slices.any { it.id == id } }
         } else {
@@ -339,8 +336,7 @@ class ChartViewModel(
         }
         core.copy(
             selectedSliceId = effectiveSelection,
-            assetAllocation = allocation,
-            accountLockSummary = lockSummary
+            assetAllocation = allocation
         )
     }.stateIn(
         scope = viewModelScope,

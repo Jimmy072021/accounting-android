@@ -93,7 +93,7 @@ internal fun AssetAllocationSection(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "資產負債與淨值總覽",
+                        text = "資產與淨值",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -113,7 +113,7 @@ internal fun AssetAllocationSection(
                                 modifier = Modifier.size(13.dp)
                             )
                             Text(
-                                text = "已觸發 ±${summary.target.rebalanceThresholdPercent}% 門檻",
+                                text = "偏離 ±${summary.target.rebalanceThresholdPercent}%",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = ext.expense
                             )
@@ -128,13 +128,13 @@ internal fun AssetAllocationSection(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     AllocationSummaryPill(
-                        label = "總資產（現金+股+ETF）",
+                        label = "總資產",
                         value = DateAndCurrencyUtils.formatAmount(summary.totalPositiveAssetsTwd, false),
                         valueColor = ext.sageDark,
                         modifier = Modifier.weight(1f)
                     )
                     AllocationSummaryPill(
-                        label = "負債（信用卡等）",
+                        label = "負債",
                         value = DateAndCurrencyUtils.formatAmount(summary.debtAmountTwd, false),
                         valueColor = if (summary.debtAmountTwd > 0L) ext.expense else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f)
@@ -157,14 +157,14 @@ internal fun AssetAllocationSection(
                     ) {
                         Column {
                             Text(
-                                text = "淨資產（總資產 - 負債）",
+                                text = "淨資產",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             if (summary.debtAmountTwd > 0L) {
                                 Text(
-                                    text = "負債佔總資產 ${String.format(Locale.US, "%.1f%%", summary.debtToAssetsPercent)}" +
-                                        if (summary.isDebtOverThreshold) "（超過目標 ${summary.target.debtPercent}% + 門檻）" else "",
+                                    text = "負債比 ${String.format(Locale.US, "%.1f%%", summary.debtToAssetsPercent)}" +
+                                        if (summary.isDebtOverThreshold) "（超標）" else "",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (summary.isDebtOverThreshold) ext.expense else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -180,7 +180,7 @@ internal fun AssetAllocationSection(
 
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "佔比與再平衡分母一律採「總資產（現金＋個股＋ETF）」，負債獨立列示不稀釋投資部位。",
+                    text = "佔比與再平衡以總資產（現金＋股＋ETF）計算，不含負債",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

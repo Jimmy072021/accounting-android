@@ -32,7 +32,7 @@
       "name": "台新 Richart（緊急預備金）",
       "type": "BANK",
       "bankCode": "812",
-      "initialBalance": 42000,
+      "initialBalance": 27000,
       "iconKey": "savings",
       "colorHex": 4290284436,
       "isLocked": true,
@@ -44,7 +44,7 @@
       "name": "中國信託薪轉戶",
       "type": "BANK",
       "bankCode": "822",
-      "initialBalance": 60000,
+      "initialBalance": 75000,
       "iconKey": "bank",
       "colorHex": 4285434740,
       "isLocked": false,
@@ -691,6 +691,24 @@
       "discountLabel": "",
       "createdAt": 1796616001000,
       "updatedAt": 1796616001000
+    },
+    {
+      "id": 17,
+      "type": "TRANSFER",
+      "amount": 15000,
+      "accountId": 4,
+      "toAccountId": 3,
+      "categoryId": null,
+      "subcategoryId": null,
+      "cardId": null,
+      "timestamp": 1796529600000,
+      "yearMonth": 202612,
+      "note": "每月固定轉存緊急預備金",
+      "isRewardEligible": false,
+      "discountAmount": 0,
+      "discountLabel": "",
+      "createdAt": 1796529602000,
+      "updatedAt": 1796529602000
     }
   ],
   "transactionSplits": [

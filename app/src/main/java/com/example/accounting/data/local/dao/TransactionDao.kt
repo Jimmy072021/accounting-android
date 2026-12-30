@@ -143,6 +143,32 @@ interface TransactionDao {
     )
     fun observeCarryOverBalanceBefore(targetYearMonth: Int): Flow<Long>
 
+    /**
+     * 統計截至 [targetYearMonth]（含）止，透過交易與轉帳流入「已鎖定常規帳戶（非信用卡）」的累積淨額。
+     * 不含帳戶建立時的期初餘額（initialBalance），用以精準對應「本月累積可用結餘」內是否有已鎖定資金。
+     */
+    @Query(
+        """
+        SELECT COALESCE(SUM(
+            CASE
+                WHEN t.type = 'INCOME' AND aFrom.isLocked = 1 AND aFrom.type != 'CREDIT_CARD'
+                    THEN t.amount
+                WHEN t.type = 'EXPENSE' AND aFrom.isLocked = 1 AND aFrom.type != 'CREDIT_CARD'
+                    THEN -t.amount
+                WHEN t.type = 'TRANSFER' THEN
+                    (CASE WHEN aTo.isLocked = 1 AND aTo.type != 'CREDIT_CARD' THEN t.amount ELSE 0 END)
+                    - (CASE WHEN aFrom.isLocked = 1 AND aFrom.type != 'CREDIT_CARD' THEN t.amount ELSE 0 END)
+                ELSE 0
+            END
+        ), 0)
+        FROM transactions t
+        LEFT JOIN accounts aFrom ON t.accountId = aFrom.id
+        LEFT JOIN accounts aTo ON t.toAccountId = aTo.id
+        WHERE t.yearMonth <= :targetYearMonth
+        """
+    )
+    fun observeLockedNetFlowUpTo(targetYearMonth: Int): Flow<Long>
+
     @Query(
         """
         SELECT

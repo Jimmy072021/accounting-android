@@ -29,8 +29,13 @@ data class MonthlyBalanceSummary(
     val cumulativeBalance: Long = 0L,       // 本月累積可用結餘 B_M = C_{M-1} + I_M - E_M
     val spentProgress: Float = 0f,          // 支出進度條比例 [0f, 1f]
     val isOverdraft: Boolean = false,       // 是否透支 (B_M < 0)
-    val overdraftAmount: Long = 0L          // 透支金額 |B_M| (未透支為 0)
-)
+    val overdraftAmount: Long = 0L,         // 透支金額 |B_M| (未透支為 0)
+    val lockedBalance: Long = 0L,           // 本月累積可用結餘中目前位於已鎖定帳戶的金額 [0, max(0, B_M)]
+    val spendableBalance: Long = 0L         // 本月累積可用結餘中可動用金額 = B_M - lockedBalance
+) {
+    val hasLockedBalance: Boolean
+        get() = lockedBalance > 0L
+}
 
 data class DailyExpenseSummary(
     val totalExpense: Long = 0L,
@@ -62,7 +67,8 @@ object RolloverBalanceCalculator {
 
     fun calculate(
         carryOverBalance: Long,
-        monthlyAggregate: MonthlyAggregate
+        monthlyAggregate: MonthlyAggregate,
+        lockedNetFlow: Long = 0L
     ): MonthlyBalanceSummary {
         val totalIncome = monthlyAggregate.totalIncome
         val totalExpense = monthlyAggregate.totalExpense
@@ -71,6 +77,13 @@ object RolloverBalanceCalculator {
         val cumulativeBalance = availableFunds - totalExpense
         val isOverdraft = cumulativeBalance < 0L
         val overdraftAmount = if (isOverdraft) abs(cumulativeBalance) else 0L
+
+        val lockedBalance = if (cumulativeBalance > 0L) {
+            lockedNetFlow.coerceIn(0L, cumulativeBalance)
+        } else {
+            0L
+        }
+        val spendableBalance = cumulativeBalance - lockedBalance
 
         val spentProgress = when {
             totalExpense <= 0L -> 0f
@@ -89,7 +102,9 @@ object RolloverBalanceCalculator {
             cumulativeBalance = cumulativeBalance,
             spentProgress = spentProgress,
             isOverdraft = isOverdraft,
-            overdraftAmount = overdraftAmount
+            overdraftAmount = overdraftAmount,
+            lockedBalance = lockedBalance,
+            spendableBalance = spendableBalance
         )
     }
 

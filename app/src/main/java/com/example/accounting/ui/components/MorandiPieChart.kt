@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -160,12 +161,18 @@ fun MorandiDonutChart(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(chartHeight),
             contentAlignment = Alignment.Center
         ) {
+            val effectiveDonutDp = minOf(
+                donutDiameter,
+                (maxWidth - 168.dp).coerceAtLeast(112.dp),
+                (chartHeight - 64.dp).coerceAtLeast(112.dp)
+            )
+            val centerHoleTextWidth = (effectiveDonutDp - 58.dp).coerceAtLeast(64.dp)
             // A12：以 drawWithCache 快取圓環幾何、拉線 Path 與文字排版，動畫幀僅讀取 animatedProgress 繪製
             Box(
                 modifier = Modifier
@@ -441,10 +448,10 @@ fun MorandiDonutChart(
                     }
             )
 
-            // 圓環中心摘要數字
+            // 圓環中心摘要數字（嚴格限制於實際內孔寬度內並完全置中，避免碰觸圓環）
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.width((donutDiameter - 48.dp).coerceAtLeast(72.dp))
+                modifier = Modifier.width(centerHoleTextWidth)
             ) {
                 val centerLabel = selectedSlice?.label ?: chartModel.centerTitle
                 val centerAmountText = when {

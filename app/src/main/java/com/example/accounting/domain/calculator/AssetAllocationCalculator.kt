@@ -356,7 +356,7 @@ object AssetAllocationCalculator {
         return PieChartUiModel(
             slices = slices,
             isEmpty = false,
-            centerTitle = "總資產（不含負債）",
+            centerTitle = "總資產",
             centerAmount = totalPositiveAssetsTwd
         )
     }

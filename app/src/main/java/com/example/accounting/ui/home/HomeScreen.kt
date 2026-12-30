@@ -59,7 +59,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.accounting.R
 import com.example.accounting.data.local.model.TransactionWithDetails
-import com.example.accounting.domain.calculator.AccountLockBalanceSummary
 import com.example.accounting.domain.calculator.MonthlyBalanceSummary
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.security.AppSecurityPreferences
@@ -126,7 +125,6 @@ fun HomeScreen(
             item(key = "rollover_progress_card") {
                 RolloverProgressCard(
                     summary = uiState.balanceSummary,
-                    accountLockSummary = uiState.accountLockSummary,
                     isLoading = uiState.isLoading
                 )
             }
@@ -365,7 +363,6 @@ private fun TranslucentSummaryCard(
 @Composable
 private fun RolloverProgressCard(
     summary: MonthlyBalanceSummary,
-    accountLockSummary: AccountLockBalanceSummary = AccountLockBalanceSummary(),
     isLoading: Boolean = false
 ) {
     val ext = AccountingTheme.extendedColors
@@ -486,7 +483,7 @@ private fun RolloverProgressCard(
                 )
             }
 
-            if (!isLoading && accountLockSummary.hasLockedAccounts) {
+            if (!isLoading && summary.hasLockedBalance) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -503,15 +500,15 @@ private fun RolloverProgressCard(
                     Text(
                         text = buildAnnotatedString {
                             withStyle(SpanStyle(color = ext.sageDark, fontWeight = FontWeight.Medium)) {
-                                append("總可動用 ")
-                                append(DateAndCurrencyUtils.formatAmount(accountLockSummary.unlockedBalance))
+                                append("可動用 ")
+                                append(DateAndCurrencyUtils.formatAmount(summary.spendableBalance))
                             }
                             withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) {
                                 append(" · ")
                             }
                             withStyle(SpanStyle(color = ext.expense, fontWeight = FontWeight.Medium)) {
                                 append("已鎖定 ")
-                                append(DateAndCurrencyUtils.formatAmount(accountLockSummary.lockedBalance))
+                                append(DateAndCurrencyUtils.formatAmount(summary.lockedBalance))
                             }
                         },
                         style = MaterialTheme.typography.labelSmall,

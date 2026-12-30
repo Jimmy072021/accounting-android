@@ -802,6 +802,10 @@ class AccountingRepository(
         transactionDao.observeCarryOverBalanceBefore(targetYearMonth)
             .catch { emit(0L) }
 
+    fun observeLockedNetFlowUpTo(targetYearMonth: Int): Flow<Long> =
+        transactionDao.observeLockedNetFlowUpTo(targetYearMonth)
+            .catch { emit(0L) }
+
     fun observeMonthlyExpenseByCategory(yearMonth: Int): Flow<List<CategoryExpenseSummary>> =
         transactionDao.observeMonthlyExpenseByCategory(yearMonth)
             .catch { emit(emptyList()) }

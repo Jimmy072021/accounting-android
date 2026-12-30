@@ -125,12 +125,14 @@ class HomeViewModelTest {
     }
 
     @Test
-    fun accountLockSummary_reportsUnlockedAndLockedBalancesSeparately() = runBlocking {
+    fun cumulativeBalanceLockBreakdown_tracksOnlyLockedMoneyInsideCumulativeBalance() = runBlocking {
         appContainer.repository.ensureSeeded()
         val accounts = database.accountDao().getAllOnce()
         val cashAccount = accounts.first { it.type == AccountType.CASH }
+        val incomeCat = database.categoryDao().getAllOnce().first { it.type == CategoryType.INCOME }
+        val expenseCat = database.categoryDao().getAllOnce().first { it.type == CategoryType.EXPENSE }
 
-        // 新增一個鎖定中的儲蓄帳戶與一個未鎖定活存帳戶（外加信用卡帳戶不得計入）
+        // 新增一個有期初餘額 42,000 的鎖定帳戶（期初餘額不屬於本月累積可用結餘）
         appContainer.repository.addAccount(
             name = "緊急預備金",
             type = AccountType.BANK,
@@ -140,51 +142,134 @@ class HomeViewModelTest {
             colorHex = 0xFF7B92A4,
             isLocked = true
         ).getOrThrow()
-        appContainer.repository.addAccount(
-            name = "薪轉活存",
-            type = AccountType.BANK,
-            bankCode = "013",
-            initialBalance = 18_500L,
-            iconKey = "bank",
-            colorHex = 0xFF8A9A86,
-            isLocked = false
-        ).getOrThrow()
+        val lockedAccount = database.accountDao().getAllOnce().first { it.isLocked }
 
-        // 為現金帳戶補上一筆 1,500 收入
-        val incomeCat = database.categoryDao().getAllOnce().first { it.type == CategoryType.INCOME }
+        val nov = YearMonth.of(2026, 11)
+        val dec = YearMonth.of(2026, 12)
+        // 11 月收入 10,000、支出 4,886 → 累積結餘 5,114（全數在未鎖定帳戶）
         appContainer.repository.saveTransaction(
             type = TransactionType.INCOME,
-            amount = 1_500L,
+            amount = 10_000L,
             accountId = cashAccount.id,
             toAccountId = null,
             categoryId = incomeCat.id,
-            timestamp = DateAndCurrencyUtils.localDateToTimestamp(LocalDate.of(2026, 12, 10)),
-            note = "零用金"
+            timestamp = DateAndCurrencyUtils.localDateToTimestamp(LocalDate.of(2026, 11, 5)),
+            note = "薪資"
+        ).getOrThrow()
+        appContainer.repository.saveTransaction(
+            type = TransactionType.EXPENSE,
+            amount = 4_886L,
+            accountId = cashAccount.id,
+            toAccountId = null,
+            categoryId = expenseCat.id,
+            timestamp = DateAndCurrencyUtils.localDateToTimestamp(LocalDate.of(2026, 11, 10)),
+            note = "日常開銷"
         ).getOrThrow()
 
-        val lockedState = withTimeout(5.seconds) {
+        viewModel.selectMonth(dec)
+        val noLockedInBalance = withTimeout(5.seconds) {
             viewModel.uiState.first {
                 !it.isLoading &&
-                    it.accountLockSummary.hasLockedAccounts &&
-                    it.accountLockSummary.lockedBalance == 42_000L
+                    it.selectedYearMonth == dec &&
+                    it.balanceSummary.cumulativeBalance == 5_114L
             }
         }
-        assertEquals(1, lockedState.accountLockSummary.lockedAccountCount)
-        assertEquals(42_000L, lockedState.accountLockSummary.lockedBalance)
-        assertEquals(20_000L, lockedState.accountLockSummary.unlockedBalance)
+        // 鎖定帳戶雖有期初 42,000，但本月累積結餘 5,114 裡沒有任何鎖定的錢 → 應隱藏
+        assertFalse(noLockedInBalance.balanceSummary.hasLockedBalance)
+        assertEquals(0L, noLockedInBalance.balanceSummary.lockedBalance)
+        assertEquals(5_114L, noLockedInBalance.balanceSummary.spendableBalance)
 
-        // 解鎖後 hasLockedAccounts 應變回 false，全部歸入總可動用
-        val lockedEntity = database.accountDao().getAllOnce().first { it.isLocked }
-        appContainer.repository.toggleAccountLocked(lockedEntity).getOrThrow()
+        // 12 月先解鎖並轉帳 2,000 至預備金帳戶，再重新鎖定 → 累積結餘仍是 5,114，其中 2,000 已鎖定、3,114 可動用
+        appContainer.repository.toggleAccountLocked(lockedAccount).getOrThrow()
+        val unlockedSavings = database.accountDao().getById(lockedAccount.id)!!
+        appContainer.repository.saveTransaction(
+            type = TransactionType.TRANSFER,
+            amount = 2_000L,
+            accountId = cashAccount.id,
+            toAccountId = unlockedSavings.id,
+            categoryId = null,
+            timestamp = DateAndCurrencyUtils.localDateToTimestamp(LocalDate.of(2026, 12, 3)),
+            note = "轉存預備金"
+        ).getOrThrow()
+        appContainer.repository.toggleAccountLocked(unlockedSavings).getOrThrow()
+        val relockedSavings = database.accountDao().getById(lockedAccount.id)!!
+
+        val afterTransfer = withTimeout(5.seconds) {
+            viewModel.uiState.first {
+                !it.isLoading &&
+                    it.selectedYearMonth == dec &&
+                    it.balanceSummary.lockedBalance == 2_000L
+            }
+        }
+        assertTrue(afterTransfer.balanceSummary.hasLockedBalance)
+        assertEquals(5_114L, afterTransfer.balanceSummary.cumulativeBalance)
+        assertEquals(3_114L, afterTransfer.balanceSummary.spendableBalance)
+        assertEquals(2_000L, afterTransfer.balanceSummary.lockedBalance)
+
+        // 切回 11 月（轉帳尚未發生）→ 不應顯示已鎖定
+        viewModel.selectMonth(nov)
+        val novState = withTimeout(5.seconds) {
+            viewModel.uiState.first {
+                !it.isLoading &&
+                    it.selectedYearMonth == nov &&
+                    !it.balanceSummary.hasLockedBalance
+            }
+        }
+        assertEquals(5_114L, novState.balanceSummary.cumulativeBalance)
+        assertEquals(0L, novState.balanceSummary.lockedBalance)
+        assertEquals(5_114L, novState.balanceSummary.spendableBalance)
+
+        // 切回 12 月並直接解鎖該帳戶 → hasLockedBalance 立即變回 false
+        viewModel.selectMonth(dec)
+        withTimeout(5.seconds) {
+            viewModel.uiState.first {
+                !it.isLoading &&
+                    it.selectedYearMonth == dec &&
+                    it.balanceSummary.hasLockedBalance
+            }
+        }
+        appContainer.repository.toggleAccountLocked(relockedSavings).getOrThrow()
 
         val unlockedState = withTimeout(5.seconds) {
             viewModel.uiState.first {
-                !it.isLoading && !it.accountLockSummary.hasLockedAccounts &&
-                    it.accountLockSummary.unlockedBalance == 62_000L
+                !it.isLoading &&
+                    it.selectedYearMonth == dec &&
+                    !it.balanceSummary.hasLockedBalance
             }
         }
-        assertEquals(0, unlockedState.accountLockSummary.lockedAccountCount)
-        assertEquals(0L, unlockedState.accountLockSummary.lockedBalance)
-        assertEquals(62_000L, unlockedState.accountLockSummary.unlockedBalance)
+        assertEquals(5_114L, unlockedState.balanceSummary.cumulativeBalance)
+        assertEquals(0L, unlockedState.balanceSummary.lockedBalance)
+        assertEquals(5_114L, unlockedState.balanceSummary.spendableBalance)
+    }
+
+    @Test
+    fun rolloverBalanceCalculator_clampsLockedBalanceAndHidesWhenOverdraft() {
+        val agg = com.example.accounting.data.local.model.MonthlyAggregate(
+            totalIncome = 10_000L,
+            livingAllowanceIncome = 10_000L,
+            otherIncome = 0L,
+            totalExpense = 5_000L
+        )
+        // lockedNetFlow 超過累積結餘時夾限於 cumulativeBalance（可動用 0、已鎖定 5,000）
+        val clamped = com.example.accounting.domain.calculator.RolloverBalanceCalculator.calculate(
+            carryOverBalance = 0L,
+            monthlyAggregate = agg,
+            lockedNetFlow = 8_000L
+        )
+        assertTrue(clamped.hasLockedBalance)
+        assertEquals(5_000L, clamped.cumulativeBalance)
+        assertEquals(5_000L, clamped.lockedBalance)
+        assertEquals(0L, clamped.spendableBalance)
+
+        // 透支時（cumulativeBalance <= 0）不顯示鎖定拆分
+        val overdraft = com.example.accounting.domain.calculator.RolloverBalanceCalculator.calculate(
+            carryOverBalance = -6_000L,
+            monthlyAggregate = agg,
+            lockedNetFlow = 2_000L
+        )
+        assertTrue(overdraft.isOverdraft)
+        assertFalse(overdraft.hasLockedBalance)
+        assertEquals(0L, overdraft.lockedBalance)
+        assertEquals(-1_000L, overdraft.spendableBalance)
     }
 }

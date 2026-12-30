@@ -212,11 +212,12 @@ cd accounting-android
 完整變更紀錄維護於 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ### `v1.1.8`（2026-12-30，穩定版）
-- **結餘卡片與資產總覽新增「總可動用／已鎖定」金額小字提示**：
-  - 於 [`RolloverBalanceCalculator.kt`](app/src/main/java/com/example/accounting/domain/calculator/RolloverBalanceCalculator.kt) 新增 `AccountLockBalanceSummary` 與 `calculateAccountLockSummary`，彙總一般帳戶（排除信用卡負債）中未鎖定與已鎖定資金餘額。
-  - 當使用者於帳戶頁鎖定任一儲蓄／預備金帳戶（`isLocked == true`）時，自動於首頁「本月累積可用結餘」下方（[`HomeScreen.kt`](app/src/main/java/com/example/accounting/ui/home/HomeScreen.kt)）、圖表頁「結餘佔比」摘要下方（[`ChartScreen.kt`](app/src/main/java/com/example/accounting/ui/chart/ChartScreen.kt)）以及帳戶頁「總資產淨值」卡片（[`AccountScreen.kt`](app/src/main/java/com/example/accounting/ui/account/AccountScreen.kt)）以一行小字即時呈現 `🔒 總可動用 NT$ ... · 已鎖定 NT$ ...`；若無任何已鎖定帳戶則保持簡潔不額外佔位。
-  - 於 [`HomeViewModelTest.kt`](app/src/test/java/com/example/accounting/ui/home/HomeViewModelTest.kt) 補齊鎖定／解鎖即時重算單元測試（單元測試達 **196 項**，GMS 與 FOSS 雙變體與 Lint 全數通過）。
-- **全面翻新 `README.md` 最新版介面預覽截圖與 v3 示範帳務檔**：升級 [`samples/demo_backup.json`](samples/demo_backup.json) 至備份格式 v3（新增鎖定預備金帳戶、拆分代墊聚餐交易、台股除權息紀錄與資產配置目標），並以實機模擬器重新擷取全部 9 張最新版介面預覽（新增資產配置與再平衡頁面）。
+- **本月累積可用結餘與資產總覽新增「可動用／已鎖定」金額小字提示**：
+  - 於 [`TransactionDao.kt`](app/src/main/java/com/example/accounting/data/local/dao/TransactionDao.kt)、[`AccountingRepository.kt`](app/src/main/java/com/example/accounting/data/repository/AccountingRepository.kt) 與 [`RolloverBalanceCalculator.kt`](app/src/main/java/com/example/accounting/domain/calculator/RolloverBalanceCalculator.kt) 新增 `observeLockedNetFlowUpTo` 與 `MonthlyBalanceSummary` 鎖定拆分欄位，僅針對**本月累積可用結餘內部**實際流向已鎖定常規帳戶的資金計算（不含帳戶期初餘額），保證 `可動用 + 已鎖定 == 本月累積可用結餘`，若結餘中無鎖定資金或透支則完全隱藏。
+  - 首頁「本月累積可用結餘」下方（[`HomeScreen.kt`](app/src/main/java/com/example/accounting/ui/home/HomeScreen.kt)）與圖表頁「結餘佔比」摘要下方（[`ChartScreen.kt`](app/src/main/java/com/example/accounting/ui/chart/ChartScreen.kt)）即時呈現 `🔒 可動用 NT$ ... · 已鎖定 NT$ ...`；帳戶頁頂部「總資產淨值」卡片（[`AccountScreen.kt`](app/src/main/java/com/example/accounting/ui/account/AccountScreen.kt)）同步提供全帳戶 `總可動用 · 已鎖定` 彙總。
+  - 補齊 [`HomeViewModelTest.kt`](app/src/test/java/com/example/accounting/ui/home/HomeViewModelTest.kt) 完整測試（單元測試達 **197 項**，GMS 與 FOSS 雙變體與 Lint 全數通過）。
+- **資產配置環狀圖中心對齊與介面文案精簡**：修正 [`MorandiPieChart.kt`](app/src/main/java/com/example/accounting/ui/components/MorandiPieChart.kt) 中心文字寬度未隨實際圓環內徑收斂的問題，並精簡 [`AssetAllocationCalculator.kt`](app/src/main/java/com/example/accounting/domain/calculator/AssetAllocationCalculator.kt) 圓心標題為 `總資產` 及 [`AssetAllocationSection.kt`](app/src/main/java/com/example/accounting/ui/chart/AssetAllocationSection.kt) 摘要卡片文案，確保圓環中心嚴格置中、不碰觸圓弧。
+- **全面翻新 `README.md` 最新版介面預覽截圖與 v3 示範帳務檔**：升級 [`samples/demo_backup.json`](samples/demo_backup.json) 至備份格式 v3（新增鎖定預備金轉存範例、拆分代墊聚餐交易、台股除權息紀錄與資產配置目標），並以實機模擬器重新擷取全部 9 張最新版介面預覽（新增資產配置與再平衡頁面）。
 
 ### `v1.1.7`（2026-12-30，穩定版）
 - **新增「拆分記帳與代墊追蹤（Split Transaction & Reimbursement）」完整功能**：

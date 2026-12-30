@@ -7,7 +7,6 @@ import com.example.accounting.data.local.AccountType
 import com.example.accounting.data.local.TransactionType
 import com.example.accounting.data.local.model.AccountWithBalance
 import com.example.accounting.data.local.model.TransactionWithDetails
-import com.example.accounting.domain.calculator.AccountLockBalanceSummary
 import com.example.accounting.domain.calculator.MonthlyBalanceSummary
 import com.example.accounting.domain.calculator.RolloverBalanceCalculator
 import com.example.accounting.domain.util.DateAndCurrencyUtils
@@ -61,7 +60,6 @@ data class HomeUiState(
     val isSearchActive: Boolean = false,
     val balanceSummary: MonthlyBalanceSummary = MonthlyBalanceSummary(),
     val cashSummary: CashBalanceSummary = CashBalanceSummary(),
-    val accountLockSummary: AccountLockBalanceSummary = AccountLockBalanceSummary(),
     val dailyGroups: List<DailyTransactionGroup> = emptyList()
 )
 
@@ -80,23 +78,21 @@ class HomeViewModel(
         val ymInt = ym.toYearMonthInt()
         combine(
             repository.observeCarryOverBalanceBefore(ymInt),
-            repository.observeMonthlyAggregate(ymInt)
-        ) { carryOver, aggregate ->
-            RolloverBalanceCalculator.calculate(carryOver, aggregate)
+            repository.observeMonthlyAggregate(ymInt),
+            repository.observeLockedNetFlowUpTo(ymInt)
+        ) { carryOver, aggregate, lockedNetFlow ->
+            RolloverBalanceCalculator.calculate(carryOver, aggregate, lockedNetFlow)
         }
     }
 
-    private val accountSummariesFlow = repository.observeAccountsWithBalance()
-        .map { accounts ->
-            calculateAvailableCashSummary(accounts) to
-                RolloverBalanceCalculator.calculateAccountLockSummary(accounts)
-        }
+    private val cashSummaryFlow = repository.observeAccountsWithBalance()
+        .map { accounts -> calculateAvailableCashSummary(accounts) }
 
     private val headerSummaryFlow = combine(
         balanceSummaryFlow,
-        accountSummariesFlow
-    ) { balanceSummary, (cashSummary, accountLockSummary) ->
-        Triple(balanceSummary, cashSummary, accountLockSummary)
+        cashSummaryFlow
+    ) { balanceSummary, cashSummary ->
+        balanceSummary to cashSummary
     }
 
     /**
@@ -119,7 +115,7 @@ class HomeViewModel(
         isSearchActive,
         headerSummaryFlow,
         transactionsFlow
-    ) { ym, query, searchOpen, (summary, cashSummary, accountLockSummary), txList ->
+    ) { ym, query, searchOpen, (summary, cashSummary), txList ->
         val groups = txList
             .groupBy { DateAndCurrencyUtils.timestampToLocalDate(it.transaction.timestamp) }
             .entries
@@ -150,7 +146,6 @@ class HomeViewModel(
             isSearchActive = searchOpen,
             balanceSummary = summary,
             cashSummary = cashSummary,
-            accountLockSummary = accountLockSummary,
             dailyGroups = groups
         )
     }.stateIn(
