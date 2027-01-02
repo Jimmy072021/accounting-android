@@ -33,6 +33,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
 
 class AccountingCalculatorsTest {
 
@@ -595,10 +596,24 @@ class AccountingCalculatorsTest {
         assertEquals(-34L, eval00981A.unrealizedPnlTwd)
         assertEquals(-28.8135, eval00981A.unrealizedPnlPercent, 0.01)
 
-        // 債券 ETF (00679B) 免徵證交稅，僅收賣出手續費
-        val bondCosts = StockValuationCalculator.estimateTaiwanSellCosts("00679B", "TWD", 30_000L)
-        assertEquals(42L, bondCosts.first)
-        assertEquals(0L, bondCosts.second)
+        // 債券 ETF (00679B)：2026-12-31 前免徵證交稅，僅收賣出手續費；2027-01-01 起依現行法定期間回復 0.1% 證交稅
+        val bondCostsExempt = StockValuationCalculator.estimateTaiwanSellCosts(
+            symbol = "00679B",
+            currency = "TWD",
+            marketValueTwd = 30_000L,
+            asOfDate = LocalDate.of(2026, 12, 31)
+        )
+        assertEquals(42L, bondCostsExempt.first)
+        assertEquals(0L, bondCostsExempt.second)
+
+        val bondCostsPostExpiry = StockValuationCalculator.estimateTaiwanSellCosts(
+            symbol = "00679B",
+            currency = "TWD",
+            marketValueTwd = 30_000L,
+            asOfDate = LocalDate.of(2027, 1, 1)
+        )
+        assertEquals(42L, bondCostsPostExpiry.first)
+        assertEquals(30L, bondCostsPostExpiry.second)
     }
 
     @Test

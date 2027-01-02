@@ -2,6 +2,18 @@
 
 本專案依循 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/) 格式與 [語意化版本（SemVer）](https://semver.org/lang/zh-TW/) 紀錄變更。
 
+## [1.1.9] - 2027-01-02
+
+### Added
+- **記帳表單內建緊湊 5×4 計算機鍵盤**：
+  - 新增 [`AmountCalculatorEngine.kt`](app/src/main/java/com/example/accounting/domain/calculator/AmountCalculatorEngine.kt)，採 `BigDecimal` 精確執行先乘除後加減四則運算，支援小數運算、`00` 快捷鍵、連續 `=` 結算、尾端運算符即時預覽、千分位算式格式化與除以 0／負數／9 位數金額上限防呆，套用時以 `RoundingMode.HALF_UP` 四捨五入為新台幣整數 `Long`。
+  - 新增 [`CalculatorKeyboardPanel.kt`](app/src/main/java/com/example/accounting/ui/components/CalculatorKeyboardPanel.kt) 與 `CalculatorAmountInputBox`：單列顯示目標欄位標籤（`金額`／`原價`／`折抵`／`拆分 #N`）、可水平捲動算式、即時試算結果與收起鍵；下方為緊湊 5×4 鍵盤（左 3 欄九宮格、第 4 欄 `÷ × − +`、第 5 欄 `⌫ C = ✓填入`），支援莫蘭迪深淺色對比優化與輕微觸覺回饋。
+  - 整合至 [`AddEditTransactionSheet.kt`](app/src/main/java/com/example/accounting/ui/components/AddEditTransactionSheet.kt)、[`TransactionRewardAndDiscountSection.kt`](app/src/main/java/com/example/accounting/ui/components/TransactionRewardAndDiscountSection.kt) 與 [`TransactionSplitEditorSection.kt`](app/src/main/java/com/example/accounting/ui/components/TransactionSplitEditorSection.kt)，涵蓋主金額、消費原價、折抵金額與所有未結清拆分明細金額欄，自動帶入既有金額、與系統 IME 文字鍵盤自動互斥，並支援返回鍵優先收起計算機。
+  - 新增 [`AmountCalculatorEngineTest.kt`](app/src/test/java/com/example/accounting/domain/calculator/AmountCalculatorEngineTest.kt) 11 項單元測試（全案單元測試達 **208 項**）。
+
+### Fixed
+- **固定債券 ETF 停徵期限測試日期**：[`AccountingCalculatorsTest.kt`](app/src/test/java/com/example/accounting/AccountingCalculatorsTest.kt) 明確指定 `asOfDate = 2026-12-31`（免徵）與 `2027-01-01`（回復 0.1% 證交稅），避免系統跨年後測試因預設當下日期而失敗。
+
 ## [1.1.8] - 2026-12-30
 
 ### Added

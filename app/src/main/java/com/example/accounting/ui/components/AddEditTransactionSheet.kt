@@ -1,22 +1,30 @@
 package com.example.accounting.ui.components
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -44,9 +52,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.accounting.data.local.AccountType
@@ -55,12 +65,20 @@ import com.example.accounting.data.local.TransactionType
 import com.example.accounting.data.local.model.AccountWithBalance
 import com.example.accounting.data.local.model.TransactionWithDetails
 import com.example.accounting.data.repository.TransactionSplitDraft
+import com.example.accounting.domain.calculator.AmountCalculatorEngine
+import com.example.accounting.domain.calculator.CalculatorState
 import com.example.accounting.domain.calculator.CardRewardExclusionRules
 import com.example.accounting.domain.calculator.SubcategoryAutoClassifier
 import com.example.accounting.domain.util.DateAndCurrencyUtils
 import com.example.accounting.ui.theme.AccountingTheme
 
-@OptIn(ExperimentalMaterial3Api::class)
+private sealed interface TransactionCalculatorTarget {
+    data object MainAmount : TransactionCalculatorTarget
+    data object DiscountAmount : TransactionCalculatorTarget
+    data class SplitRowAmount(val localKey: Int, val rowIndex: Int) : TransactionCalculatorTarget
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AddEditTransactionSheet(
     viewModel: TransactionEditorViewModel,
@@ -379,20 +397,79 @@ fun AddEditTransactionSheet(
         }
     }
 
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val isImeVisible = WindowInsets.isImeVisible
+    var activeCalculatorTarget by remember(saveKey) {
+        mutableStateOf<TransactionCalculatorTarget?>(null)
+    }
+    var calculatorState by remember(saveKey) {
+        mutableStateOf(CalculatorState())
+    }
+
+    LaunchedEffect(isImeVisible) {
+        if (isImeVisible && activeCalculatorTarget != null) {
+            activeCalculatorTarget = null
+        }
+    }
+
+    LaunchedEffect(selectedType, useDiscount, isSplitMode, splitRows) {
+        when (val target = activeCalculatorTarget) {
+            TransactionCalculatorTarget.DiscountAmount -> {
+                if (selectedType != TransactionType.EXPENSE || !useDiscount) {
+                    activeCalculatorTarget = null
+                }
+            }
+
+            is TransactionCalculatorTarget.SplitRowAmount -> {
+                val stillEditable = selectedType == TransactionType.EXPENSE &&
+                    isSplitMode &&
+                    splitRows.any { it.localKey == target.localKey && !it.isSettled }
+                if (!stillEditable) {
+                    activeCalculatorTarget = null
+                }
+            }
+
+            else -> Unit
+        }
+    }
+
+    val openCalculator: (TransactionCalculatorTarget, String) -> Unit = { target, currentValue ->
+        focusManager.clearFocus()
+        keyboardController?.hide()
+        errorMessage = null
+        if (activeCalculatorTarget != target) {
+            calculatorState = AmountCalculatorEngine.fromInitialAmount(currentValue)
+            activeCalculatorTarget = target
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
+        BackHandler(enabled = activeCalculatorTarget != null) {
+            activeCalculatorTarget = null
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .navigationBarsPadding()
                 .imePadding()
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .then(
+                        if (activeCalculatorTarget == null) Modifier.navigationBarsPadding()
+                        else Modifier
+                    )
+            ) {
             // 標題列
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -521,30 +598,19 @@ fun AddEditTransactionSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedTextField(
-                    value = amountText,
-                    onValueChange = { input ->
-                        val digitsOnly = input.filter { it.isDigit() }.take(9)
-                        amountText = digitsOnly
-                        errorMessage = null
+                CalculatorAmountInputBox(
+                    label = if (selectedType == TransactionType.EXPENSE && useDiscount) {
+                        "消費原價 (NT$)"
+                    } else {
+                        "金額 (NT$)"
                     },
-                    label = {
-                        Text(
-                            if (selectedType == TransactionType.EXPENSE && useDiscount) {
-                                "消費原價 (NT$)"
-                            } else {
-                                "金額 (NT$)"
-                            }
-                        )
+                    amountText = amountText,
+                    isActive = activeCalculatorTarget == TransactionCalculatorTarget.MainAmount,
+                    onClick = {
+                        openCalculator(TransactionCalculatorTarget.MainAmount, amountText)
                     },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.weight(1.35f),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = ext.headerBackground,
-                        unfocusedBorderColor = ext.subtleDivider
-                    )
+                    cornerRadius = 16.dp
                 )
 
                 Column(
@@ -552,7 +618,10 @@ fun AddEditTransactionSheet(
                         .weight(1f)
                         .clip(RoundedCornerShape(16.dp))
                         .background(ext.contentCard)
-                        .clickable { showDatePicker = true }
+                        .clickable {
+                            activeCalculatorTarget = null
+                            showDatePicker = true
+                        }
                         .padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -599,6 +668,10 @@ fun AddEditTransactionSheet(
                     onDiscountLabelChange = {
                         discountLabel = it
                         errorMessage = null
+                    },
+                    isDiscountCalculatorActive = activeCalculatorTarget == TransactionCalculatorTarget.DiscountAmount,
+                    onOpenDiscountCalculator = {
+                        openCalculator(TransactionCalculatorTarget.DiscountAmount, discountAmountText)
                     }
                 )
             }
@@ -812,6 +885,13 @@ fun AddEditTransactionSheet(
                             if (row.existingId > 0L && row.isSettled) {
                                 unsettlingSplitRow = row
                             }
+                        },
+                        activeCalculatorSplitKey = (activeCalculatorTarget as? TransactionCalculatorTarget.SplitRowAmount)?.localKey,
+                        onOpenAmountCalculator = { localKey, rowIndex, currentAmount ->
+                            openCalculator(
+                                TransactionCalculatorTarget.SplitRowAmount(localKey, rowIndex),
+                                currentAmount
+                            )
                         }
                     )
                 } else {
@@ -870,7 +950,9 @@ fun AddEditTransactionSheet(
                     )
                 },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { if (it.isFocused) activeCalculatorTarget = null },
                 shape = RoundedCornerShape(16.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = ext.headerBackground,
@@ -1066,6 +1148,54 @@ fun AddEditTransactionSheet(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
+            }
+
+            AnimatedVisibility(
+                visible = activeCalculatorTarget != null,
+                enter = slideInVertically { it } + expandVertically(),
+                exit = slideOutVertically { it } + shrinkVertically()
+            ) {
+                val currentTarget = activeCalculatorTarget
+                val targetLabel = when (currentTarget) {
+                    TransactionCalculatorTarget.MainAmount ->
+                        if (selectedType == TransactionType.EXPENSE && useDiscount) "原價" else "金額"
+                    TransactionCalculatorTarget.DiscountAmount -> "折抵"
+                    is TransactionCalculatorTarget.SplitRowAmount -> "拆分 #${currentTarget.rowIndex + 1}"
+                    null -> "金額"
+                }
+                CalculatorKeyboardPanel(
+                    targetLabel = targetLabel,
+                    state = calculatorState,
+                    onStateChange = { calculatorState = it },
+                    onApplyAmount = { appliedAmount ->
+                        val nextText = appliedAmount?.takeIf { it > 0L }?.toString().orEmpty()
+                        when (currentTarget) {
+                            TransactionCalculatorTarget.MainAmount -> {
+                                amountText = nextText
+                            }
+
+                            TransactionCalculatorTarget.DiscountAmount -> {
+                                discountAmountText = nextText
+                            }
+
+                            is TransactionCalculatorTarget.SplitRowAmount -> {
+                                splitRows = splitRows.map { row ->
+                                    if (row.localKey == currentTarget.localKey && !row.isSettled) {
+                                        row.copy(amountText = nextText)
+                                    } else {
+                                        row
+                                    }
+                                }
+                            }
+
+                            null -> Unit
+                        }
+                        errorMessage = null
+                        activeCalculatorTarget = null
+                    },
+                    onDismiss = { activeCalculatorTarget = null }
+                )
+            }
         }
     }
 

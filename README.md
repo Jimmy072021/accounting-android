@@ -59,7 +59,8 @@
   - 單筆支出（如聚餐代墊、大賣場混買）可拆分為多個大分類／小分類與個別備註，即時檢核已分配與剩餘未分配金額並提供「填入剩餘」快捷鍵。
   - 支援將拆分項目獨立標記為「應收代墊款」並記錄對象名稱：自動排除於個人實際消費圓餅圖與月度個人支出統計，同時維持帳戶扣款與信用卡回饋依母筆總刷卡額計算。
   - 帳戶頁內建「待收回代墊追蹤」摘要卡片，支援一鍵結清並可選同步產生「代墊沖銷」入帳紀錄回補帳戶餘額（標記為不計入個人月度收入）；另提供「取消結清」回滾與已結清子項防呆編輯鎖定，避免產生孤兒沖銷帳。
-- **柔和莫蘭迪深淺主題、無障礙體驗與桌面小工具**
+- **柔和莫蘭迪深淺主題、內建記帳計算機鍵盤與桌面小工具**
+  - **記帳表單內建緊湊 5×4 計算機鍵盤**：點擊金額、消費原價、點數折抵金額或拆分明細金額欄即可從底部滑出內建計算機，全程採 `BigDecimal` 精確執行先乘除後加減四則運算（支援小數與 `00` 快捷鍵），單列即時預覽千分位算式與試算結果並一鍵「填入」四捨五入後之新台幣整數，且自動與系統文字鍵盤互斥。
   - 支援多款莫蘭迪主題與深色／淺色／跟隨系統模式，文字對比度符合 WCAG AA ≥ 4.5:1，互動元件符合 48dp 最小觸控目標與 TalkBack 語意標籤。
   - 自訂莫蘭迪圓餅圖（`drawWithCache` 最佳化，支援拆分感知與收支「大分類 → 小分類 → 依日期分組之全部消費／收入明細」三層下鑽與點選直接編輯）、大分類與子分類自動歸類、固定開支自動入帳排程、每日記帳提醒與午夜自動換日桌面小工具。
 
@@ -113,7 +114,7 @@ app/src/main/java/com/example/accounting/
 │   ├── remote/          # 證交所/Yahoo 股價服務、GitHub 規則 JSON（含 SHA-256 驗證）與版本檢查
 │   └── repository/      # 模組化資料存取與輔助類別（交易、卡片、持股、配息、固定開支、分類、備份匯出）
 ├── domain/
-│   ├── calculator/      # 卡片回饋、排除規則、股票估值、除權息試算、資產配置再平衡、圓餅圖、自動分類等純計算引擎
+│   ├── calculator/      # 內建計算機引擎、卡片回饋、排除規則、股票估值、除權息試算、資產配置再平衡、圓餅圖、自動分類等純計算引擎
 │   ├── model/           # 獨立於 Room 的領域列舉（DomainEnums）
 │   ├── ocr/             # 券商庫存截圖解析與分批零股演算法
 │   └── util/            # 固定 Asia/Taipei 日期格式化與 runCatchingCancellable 工具
@@ -210,6 +211,13 @@ cd accounting-android
 ## 版本更新紀錄（Release History）
 
 完整變更紀錄維護於 [`CHANGELOG.md`](CHANGELOG.md)。
+
+### `v1.1.9`（2027-01-02，穩定版）
+- **記帳表單新增「內建 5×4 計算機鍵盤」**：
+  - 新增 [`AmountCalculatorEngine.kt`](app/src/main/java/com/example/accounting/domain/calculator/AmountCalculatorEngine.kt)，全程採 `BigDecimal` 執行先乘除後加減四則運算（支援小數、`00` 快捷鍵、連續 `=` 結算、除以 0／負數／上限防呆與千分位算式格式化），套用時以 `RoundingMode.HALF_UP` 轉為新台幣整數 `Long`。
+  - 新增 [`CalculatorKeyboardPanel.kt`](app/src/main/java/com/example/accounting/ui/components/CalculatorKeyboardPanel.kt)（緊湊 5×4 鍵盤比例＋單列目標標籤／算式／即時預覽欄，適配莫蘭迪深淺色主題與觸覺回饋）與 [`CalculatorAmountInputBox`](app/src/main/java/com/example/accounting/ui/components/CalculatorKeyboardPanel.kt)。
+  - 完整整合至 [`AddEditTransactionSheet.kt`](app/src/main/java/com/example/accounting/ui/components/AddEditTransactionSheet.kt) 主金額／消費原價、[`TransactionRewardAndDiscountSection.kt`](app/src/main/java/com/example/accounting/ui/components/TransactionRewardAndDiscountSection.kt) 折抵金額與 [`TransactionSplitEditorSection.kt`](app/src/main/java/com/example/accounting/ui/components/TransactionSplitEditorSection.kt) 各筆拆分明細金額，支援自動帶入既有金額加減試算、與系統文字鍵盤（IME）自動互斥，以及展開時按返回鍵優先收起計算機。
+  - 新增 [`AmountCalculatorEngineTest.kt`](app/src/test/java/com/example/accounting/domain/calculator/AmountCalculatorEngineTest.kt) 11 項測試案例，並鎖定 [`AccountingCalculatorsTest.kt`](app/src/test/java/com/example/accounting/AccountingCalculatorsTest.kt) 債券 ETF 跨年稅率測試日期（單元測試達 **208 項**，GMS 與 FOSS 雙變體與 Lint 全數通過）。
 
 ### `v1.1.8`（2026-12-30，穩定版）
 - **本月累積可用結餘與資產總覽新增「可動用／已鎖定」金額小字提示**：

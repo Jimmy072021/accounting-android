@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Info
@@ -35,7 +34,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.accounting.data.local.CardRewardCalcMode
@@ -66,7 +64,9 @@ internal fun TransactionDiscountCardSection(
     isRewardEligible: Boolean,
     onUseDiscountChange: (Boolean) -> Unit,
     onDiscountAmountChange: (String) -> Unit,
-    onDiscountLabelChange: (String) -> Unit
+    onDiscountLabelChange: (String) -> Unit,
+    isDiscountCalculatorActive: Boolean = false,
+    onOpenDiscountCalculator: () -> Unit = {}
 ) {
     val ext = AccountingTheme.extendedColors
     val enteredOriginal = amountText.toLongOrNull() ?: 0L
@@ -175,20 +175,14 @@ internal fun TransactionDiscountCardSection(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedTextField(
-                    value = discountAmountText,
-                    onValueChange = { input ->
-                        onDiscountAmountChange(input.filter { it.isDigit() }.take(9))
-                    },
-                    label = { Text("折抵金額 (NT$)") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                CalculatorAmountInputBox(
+                    label = "折抵金額 (NT$)",
+                    amountText = discountAmountText,
+                    isActive = isDiscountCalculatorActive,
+                    onClick = onOpenDiscountCalculator,
                     modifier = Modifier.weight(1.3f),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = ext.headerBackground,
-                        unfocusedBorderColor = ext.subtleDivider
-                    )
+                    cornerRadius = 14.dp,
+                    placeholder = "0"
                 )
 
                 Box(

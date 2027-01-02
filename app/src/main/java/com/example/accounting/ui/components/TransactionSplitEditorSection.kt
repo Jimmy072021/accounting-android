@@ -18,7 +18,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CallSplit
 import androidx.compose.material.icons.rounded.Add
@@ -48,7 +47,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.accounting.data.local.entity.CategoryEntity
@@ -146,7 +144,9 @@ internal fun TransactionSplitEditorSection(
     onUpdateRow: (localKey: Int, (SplitRowUiState) -> SplitRowUiState) -> Unit,
     onDeleteRow: (localKey: Int) -> Unit,
     onAddRow: () -> Unit,
-    onRequestUnsettle: (SplitRowUiState) -> Unit
+    onRequestUnsettle: (SplitRowUiState) -> Unit,
+    activeCalculatorSplitKey: Int? = null,
+    onOpenAmountCalculator: (localKey: Int, rowIndex: Int, currentAmountText: String) -> Unit = { _, _, _ -> }
 ) {
     val ext = AccountingTheme.extendedColors
     val allocatedSum = rows.sumOf { it.parsedAmount }
@@ -236,7 +236,9 @@ internal fun TransactionSplitEditorSection(
                 },
                 onUpdate = { transform -> onUpdateRow(row.localKey, transform) },
                 onDelete = { onDeleteRow(row.localKey) },
-                onRequestUnsettle = { onRequestUnsettle(row) }
+                onRequestUnsettle = { onRequestUnsettle(row) },
+                isAmountCalculatorActive = activeCalculatorSplitKey == row.localKey,
+                onOpenAmountCalculator = { onOpenAmountCalculator(row.localKey, index, row.amountText) }
             )
         }
 
@@ -272,7 +274,9 @@ private fun SplitRowCard(
     subcategories: List<SubcategoryEntity>,
     onUpdate: ((SplitRowUiState) -> SplitRowUiState) -> Unit,
     onDelete: () -> Unit,
-    onRequestUnsettle: () -> Unit
+    onRequestUnsettle: () -> Unit,
+    isAmountCalculatorActive: Boolean,
+    onOpenAmountCalculator: () -> Unit
 ) {
     val ext = AccountingTheme.extendedColors
 
@@ -370,24 +374,15 @@ private fun SplitRowCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            OutlinedTextField(
-                value = row.amountText,
-                onValueChange = { input ->
-                    if (!row.isSettled) {
-                        val digits = input.filter { it.isDigit() }.take(9)
-                        onUpdate { it.copy(amountText = digits) }
-                    }
-                },
+            CalculatorAmountInputBox(
+                label = "金額 (NT$)",
+                amountText = row.amountText,
+                isActive = isAmountCalculatorActive,
                 enabled = !row.isSettled,
-                label = { Text("金額 (NT$)") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                onClick = onOpenAmountCalculator,
                 modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = ext.headerBackground,
-                    unfocusedBorderColor = ext.subtleDivider
-                )
+                cornerRadius = 12.dp,
+                placeholder = "0"
             )
             if (!row.isSettled && remainingAmount > 0L) {
                 Box(
